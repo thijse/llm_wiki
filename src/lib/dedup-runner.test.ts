@@ -51,7 +51,12 @@ vi.mock("@/lib/dedup_embedding", () => ({
   },
 }))
 
-import { buildDedupLlmCall, runDuplicateDetection } from "./dedup-runner"
+import {
+  boundedDetectorBatches,
+  buildDedupLlmCall,
+  runDuplicateDetection,
+  type DuplicateDetectionProgress,
+} from "./dedup-runner"
 import type { LlmConfig } from "@/stores/wiki-store"
 
 const cfg: LlmConfig = {
@@ -204,6 +209,16 @@ describe("buildDedupLlmCall", () => {
 })
 
 describe("runDuplicateDetection embedding prefilter", () => {
+  it("uses a buffered response for the structured detector", async () => {
+    setupThreePageProject()
+    mockLoadNotDuplicates.mockResolvedValue([])
+    mockDetectorGroup()
+
+    await runDuplicateDetection("/project", cfg)
+
+    expect(mockStreamChat.mock.calls[0][0]).toMatchObject({ streamingEnabled: false })
+  })
+
   it("sends only embedding candidate summaries to the LLM detector", async () => {
     setupThreePageProject()
     mockLoadNotDuplicates.mockResolvedValue([])
@@ -344,5 +359,100 @@ describe("runDuplicateDetection embedding prefilter", () => {
     await expect(runDuplicateDetection("/project", cfg, { signal: controller.signal }))
       .rejects.toThrow(/cancelled/i)
     expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+})
+
+describe("boundedDetectorBatches", () => {
+  const items = (n: number) => Array.from({ length: n }, (_, i) => i)
+
+  it("keeps a small list in one batch", () => {
+    expect(boundedDetectorBatches(items(80))).toEqual([items(80)])
+  })
+
+  it("covers every item with batches of at most 80 that overlap by 8", () => {
+    const batches = boundedDetectorBatches(items(170))
+    expect(batches.map((b) => b.length)).toEqual([80, 80, 26])
+    expect(new Set(batches.flat()).size).toBe(170)
+    for (let i = 1; i < batches.length; i++) {
+      expect(batches[i][0]).toBe(batches[i - 1][batches[i - 1].length - 8])
+    }
+  })
+
+  it("does not add a trailing batch already contained in the previous one", () => {
+    const batches = boundedDetectorBatches(items(152))
+    expect(batches).toHaveLength(2)
+    expect(batches[1][batches[1].length - 1]).toBe(151)
+  })
+})
+
+describe("runDuplicateDetection progress and errors", () => {
+  function emptyDetector() {
+    mockStreamChat.mockImplementation(async (_c, _m, cb) => {
+      cb.onToken('{"groups": []}')
+      cb.onDone()
+    })
+  }
+
+  it("reports scanning progress that matches the requests sent", async () => {
+    setupLargeProject(170)
+    mockLoadNotDuplicates.mockResolvedValue([])
+    setupEmbeddingConfig(false)
+    emptyDetector()
+    const progress: DuplicateDetectionProgress[] = []
+
+    await runDuplicateDetection("/project", cfg, { onProgress: (p) => progress.push(p) })
+
+    const scanning = progress.filter((p) => p.stage === "scanning")
+    expect(scanning.map((p) => p.completed)).toEqual([0, 1, 2, 3])
+    expect(scanning.every((p) => p.total === 3)).toBe(true)
+    expect(mockStreamChat).toHaveBeenCalledTimes(3)
+    expect(progress[0]).toEqual({ stage: "loading", completed: 0, total: 1 })
+  })
+
+  it("reports embedding progress on the prefiltered path", async () => {
+    setupThreePageProject()
+    mockLoadNotDuplicates.mockResolvedValue([])
+    setupEmbeddingConfig()
+    mockCandidatePairs.mockImplementation(async (_pages, _cfg, opts) => {
+      opts.onProgress?.(1, 3)
+      return [[FOO_REL, BAR_REL]]
+    })
+    mockClusterByPairs.mockReturnValue([[FOO_REL, BAR_REL]])
+    mockDetectorGroup()
+    const progress: DuplicateDetectionProgress[] = []
+
+    await runDuplicateDetection("/project", cfg, { onProgress: (p) => progress.push(p) })
+
+    const embedding = progress.filter((p) => p.stage === "embedding")
+    expect(embedding[0]).toEqual({ stage: "embedding", completed: 0, total: 3 })
+    expect(embedding).toContainEqual({ stage: "embedding", completed: 1, total: 3 })
+    expect(embedding[embedding.length - 1]).toEqual({ stage: "embedding", completed: 3, total: 3 })
+    expect(progress[progress.length - 1]).toEqual({ stage: "scanning", completed: 1, total: 1 })
+  })
+
+  it("names the failing batch when a detector request fails", async () => {
+    setupLargeProject(170)
+    mockLoadNotDuplicates.mockResolvedValue([])
+    setupEmbeddingConfig(false)
+    let call = 0
+    mockStreamChat.mockImplementation(async (_c, _m, cb) => {
+      if (++call === 2) return cb.onError(new Error("HTTP 502"))
+      cb.onToken('{"groups": []}')
+      cb.onDone()
+    })
+
+    await expect(runDuplicateDetection("/project", cfg)).rejects.toThrow(
+      "Duplicate scan failed in batch 2/3: HTTP 502",
+    )
+  })
+
+  it("passes a cancelled request through unchanged", async () => {
+    setupLargeProject(170)
+    mockLoadNotDuplicates.mockResolvedValue([])
+    setupEmbeddingConfig(false)
+    const abort = Object.assign(new Error("Request cancelled"), { name: "AbortError" })
+    mockStreamChat.mockImplementation(async (_c, _m, cb) => cb.onError(abort))
+
+    await expect(runDuplicateDetection("/project", cfg)).rejects.toBe(abort)
   })
 })

@@ -941,6 +941,8 @@
           "description": "Chiede all'LLM di analizzare tutte le pagine di entità / concetti e di raggruppare quelle che probabilmente si riferiscono allo stesso argomento con nomi diversi (lingue diverse, plurale o singolare, sigla o forma estesa). Confermi ogni gruppo prima dell'unione. Le unioni vengono messe in coda ed eseguite una alla volta, così i riferimenti incrociati restano coerenti.",
           "scanButton": "Cerca duplicati",
           "scanning": "Analisi…",
+          "scanningDetail": "Analisi batch {{completed}} / {{total}}",
+          "embeddingDetail": "Preparazione embedding {{completed}} / {{total}}",
           "noneFound": "Nessun gruppo di duplicati trovato. Il wiki è pulito.",
           "candidates": "{{n}} candidati",
           "canonicalLabel": "Mantieni questo slug come canonico:",

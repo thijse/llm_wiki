@@ -179,6 +179,19 @@ export async function loadAllWikiPages(
   return out
 }
 
+export interface DuplicateDetectionProgress {
+  stage: "loading" | "embedding" | "scanning"
+  completed: number
+  total: number
+}
+
+export interface DuplicateDetectionOptions {
+  signal?: AbortSignal
+  onProgress?: (progress: DuplicateDetectionProgress) => void
+}
+
+type ScanOptions = DuplicateDetectionOptions & { notDuplicates?: string[][] }
+
 /**
  * Stage 1 + 2 from the user's perspective: scan the project for
  * duplicate-candidate groups. Reads notDuplicates whitelist from
@@ -187,12 +200,17 @@ export async function loadAllWikiPages(
 export async function runDuplicateDetection(
   projectPath: string,
   llmConfig: LlmConfig,
-  options: { signal?: AbortSignal } = {},
+  options: DuplicateDetectionOptions = {},
 ): Promise<DuplicateGroup[]> {
+  options.onProgress?.({ stage: "loading", completed: 0, total: 1 })
   const summaries = await loadAllEntitySummaries(projectPath)
+  options.onProgress?.({ stage: "loading", completed: 1, total: 1 })
   if (summaries.length < 2) return []
   const notDup = await loadNotDuplicates(projectPath)
-  const llm = buildDedupLlmCall(llmConfig, DEDUP_DETECTION_MAX_TOKENS)
+  const llm = buildDedupLlmCall(
+    { ...llmConfig, streamingEnabled: false },
+    DEDUP_DETECTION_MAX_TOKENS,
+  )
   const embeddingConfig = await loadEmbeddingConfig()
 
   const embeddingEndpoint =
@@ -206,6 +224,7 @@ export async function runDuplicateDetection(
         {
           signal: options.signal,
           notDuplicates: notDup,
+          onProgress: options.onProgress,
         },
       )
     } catch (err) {
@@ -221,46 +240,81 @@ export async function runDuplicateDetection(
   return detectDuplicateGroupsInBoundedBatches(summaries, llm, {
     signal: options.signal,
     notDuplicates: notDup,
+    onProgress: options.onProgress,
   })
+}
+
+/** @internal Exported for unit tests only. */
+export function boundedDetectorBatches<T>(ordered: T[]): T[][] {
+  if (ordered.length <= DEDUP_DETECTOR_BATCH_SUMMARIES) return [ordered]
+  const stride = DEDUP_DETECTOR_BATCH_SUMMARIES - DEDUP_FALLBACK_BATCH_OVERLAP
+  const batches: T[][] = []
+  for (let start = 0; start < ordered.length; start += stride) {
+    const batch = ordered.slice(start, start + DEDUP_DETECTOR_BATCH_SUMMARIES)
+    if (batch.length < 2) break
+    batches.push(batch)
+    if (start + DEDUP_DETECTOR_BATCH_SUMMARIES >= ordered.length) break
+  }
+  return batches
+}
+
+async function detectBatchesWithProgress(
+  batches: EntitySummary[][],
+  llm: DedupLlmCall,
+  options: ScanOptions,
+): Promise<DuplicateGroup[]> {
+  const total = Math.max(1, batches.length)
+  const groups: DuplicateGroup[] = []
+  options.onProgress?.({ stage: "scanning", completed: 0, total })
+  for (const [index, batch] of batches.entries()) {
+    if (options.signal?.aborted) throw new Error("Duplicate scan cancelled")
+    try {
+      groups.push(...await detectDuplicateGroups(batch, llm, options))
+    } catch (error) {
+      if (isAbortError(error) || options.signal?.aborted) throw error
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`Duplicate scan failed in batch ${index + 1}/${total}: ${reason}`)
+    }
+    options.onProgress?.({ stage: "scanning", completed: index + 1, total })
+  }
+  return groups
 }
 
 async function detectDuplicateGroupsInBoundedBatches(
   summaries: EntitySummary[],
   llm: DedupLlmCall,
-  options: { signal?: AbortSignal; notDuplicates?: string[][] },
+  options: ScanOptions,
 ): Promise<DuplicateGroup[]> {
-  if (summaries.length <= DEDUP_DETECTOR_BATCH_SUMMARIES) {
-    return detectDuplicateGroups(summaries, llm, options)
-  }
-
   // Keep likely aliases adjacent while bounding every LLM request. A small
   // overlap prevents a duplicate pair at a batch boundary from being split.
   const ordered = [...summaries].sort((left, right) =>
     `${left.title}\u0000${left.slug}`.localeCompare(`${right.title}\u0000${right.slug}`),
   )
-  const stride = DEDUP_DETECTOR_BATCH_SUMMARIES - DEDUP_FALLBACK_BATCH_OVERLAP
-  const groups: DuplicateGroup[] = []
-  for (let start = 0; start < ordered.length; start += stride) {
-    if (options.signal?.aborted) throw new Error("Duplicate scan cancelled")
-    const batch = ordered.slice(start, start + DEDUP_DETECTOR_BATCH_SUMMARIES)
-    if (batch.length < 2) break
-    groups.push(...await detectDuplicateGroups(batch, llm, options))
-  }
-  return uniqueDuplicateGroups(groups)
+  const batches = boundedDetectorBatches(ordered)
+  return uniqueDuplicateGroups(await detectBatchesWithProgress(batches, llm, options))
 }
 
 async function detectDuplicateGroupsWithEmbeddingPrefilter(
   summaries: EntitySummary[],
   embeddingConfig: EmbeddingConfig,
   llm: DedupLlmCall,
-  options: { signal?: AbortSignal; notDuplicates?: string[][] },
+  options: ScanOptions,
 ): Promise<DuplicateGroup[]> {
   const pages = summaries.map(summaryToEmbeddingPage)
+  options.onProgress?.({ stage: "embedding", completed: 0, total: pages.length })
   const pairs = await candidatePairs(pages, embeddingConfig, {
     topK: DEDUP_PREFILTER_TOP_K,
     threshold: DEDUP_PREFILTER_THRESHOLD,
     maxPages: DEDUP_PREFILTER_MAX_PAGES,
     signal: options.signal,
+    onProgress: (completed, total) => {
+      options.onProgress?.({ stage: "embedding", completed, total })
+    },
+  })
+  options.onProgress?.({
+    stage: "embedding",
+    completed: pages.length,
+    total: pages.length,
   })
   if (pairs.length === 0) {
     // Preserve recall for small/medium wikis: a weak or non-multilingual
@@ -281,15 +335,7 @@ async function detectDuplicateGroupsWithEmbeddingPrefilter(
   if (clusters.length === 0) return []
 
   const batches = batchCandidateClusters(clusters, summaryByPath)
-  const out: DuplicateGroup[] = []
-
-  for (const batch of batches) {
-    if (options.signal?.aborted) throw new Error("Duplicate scan cancelled")
-    const detected = await detectDuplicateGroups(batch, llm, options)
-    out.push(...detected)
-  }
-
-  return uniqueDuplicateGroups(out)
+  return uniqueDuplicateGroups(await detectBatchesWithProgress(batches, llm, options))
 }
 
 function summaryToEmbeddingPage(summary: EntitySummary): DedupEmbeddingPage {
