@@ -6,6 +6,15 @@ export interface ReviewOption {
   action: string // identifier for the action
 }
 
+export type ReviewTier = "keep" | "maybe" | "drop"
+
+export interface ReviewScore {
+  id: string
+  score: number
+  tier: ReviewTier
+  reason: string
+}
+
 export interface ReviewItem {
   id: string
   type: "contradiction" | "duplicate" | "missing-page" | "confirm" | "suggestion"
@@ -18,6 +27,10 @@ export interface ReviewItem {
   resolved: boolean
   resolvedAction?: string
   createdAt: number
+  /** AI triage score (0-100) from review-scorer. Optional; absent = unscored. */
+  aiScore?: number
+  aiTier?: ReviewTier
+  aiReason?: string
 }
 
 interface ReviewState {
@@ -28,6 +41,8 @@ interface ReviewState {
   resolveItem: (id: string, action: string) => void
   dismissItem: (id: string) => void
   clearResolved: () => void
+  /** Apply AI triage scores; keeps existing scores when already set. */
+  setAiScores: (scores: ReviewScore[]) => void
 }
 
 /**
@@ -79,6 +94,8 @@ function mergeOptions(a: ReviewOption[], b: ReviewOption[]): ReviewOption[] {
 function mergeReviewItems(a: ReviewItem, b: ReviewItem): ReviewItem {
   const resolved = a.resolved || b.resolved
   const resolvedAction = resolved ? a.resolvedAction ?? b.resolvedAction : undefined
+  // A re-ingested copy has no score; keep the scored side's fields together.
+  const scored = a.aiScore !== undefined ? a : b
   return {
     ...a, // a.id is kept; both share it by construction
     resolved,
@@ -89,6 +106,9 @@ function mergeReviewItems(a: ReviewItem, b: ReviewItem): ReviewItem {
     searchQueries: unionField(a.searchQueries, b.searchQueries),
     options: mergeOptions(a.options, b.options),
     createdAt: Math.min(a.createdAt, b.createdAt),
+    aiScore: scored.aiScore,
+    aiTier: scored.aiTier,
+    aiReason: scored.aiReason,
   }
 }
 
@@ -179,4 +199,16 @@ export const useReviewStore = create<ReviewState>((set) => ({
     set((state) => ({
       items: state.items.filter((item) => !item.resolved),
     })),
+
+  setAiScores: (scores) =>
+    set((state) => {
+      const byId = new Map(scores.map((score) => [score.id, score]))
+      return {
+        items: state.items.map((item) => {
+          const hit = byId.get(item.id)
+          if (!hit || item.aiScore !== undefined) return item
+          return { ...item, aiScore: hit.score, aiTier: hit.tier, aiReason: hit.reason }
+        }),
+      }
+    }),
 }))

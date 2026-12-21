@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Lightbulb,
   MessageSquare,
+  Sparkles,
   X,
   Check,
   Trash2,
@@ -26,6 +27,8 @@ import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
 import { useResearchStore } from "@/stores/research-store"
 import { reviewResearchQueries, reviewResearchTopic, selectedResearchReviews } from "@/lib/review-batch-research"
+import { itemsInTier, scorePendingReviews, selectedVisibleIds } from "@/lib/review-scorer"
+import type { ReviewTier } from "@/stores/review-store"
 
 const typeConfig: Record<ReviewItem["type"], { icon: typeof AlertTriangle; color: string }> = {
   contradiction: { icon: AlertTriangle, color: "text-amber-500" },
@@ -45,6 +48,8 @@ export function ReviewView() {
   const setItems = useReviewStore((s) => s.setItems)
   const project = useWikiStore((s) => s.project)
   const [refreshing, setRefreshing] = useState(false)
+  const [scoring, setScoring] = useState(false)
+  const [tierFilter, setTierFilter] = useState<ReviewTier | "all">("all")
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(() => new Set())
   const [workingReviewIds, setWorkingReviewIds] = useState<Set<string>>(() => new Set())
   const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({})
@@ -315,13 +320,16 @@ export function ReviewView() {
     }
   }, [appDialog, project, items, resolveItem, setReviewError, setReviewWorking, t])
 
-  const pending = items.filter((i) => !i.resolved)
-  const resolved = items.filter((i) => i.resolved)
+  const pending = useMemo(() => items.filter((i) => !i.resolved), [items])
+  const resolved = useMemo(() => items.filter((i) => i.resolved), [items])
+  const visiblePending = useMemo(() => itemsInTier(pending, tierFilter), [pending, tierFilter])
   const selectedPendingIds = useMemo(
-    () => pending.map((item) => item.id).filter((id) => selectedReviewIds.has(id)),
-    [pending, selectedReviewIds],
+    () => selectedVisibleIds(visiblePending, selectedReviewIds),
+    [visiblePending, selectedReviewIds],
   )
-  const allPendingSelected = pending.length > 0 && selectedPendingIds.length === pending.length
+  const selectedPendingIdSet = useMemo(() => new Set(selectedPendingIds), [selectedPendingIds])
+  const allPendingSelected =
+    visiblePending.length > 0 && selectedPendingIds.length === visiblePending.length
 
   const setReviewSelected = useCallback((id: string, selected: boolean) => {
     setSelectedReviewIds((prev) => {
@@ -336,13 +344,13 @@ export function ReviewView() {
     setSelectedReviewIds((prev) => {
       const next = new Set(prev)
       if (allPendingSelected) {
-        for (const item of pending) next.delete(item.id)
+        for (const item of visiblePending) next.delete(item.id)
       } else {
-        for (const item of pending) next.add(item.id)
+        for (const item of visiblePending) next.add(item.id)
       }
       return next
     })
-  }, [allPendingSelected, pending])
+  }, [allPendingSelected, visiblePending])
 
   const handleBatchResolve = useCallback(() => {
     for (const id of selectedPendingIds) {
@@ -359,15 +367,15 @@ export function ReviewView() {
   }, [dismissItem, selectedPendingIds])
 
   const batchResearchItems = useMemo(
-    () => selectedResearchReviews(items, selectedReviewIds, researchTasks),
-    [items, researchTasks, selectedReviewIds],
+    () => selectedResearchReviews(items, selectedPendingIdSet, researchTasks),
+    [items, researchTasks, selectedPendingIdSet],
   )
 
   const handleBatchResearch = useCallback(async () => {
     if (!project) return
     const eligibleItems = selectedResearchReviews(
       items,
-      selectedReviewIds,
+      selectedPendingIdSet,
       useResearchStore.getState().tasks,
     )
     if (eligibleItems.length === 0) return
@@ -388,7 +396,33 @@ export function ReviewView() {
     )
     const queuedIds = new Set(eligibleItems.map((item) => item.id))
     setSelectedReviewIds((current) => new Set([...current].filter((id) => !queuedIds.has(id))))
-  }, [appDialog, items, project, selectedReviewIds, t])
+  }, [appDialog, items, project, selectedPendingIdSet, t])
+
+  const unscored = useMemo(() => pending.filter((i) => i.aiScore === undefined), [pending])
+  const scoredCount = pending.length - unscored.length
+
+  const handleScoreAll = useCallback(async () => {
+    if (!project || scoring || unscored.length === 0) return
+    setScoring(true)
+    try {
+      await scorePendingReviews(unscored)
+    } finally {
+      setScoring(false)
+    }
+  }, [project, scoring, unscored])
+
+  const tierCounts = useMemo(() => {
+    const c: Record<ReviewTier, number> = { keep: 0, maybe: 0, drop: 0 }
+    for (const i of pending) {
+      if (i.aiTier) c[i.aiTier]++
+    }
+    return c
+  }, [pending])
+
+  const handleTierChipClick = useCallback(
+    (tier: ReviewTier | "all") => setTierFilter((current) => (current === tier ? "all" : tier)),
+    [],
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -402,6 +436,23 @@ export function ReviewView() {
           )}
         </h2>
         <div className="flex items-center gap-1">
+          {unscored.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleScoreAll}
+              disabled={scoring || !project}
+              className="text-xs"
+              title={t("review.scoreHint", "Score all pending reviews with AI (batched, one LLM call per ~50 items)")}
+            >
+              <Sparkles className={`mr-1 h-3 w-3 ${scoring ? "animate-pulse" : ""}`} />
+              {scoring
+                ? t("review.scoring", "Scoring…")
+                : scoredCount > 0
+                  ? t("review.scoreMore", { count: unscored.length, defaultValue: "Score remaining {{count}}" })
+                  : t("review.scoreAll", "AI score")}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -421,6 +472,40 @@ export function ReviewView() {
           )}
         </div>
       </div>
+
+      {scoredCount > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 text-xs">
+          <span className="mr-1 text-muted-foreground">{t("review.tierLabel", "Value:")}</span>
+          {(["all", "keep", "maybe", "drop"] as const).map((tier) => {
+            const count = tier === "all" ? pending.length : tierCounts[tier as ReviewTier]
+            const active = tierFilter === tier
+            return (
+              <button
+                key={tier}
+                onClick={() => handleTierChipClick(tier)}
+                className={`rounded-full border px-2.5 py-1 transition-colors ${
+                  active
+                    ? tier === "keep"
+                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                      : tier === "drop"
+                        ? "border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-400"
+                        : "border-foreground bg-foreground/10"
+                    : "border-border text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                {tier === "all"
+                  ? t("review.tierAll")
+                  : tier === "keep"
+                    ? t("review.tierKeep")
+                    : tier === "maybe"
+                      ? t("review.tierMaybe")
+                      : t("review.tierDrop")}{" "}
+                <span className="ml-0.5 font-semibold">{count}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {pending.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-4 py-2 text-xs">
@@ -474,7 +559,7 @@ export function ReviewView() {
           </div>
         ) : (
           <div className="flex flex-col gap-2 p-3">
-            {pending.map((item) => (
+            {visiblePending.map((item) => (
               <ReviewCard
                 key={item.id}
                 item={item}
@@ -486,7 +571,12 @@ export function ReviewView() {
                 error={reviewErrors[item.id]}
               />
             ))}
-            {resolved.length > 0 && pending.length > 0 && (
+            {visiblePending.length === 0 && (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                {t("review.tierEmpty")}
+              </div>
+            )}
+            {resolved.length > 0 && visiblePending.length > 0 && (
               <div className="my-2 text-center text-xs text-muted-foreground">
                 {t("review.resolvedDivider")}
               </div>
@@ -566,13 +656,32 @@ function ReviewCard({
           <Icon className={`h-4 w-4 shrink-0 ${config.color}`} />
           <span className="font-medium">{item.title}</span>
         </div>
-        <button
-          onClick={() => onDismiss(item.id)}
-          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {item.aiScore !== undefined && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
+                item.aiTier === "keep"
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                  : item.aiTier === "drop"
+                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                    : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {item.aiScore}
+            </span>
+          )}
+          <button
+            onClick={() => onDismiss(item.id)}
+            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
+
+      {item.aiReason && (
+        <p className="mb-2 text-xs italic text-muted-foreground">{item.aiReason}</p>
+      )}
 
       <p className="mb-3 text-xs text-muted-foreground">{item.description}</p>
 

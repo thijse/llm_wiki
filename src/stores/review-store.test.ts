@@ -358,3 +358,36 @@ describe("review-store resolveItem / dismissItem / clearResolved", () => {
     expect(remaining[0].title).toBe("B")
   })
 })
+
+describe("review-store AI triage scores", () => {
+  it("applies scores only to unscored items", () => {
+    useReviewStore.getState().addItems([makeInput({ title: "A" }), makeInput({ title: "B" })])
+    const [a, b] = useReviewStore.getState().items
+    useReviewStore.getState().setAiScores([{ id: a.id, score: 20, tier: "drop", reason: "first" }])
+    useReviewStore.getState().setAiScores([
+      { id: a.id, score: 95, tier: "keep", reason: "second" },
+      { id: b.id, score: 60, tier: "maybe", reason: "b" },
+    ])
+    const [scoredA, scoredB] = useReviewStore.getState().items
+    expect(scoredA).toMatchObject({ aiScore: 20, aiTier: "drop", aiReason: "first" })
+    expect(scoredB).toMatchObject({ aiScore: 60, aiTier: "maybe", aiReason: "b" })
+  })
+
+  it("keeps the score fields together when duplicates merge on load", () => {
+    const base = { ...makeInput({ title: "Attention" }), resolved: false, createdAt: 1 }
+    const unscored: ReviewItem = { ...base, id: "old-1" }
+    const scored: ReviewItem = { ...base, id: "old-2", aiScore: 88, aiTier: "keep", aiReason: "real gap" }
+    for (const order of [[unscored, scored], [scored, unscored]]) {
+      const [merged] = normalizeReviewItems(order)
+      expect(merged).toMatchObject({ aiScore: 88, aiTier: "keep", aiReason: "real gap" })
+    }
+  })
+
+  it("keeps an existing score when ingest re-adds the same review", () => {
+    useReviewStore.getState().addItem(makeInput({ title: "Attention" }))
+    const { id } = useReviewStore.getState().items[0]
+    useReviewStore.getState().setAiScores([{ id, score: 70, tier: "maybe", reason: "kept" }])
+    useReviewStore.getState().addItems([makeInput({ title: "Attention", description: "new" })])
+    expect(useReviewStore.getState().items[0]).toMatchObject({ aiScore: 70, aiReason: "kept" })
+  })
+})
