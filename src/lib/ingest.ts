@@ -2412,8 +2412,12 @@ export function rankPagesMentioned(
         .filter(Boolean),
     )
     let score = 0
+    const counted = new Set<string>()
     for (const candidate of candidates) {
       const name = namesRoughly(candidate)
+      // A slug usually normalizes to its title; count that name once.
+      if (counted.has(name)) continue
+      counted.add(name)
       if (name.length >= 4) score += countPhrase(text, ` ${name} `)
       else if (/^[A-Z0-9]{2,3}$/.test(candidate) && words.has(candidate)) score += 1
     }

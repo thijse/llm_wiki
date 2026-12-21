@@ -261,6 +261,32 @@ describe("ingest-queue persistence — restore round-trip", () => {
     expect(await readFileRaw(path)).toBe(corrupt)
   })
 
+  it("rejects valid JSON with invalid tasks or duplicate ids and keeps the file", async () => {
+    const path = `${tmp.path}/.llm-wiki/ingest-queue.json`
+    const task = { id: "t1", sourcePath: "a.md", folderContext: "", status: "pending", addedAt: 1, error: null, retryCount: 0 }
+    for (const content of [
+      JSON.stringify({ tasks: [task] }),
+      JSON.stringify([{ ...task, status: "queued" }]),
+      JSON.stringify([{ ...task, retryCount: -1 }]),
+      JSON.stringify([{ ...task, sourcePath: "" }]),
+      JSON.stringify([task, { ...task, sourcePath: "b.md" }]),
+    ]) {
+      clearQueueState()
+      await writeFileRaw(path, content)
+      await expect(restoreQueue(TEST_ID_A, tmp.path)).rejects.toThrow("ingest queue")
+      expect(await readFileRaw(path)).toBe(content)
+    }
+  })
+
+  it("assigns the project id to tasks saved before the field existed", async () => {
+    await writeFileRaw(
+      `${tmp.path}/.llm-wiki/ingest-queue.json`,
+      JSON.stringify([{ id: "legacy", sourcePath: "a.md", folderContext: "", status: "failed", addedAt: 1, error: "x", retryCount: 1 }]),
+    )
+    await restoreQueue(TEST_ID_A, tmp.path)
+    expect(getQueue()).toMatchObject([{ id: "legacy", projectId: TEST_ID_A, status: "failed" }])
+  })
+
   it("round-trips Unicode + folder context correctly", async () => {
     await enqueueBatch(TEST_ID_A, [
       { sourcePath: "raw/sources/注意力.pdf", folderContext: "研究 > 深度学习" },

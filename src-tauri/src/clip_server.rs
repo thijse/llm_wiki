@@ -337,13 +337,25 @@ fn request_origin_allowed(origin: Option<&str>) -> bool {
     origin.map(is_allowed_browser_origin).unwrap_or(true)
 }
 
+/// Comparable form of a project path: forward slashes, no trailing slash, and
+/// case-folded on Windows where paths are case-insensitive.
+fn project_path_key(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn is_registered_project(project_path: &str, current: &str, projects: &[(String, String)]) -> bool {
-    let normalized = project_path.replace('\\', "/");
-    !normalized.is_empty()
-        && (current.replace('\\', "/") == normalized
+    let key = project_path_key(project_path);
+    !key.is_empty()
+        && (project_path_key(current) == key
             || projects
                 .iter()
-                .any(|(_, path)| path.replace('\\', "/") == normalized))
+                .any(|(_, path)| project_path_key(path) == key))
 }
 
 fn request_is_loopback(request: &tiny_http::Request) -> bool {
@@ -427,6 +439,34 @@ mod lan_auth_tests {
             &projects
         ));
         assert!(!is_registered_project("", "", &projects));
+    }
+
+    #[test]
+    fn clip_destinations_ignore_trailing_slashes_but_not_lookalikes() {
+        let projects = vec![("Other".to_string(), "D:/wiki/other/".to_string())];
+        assert!(is_registered_project("D:/wiki/other", "", &projects));
+        assert!(is_registered_project(
+            "D:/wiki/current/",
+            "D:\\wiki\\current",
+            &projects
+        ));
+        assert!(!is_registered_project("D:/wiki/other2", "", &projects));
+        assert!(!is_registered_project("D:/wiki", "", &projects));
+        assert!(!is_registered_project(
+            "D:/wiki/other/../secret",
+            "",
+            &projects
+        ));
+        assert!(!is_registered_project("/", "/", &projects));
+    }
+
+    #[test]
+    fn clip_destination_case_matches_the_platform() {
+        let projects = vec![("Other".to_string(), "D:/Wiki/Other".to_string())];
+        assert_eq!(
+            is_registered_project("d:/wiki/other", "", &projects),
+            cfg!(windows)
+        );
     }
 
     #[test]

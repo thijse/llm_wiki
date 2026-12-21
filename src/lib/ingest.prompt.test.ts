@@ -426,11 +426,38 @@ describe("rankPagesMentioned", () => {
     const text = many.map((p) => p.title).join(", ")
     expect(rankPagesMentioned(text, many)).toHaveLength(300)
   })
+
+  it("counts a slug that spells the title only once", () => {
+    const pages = [page("machine-learning", "Machine Learning"), page("nn", "Neural Networks")]
+    const text = "Machine learning twice: machine learning. Neural networks, neural networks, neural networks."
+    expect(rankPagesMentioned(text, pages)).toEqual(["- nn", "- machine-learning"])
+  })
+
+  it("counts adjacent mentions that share a space", () => {
+    const pages = [page("b", "Bravo Topic"), page("a", "Alpha Topic")]
+    expect(rankPagesMentioned("Alpha Topic Alpha Topic and Bravo Topic", pages)).toEqual(["- a", "- b"])
+  })
+
+  it("matches accented and non-Latin names regardless of case and punctuation", () => {
+    const pages = [page("z", "Zürich Office"), page("t", "東京 本社")]
+    expect(rankPagesMentioned("The ZÜRICH-office reports to 東京 本社.", pages).sort()).toEqual(["- t", "- z"])
+  })
+
+  it("returns nothing when no page is mentioned", () => {
+    expect(rankPagesMentioned("", [page("a", "Alpha Topic")])).toEqual([])
+    expect(rankPagesMentioned("Unrelated text", [page("a", "Alpha Topic", ["IMF"])])).toEqual([])
+  })
 })
 
 describe("buildGenerationPrompt source page link", () => {
   it("gives the exact wikilink for the source summary", () => {
     const prompt = buildGenerationPrompt("", "", "", "a.pdf", undefined, "", "wiki/sources/my-book--x1.md")
     expect(prompt).toContain("link to this page as [[my-book--x1]]")
+  })
+
+  it("uses only the file name for a summary in a subfolder", () => {
+    const prompt = buildGenerationPrompt("", "", "", "a.pdf", undefined, "", "wiki/sources/books/my-book.md")
+    expect(prompt).toContain("**wiki/sources/books/my-book.md**")
+    expect(prompt).toContain("link to this page as [[my-book]]")
   })
 })
