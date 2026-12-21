@@ -17,6 +17,13 @@ import {
   type ApiSearchResult,
   type ApiProject,
 } from "./api-client.js"
+import {
+  INGEST_CONTROL_TOOLS,
+  MAX_LISTED_INGEST_TASKS,
+  PROJECT_ONLY_SCHEMA,
+  formatIngestControl,
+  formatIngestStatus,
+} from "./ingest-format.js"
 import { VERSION } from "./version.js"
 import { McpProjectBinding, withActiveProject } from "./project-binding.js"
 
@@ -201,6 +208,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         additionalProperties: false,
       },
     },
+    {
+      name: "llm_wiki_ingest_status",
+      description: `Ingest queue of the project open in the desktop app: counts, paused state, and up to ${MAX_LISTED_INGEST_TASKS} unfinished tasks.`,
+      inputSchema: PROJECT_ONLY_SCHEMA,
+    },
+    ...Object.entries(INGEST_CONTROL_TOOLS).map(([name, tool]) => ({
+      name,
+      description: tool.description,
+      inputSchema: PROJECT_ONLY_SCHEMA,
+    })),
   ],
 }))
 
@@ -323,6 +340,21 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           boolArg(args.allow_overwrite, false),
         )
         return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
+      }
+      case "llm_wiki_ingest_status": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const status = await client.ingestStatus(scope.id)
+        return textResult(withActiveProject(formatIngestStatus(status), scope.project, scope.id))
+      }
+      case "llm_wiki_ingest_pause":
+      case "llm_wiki_ingest_resume":
+      case "llm_wiki_ingest_retry_failed": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const { action } = INGEST_CONTROL_TOOLS[request.params.name]
+        const response = await client.ingestControl(action, scope.id)
+        return textResult(withActiveProject(formatIngestControl(response), scope.project, scope.id))
       }
       default:
         throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${request.params.name}`)

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -45,6 +45,8 @@ const SSE_QUEUE_CAPACITY: usize = 64;
 const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 const GRAPH_CACHE_TTL: Duration = Duration::from_secs(5);
 const GRAPH_CACHE_MAX_PROJECTS: usize = 8;
+/// Covers a queue save plus the processNext kickoff in the desktop UI.
+const INGEST_API_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// API status: 0=starting, 1=running, 2=port_conflict, 3=error
 static API_STATUS: AtomicU8 = AtomicU8::new(0);
@@ -54,6 +56,8 @@ static IN_FLIGHT_PAGE_EMBEDS: AtomicUsize = AtomicUsize::new(0);
 static APP_STATE_CACHE: OnceLock<Mutex<Option<CachedAppState>>> = OnceLock::new();
 static RATE_LIMIT: OnceLock<Mutex<VecDeque<Instant>>> = OnceLock::new();
 static GRAPH_CACHE: OnceLock<Mutex<HashMap<String, Arc<CachedGraph>>>> = OnceLock::new();
+/// Ingest control requests waiting for the desktop UI to answer, keyed by request id.
+static INGEST_API_PENDING: OnceLock<Mutex<HashMap<String, mpsc::Sender<Value>>>> = OnceLock::new();
 
 #[derive(Clone)]
 struct CachedAppState {
@@ -389,6 +393,18 @@ fn handle_request(
         (&Method::Post, ["projects", project_id, "chat"]) => handle_chat(app, project_id, body),
         (&Method::Post, ["projects", project_id, "chat", session_id, "cancel"]) => {
             handle_cancel_chat(app, project_id, session_id)
+        }
+        (&Method::Get, ["projects", project_id, "ingest", "status"]) => {
+            handle_ingest_control(app, project_id, "status")
+        }
+        (&Method::Post, ["projects", project_id, "ingest", "pause"]) => {
+            handle_ingest_control(app, project_id, "pause")
+        }
+        (&Method::Post, ["projects", project_id, "ingest", "resume"]) => {
+            handle_ingest_control(app, project_id, "resume")
+        }
+        (&Method::Post, ["projects", project_id, "ingest", "retry-failed"]) => {
+            handle_ingest_control(app, project_id, "retry-failed")
         }
         _ => err(404, "Not found"),
     }
@@ -2619,6 +2635,21 @@ fn enabled_project_llm_config(
     project_llm_config(parsed, project_id)
 }
 
+fn api_chat_llm_config(
+    parsed: &Value,
+    project_id: Option<&str>,
+) -> Option<agent::provider::LlmConfig> {
+    project_id
+        .and_then(|id| enabled_project_llm_config(parsed, id))
+        .or_else(|| chat_preset_llm_config(parsed))
+        .or_else(|| {
+            parsed
+                .get("llmConfig")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+        })
+}
+
 fn load_agent_runtime_config(app: &AppHandle, project_id: Option<&str>) -> AgentRuntimeConfig {
     let Some(parsed) = load_app_state(app) else {
         return AgentRuntimeConfig::default();
@@ -2630,15 +2661,7 @@ fn load_agent_runtime_config(app: &AppHandle, project_id: Option<&str>) -> Agent
             .and_then(|value| serde_json::from_value(value).ok()),
         // Precedence mirrors the frontend: enabled project override -> Chat
         // task preset (Settings > Models) -> global llmConfig.
-        llm: project_id
-            .and_then(|id| enabled_project_llm_config(&parsed, id))
-            .or_else(|| chat_preset_llm_config(&parsed))
-            .or_else(|| {
-                parsed
-                    .get("llmConfig")
-                    .cloned()
-                    .and_then(|value| serde_json::from_value(value).ok())
-            }),
+        llm: api_chat_llm_config(&parsed, project_id),
         web_search: parsed
             .get("searchApiConfig")
             .cloned()
@@ -3076,6 +3099,71 @@ fn invalidate_graph_cache(project_path: &str) {
     }
 }
 
+fn ingest_api_pending() -> &'static Mutex<HashMap<String, mpsc::Sender<Value>>> {
+    INGEST_API_PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn take_ingest_api_request(request_id: &str) -> Option<mpsc::Sender<Value>> {
+    ingest_api_pending().lock().ok()?.remove(request_id)
+}
+
+/// Delivers the desktop UI's answer to the waiting HTTP handler.
+/// Returns false when the request is unknown or already timed out.
+pub fn complete_ingest_api_request(request_id: &str, result: Value) -> bool {
+    take_ingest_api_request(request_id).is_some_and(|sender| sender.send(result).is_ok())
+}
+
+/// Maps an `{ "error", "status" }` answer from the desktop UI to an HTTP error.
+fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
+    let message = result.get("error")?.as_str()?;
+    let status = result
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|code| u16::try_from(code).ok())
+        .filter(|code| (400..600).contains(code))
+        .unwrap_or(500);
+    Some(err(status, message))
+}
+
+/// The ingest queue lives in the desktop UI, so the request is forwarded as a
+/// Tauri event and answered through the `ingest_api_response` command.
+fn handle_ingest_control(app: &AppHandle, project_id: &str, action: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+
+    let request_id = Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::channel::<Value>();
+    match ingest_api_pending().lock() {
+        Ok(mut pending) => {
+            pending.insert(request_id.clone(), tx);
+        }
+        Err(_) => return err(500, "Failed to register ingest API request"),
+    }
+
+    let payload = json!({ "requestId": request_id, "action": action, "projectId": project.id });
+    if app.emit("ingest-api://request", payload).is_err() {
+        take_ingest_api_request(&request_id);
+        return err(
+            503,
+            "Failed to dispatch ingest control request to the desktop UI",
+        );
+    }
+
+    let Ok(result) = rx.recv_timeout(INGEST_API_TIMEOUT) else {
+        take_ingest_api_request(&request_id);
+        return err(
+            504,
+            "Ingest control request timed out; the desktop UI did not answer",
+        );
+    };
+    if let Some(error) = ingest_api_error(&result) {
+        return error;
+    }
+    ok(json!({ "ok": true, "action": action, "projectId": project.id, "result": result }))
+}
+
 fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
@@ -3131,6 +3219,63 @@ fn load_source_watch_config(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn ingest_api_answer_reaches_the_waiting_request_once() {
+        let request_id = Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::channel::<Value>();
+        ingest_api_pending()
+            .lock()
+            .unwrap()
+            .insert(request_id.clone(), tx);
+
+        assert!(complete_ingest_api_request(
+            &request_id,
+            json!({ "paused": true })
+        ));
+        assert_eq!(rx.recv().unwrap(), json!({ "paused": true }));
+        assert!(!complete_ingest_api_request(&request_id, json!({})));
+        assert!(!complete_ingest_api_request("unknown", json!({})));
+    }
+
+    #[test]
+    fn ingest_api_answer_after_timeout_is_rejected() {
+        let request_id = Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::channel::<Value>();
+        ingest_api_pending()
+            .lock()
+            .unwrap()
+            .insert(request_id.clone(), tx);
+        drop(rx);
+
+        assert!(!complete_ingest_api_request(&request_id, json!({})));
+        assert!(take_ingest_api_request(&request_id).is_none());
+    }
+
+    #[test]
+    fn ingest_api_errors_keep_a_valid_status_only() {
+        assert!(ingest_api_error(&json!({ "paused": true })).is_none());
+        let conflict =
+            ingest_api_error(&json!({ "error": "other project", "status": 409 })).unwrap();
+        assert_eq!(conflict.status, 409);
+        assert_eq!(conflict.body["error"], "other project");
+        assert_eq!(
+            ingest_api_error(&json!({ "error": "x", "status": 200 }))
+                .unwrap()
+                .status,
+            500
+        );
+        assert_eq!(
+            ingest_api_error(&json!({ "error": "x", "status": 70000 }))
+                .unwrap()
+                .status,
+            500
+        );
+        assert_eq!(
+            ingest_api_error(&json!({ "error": "x" })).unwrap().status,
+            500
+        );
+    }
 
     fn test_project_dir() -> PathBuf {
         // Per-process atomic sequence appended to the timestamp so two
@@ -4353,5 +4498,72 @@ mod tests {
         assert_eq!(config.model, "live-model");
         assert_eq!(config.api_key, "live-secret");
         assert_eq!(config.custom_endpoint, "https://live.example/v1");
+    }
+
+    #[test]
+    fn api_chat_model_precedence_matches_the_desktop() {
+        let state = json!({
+            "llmConfig": { "provider": "openai", "apiKey": "g", "model": "gpt-global", "ollamaUrl": "", "customEndpoint": "" },
+            "taskModelRouting": { "chatPresetId": "azure" },
+            "providerConfigs": {
+                "azure": { "apiKey": "k", "baseUrl": "https://r.openai.azure.com", "model": "gpt-4o" },
+                "deepseek": { "apiKey": "d", "model": "deepseek-chat" }
+            },
+            "projectLlmOverrides": {
+                "on": { "enabled": true, "presetId": "deepseek", "model": "", "profile": { "provider": "custom", "model": "deepseek-chat", "ollamaUrl": "", "customEndpoint": "https://api.deepseek.com/v1" } },
+                "off": { "enabled": false, "presetId": "deepseek", "model": "" }
+            }
+        });
+        let model = |state: &Value, project: Option<&str>| {
+            api_chat_llm_config(state, project).map(|config| config.model)
+        };
+
+        // Enabled project override, then the Chat preset, then llmConfig.
+        assert_eq!(model(&state, Some("on")).as_deref(), Some("deepseek-chat"));
+        assert_eq!(model(&state, Some("off")).as_deref(), Some("gpt-4o"));
+        assert_eq!(model(&state, Some("unknown")).as_deref(), Some("gpt-4o"));
+        assert_eq!(model(&state, None).as_deref(), Some("gpt-4o"));
+
+        let mut no_routing = state.clone();
+        no_routing["taskModelRouting"]["chatPresetId"] = Value::Null;
+        assert_eq!(
+            model(&no_routing, Some("off")).as_deref(),
+            Some("gpt-global")
+        );
+
+        // Presets the backend cannot drive fall through to llmConfig.
+        let mut cli = state.clone();
+        cli["taskModelRouting"]["chatPresetId"] = json!("codex-cli");
+        assert_eq!(model(&cli, None).as_deref(), Some("gpt-global"));
+        let mut keyless = state.clone();
+        keyless["providerConfigs"]["azure"]["apiKey"] = json!("  ");
+        assert_eq!(model(&keyless, None).as_deref(), Some("gpt-global"));
+
+        // Like resolveTaskLlmConfig, an enabled override whose custom preset was
+        // deleted uses llmConfig rather than the Chat preset.
+        let mut deleted = state.clone();
+        deleted["projectLlmOverrides"]["on"]["presetId"] = json!("custom-gone");
+        assert_eq!(model(&deleted, Some("on")).as_deref(), Some("gpt-global"));
+    }
+
+    #[test]
+    fn chat_preset_uses_preset_defaults_for_blank_settings() {
+        let state = json!({
+            "taskModelRouting": { "chatPresetId": "  ollama  " },
+            "providerConfigs": { "ollama": { "baseUrl": "   ", "model": " llama3 " } }
+        });
+        let config = chat_preset_llm_config(&state).expect("ollama resolves");
+        assert_eq!(config.provider, "ollama");
+        assert_eq!(config.ollama_url, "http://localhost:11434");
+        assert_eq!(config.model, "llama3");
+        assert!(config.api_mode.is_none());
+
+        let custom = json!({
+            "taskModelRouting": { "chatPresetId": "groq" },
+            "providerConfigs": { "groq": { "apiKey": "k", "model": "m", "apiMode": "responses" } }
+        });
+        let config = chat_preset_llm_config(&custom).expect("groq resolves");
+        assert_eq!(config.custom_endpoint, "https://api.groq.com/openai/v1");
+        assert_eq!(config.api_mode.as_deref(), Some("responses"));
     }
 }

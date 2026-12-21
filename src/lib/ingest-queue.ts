@@ -895,6 +895,11 @@ export function isQueuePaused(): boolean {
   return paused
 }
 
+/** Id of the project whose queue is loaded; ingest only runs for that project. */
+export function getQueueProjectId(): string {
+  return currentProjectId
+}
+
 /**
  * Get current queue state.
  */

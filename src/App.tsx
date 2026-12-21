@@ -141,6 +141,10 @@ function App() {
   useEffect(() => {
     setupAutoSave()
     startClipWatcher()
+    // Lets the local API / MCP server read and control the ingest queue.
+    import("@/lib/ingest-api-bridge")
+      .then(({ startIngestApiBridge }) => startIngestApiBridge())
+      .catch((err) => console.error("Failed to start ingest API bridge:", err))
   }, [])
 
   // Register global keyboard shortcuts

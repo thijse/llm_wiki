@@ -383,6 +383,30 @@ export class LlmWikiApiClient {
     }
   }
 
+  async ingestStatus(projectId = "current"): Promise<ApiIngestStatusResponse> {
+    const json = await this.request(`/projects/${encodeURIComponent(projectId)}/ingest/status`)
+    const result = requireObject(json.result, "ingest status result")
+    const tasks = Array.isArray(result.tasks) ? result.tasks : []
+    return {
+      summary: parseIngestSummary(result.summary),
+      tasks: tasks.map(parseIngestTask),
+      omittedTasks: numberOrUndefined(result.omittedTasks) ?? 0,
+    }
+  }
+
+  async ingestControl(action: IngestControlAction, projectId = "current"): Promise<ApiIngestControlResponse> {
+    const json = await this.request(`/projects/${encodeURIComponent(projectId)}/ingest/${action}`, {
+      method: "POST",
+    })
+    const result = requireObject(json.result, `ingest ${action} result`)
+    return {
+      action,
+      projectId: typeof json.projectId === "string" ? json.projectId : "",
+      result,
+      summary: parseIngestSummary(result.summary),
+    }
+  }
+
   private async request(path: string, options: { method?: "GET" | "POST"; body?: unknown; auth?: boolean } = {}): Promise<Record<string, unknown>> {
     const url = `${this.baseUrl}${apiPath(path)}`
     const headers: Record<string, string> = { Accept: "application/json" }
@@ -541,5 +565,72 @@ function parseGraphEdge(value: unknown): ApiGraphEdge {
     source: String(obj.source ?? ""),
     target: String(obj.target ?? ""),
     weight: numberOrUndefined(obj.weight),
+  }
+}
+
+// ── Ingest control ───────────────────────────────────────────────────────
+
+export type IngestControlAction = "pause" | "resume" | "retry-failed"
+
+export interface ApiIngestSummary {
+  pending: number
+  processing: number
+  failed: number
+  cancelled: number
+  completed: number
+  total: number
+  paused: boolean
+  blockedOnLlmConfig: boolean
+  persistenceError: string | null
+}
+
+export interface ApiIngestTask {
+  id: string
+  sourcePath: string
+  folderContext: string
+  status: string
+  error: string | null
+  retryCount: number
+  addedAt: number
+}
+
+export interface ApiIngestStatusResponse {
+  summary: ApiIngestSummary
+  tasks: ApiIngestTask[]
+  omittedTasks: number
+}
+
+export interface ApiIngestControlResponse {
+  action: IngestControlAction
+  projectId: string
+  result: Record<string, unknown>
+  summary: ApiIngestSummary
+}
+
+function parseIngestSummary(value: unknown): ApiIngestSummary {
+  const obj = requireObject(value, "ingest summary")
+  return {
+    pending: numberOrUndefined(obj.pending) ?? 0,
+    processing: numberOrUndefined(obj.processing) ?? 0,
+    failed: numberOrUndefined(obj.failed) ?? 0,
+    cancelled: numberOrUndefined(obj.cancelled) ?? 0,
+    completed: numberOrUndefined(obj.completed) ?? 0,
+    total: numberOrUndefined(obj.total) ?? 0,
+    paused: obj.paused === true,
+    blockedOnLlmConfig: obj.blockedOnLlmConfig === true,
+    persistenceError: typeof obj.persistenceError === "string" ? obj.persistenceError : null,
+  }
+}
+
+function parseIngestTask(value: unknown): ApiIngestTask {
+  const obj = requireObject(value, "ingest task")
+  return {
+    id: String(obj.id ?? ""),
+    sourcePath: String(obj.sourcePath ?? ""),
+    folderContext: typeof obj.folderContext === "string" ? obj.folderContext : "",
+    status: typeof obj.status === "string" ? obj.status : "unknown",
+    error: typeof obj.error === "string" ? obj.error : null,
+    retryCount: numberOrUndefined(obj.retryCount) ?? 0,
+    addedAt: numberOrUndefined(obj.addedAt) ?? 0,
   }
 }

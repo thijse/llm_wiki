@@ -62,6 +62,11 @@ When API unauthenticated mode is enabled, omit `LLM_WIKI_API_TOKEN`. If MCP acce
 - `llm_wiki_chat`: ask the backend Agent chat endpoint and receive answer text, references, usage, and tool events. `mode: deep` broadens backend evidence collection; full Deep Research workflows still live in the desktop app.
 - `llm_wiki_graph`: query the app's knowledge graph endpoint.
 - `llm_wiki_rescan_sources`: trigger a Source Watch rescan using the user's configured rules.
+- `llm_wiki_ingest_status`: ingest queue counts, paused state, and up to 100 unfinished tasks (the rest are counted).
+- `llm_wiki_ingest_pause` / `llm_wiki_ingest_resume`: pause or resume ingest. Pausing aborts the running task, which goes back to pending; the pause does not survive an app restart.
+- `llm_wiki_ingest_retry_failed`: move all failed ingest tasks back to pending.
+
+The ingest tools only work for the project that is open in the desktop app; other projects get a 409 error.
 
 ## Security model
 

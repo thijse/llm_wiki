@@ -349,3 +349,124 @@ test("API errors include status and server message", async () => {
   const client = new LlmWikiApiClient({ fetchImpl })
   await assert.rejects(() => client.projects(), /LLM Wiki API 401: Unauthorized/)
 })
+
+// ── Ingest control tests ─────────────────────────────────────────────────
+
+test("ingestStatus sends GET and parses summary + tasks", async () => {
+  const calls: Array<{ url: string; method?: string }> = []
+  const fetchImpl = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    calls.push({ url: String(url), method: init?.method })
+    return new Response(JSON.stringify({
+      ok: true,
+      action: "status",
+      projectId: "p1",
+      result: {
+        summary: {
+          pending: 2,
+          processing: 1,
+          failed: 3,
+          cancelled: 0,
+          completed: 5,
+          total: 11,
+          paused: false,
+          blockedOnLlmConfig: true,
+          persistenceError: "disk full",
+        },
+        tasks: [
+          { id: "t1", sourcePath: "raw/sources/a.pdf", folderContext: "papers", status: "processing", error: null, retryCount: 0, addedAt: 1700000000 },
+          { id: "t2", sourcePath: "raw/sources/b.md", folderContext: "", status: "failed", error: "LLM error", retryCount: 3, addedAt: 1700000001 },
+          { id: "t3", sourcePath: "raw/sources/c.md", status: "queued-later" },
+        ],
+        omittedTasks: 7,
+      },
+    }), { status: 200 })
+  }
+
+  const client = new LlmWikiApiClient({ fetchImpl })
+  const status = await client.ingestStatus("p1")
+
+  assert.equal(calls[0]?.url, "http://127.0.0.1:19828/api/v1/projects/p1/ingest/status")
+  assert.equal(calls[0]?.method, "GET")
+  assert.equal(status.summary.pending, 2)
+  assert.equal(status.summary.processing, 1)
+  assert.equal(status.summary.failed, 3)
+  assert.equal(status.summary.paused, false)
+  assert.equal(status.summary.blockedOnLlmConfig, true)
+  assert.equal(status.summary.persistenceError, "disk full")
+  assert.equal(status.tasks.length, 3)
+  assert.equal(status.tasks[0]?.status, "processing")
+  assert.equal(status.tasks[1]?.error, "LLM error")
+  assert.equal(status.tasks[1]?.retryCount, 3)
+  assert.equal(status.tasks[2]?.status, "queued-later")
+  assert.equal(status.tasks[2]?.folderContext, "")
+  assert.equal(status.tasks[2]?.error, null)
+  assert.equal(status.omittedTasks, 7)
+})
+
+test("ingestStatus defaults missing summary flags and omitted count", async () => {
+  const fetchImpl = async (): Promise<Response> => new Response(JSON.stringify({
+    ok: true,
+    result: { summary: { pending: 1 } },
+  }), { status: 200 })
+
+  const status = await new LlmWikiApiClient({ fetchImpl }).ingestStatus("p1")
+
+  assert.equal(status.summary.failed, 0)
+  assert.equal(status.summary.paused, false)
+  assert.equal(status.summary.blockedOnLlmConfig, false)
+  assert.equal(status.summary.persistenceError, null)
+  assert.deepEqual(status.tasks, [])
+  assert.equal(status.omittedTasks, 0)
+})
+
+const CONTROL_SUMMARY = { pending: 2, processing: 0, failed: 0, cancelled: 0, completed: 3, total: 5, paused: true }
+
+for (const [action, result] of [
+  ["pause", { paused: true }],
+  ["resume", { resumed: false }],
+  ["retry-failed", { requeued: 3 }],
+] as const) {
+  test(`ingestControl ${action} posts to its route and parses the summary`, async () => {
+    const calls: Array<{ url: string; method?: string }> = []
+    const fetchImpl = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      calls.push({ url: String(url), method: init?.method })
+      return new Response(JSON.stringify({
+        ok: true,
+        action,
+        projectId: "p1",
+        result: { ...result, summary: CONTROL_SUMMARY },
+      }), { status: 200 })
+    }
+
+    const response = await new LlmWikiApiClient({ fetchImpl }).ingestControl(action, "p 1")
+
+    assert.equal(calls[0]?.url, `http://127.0.0.1:19828/api/v1/projects/p%201/ingest/${action}`)
+    assert.equal(calls[0]?.method, "POST")
+    assert.equal(response.action, action)
+    assert.equal(response.projectId, "p1")
+    assert.deepEqual({ ...response.result, summary: undefined }, { ...result, summary: undefined })
+    assert.equal(response.summary.pending, 2)
+    assert.equal(response.summary.paused, true)
+  })
+}
+
+test("ingestControl rejects a response without a summary", async () => {
+  const fetchImpl = async (): Promise<Response> => new Response(JSON.stringify({
+    ok: true,
+    result: { paused: true },
+  }), { status: 200 })
+
+  await assert.rejects(() => new LlmWikiApiClient({ fetchImpl }).ingestControl("pause", "p1"), /ingest summary/)
+})
+
+test("ingest calls surface the app's project mismatch error", async () => {
+  const fetchImpl = async (): Promise<Response> => new Response(JSON.stringify({
+    ok: false,
+    error: "Ingest only runs for the project open in the desktop app; open this project first.",
+  }), { status: 409 })
+
+  await assert.rejects(
+    () => new LlmWikiApiClient({ fetchImpl }).ingestStatus("p2"),
+    /LLM Wiki API 409: Ingest only runs for the project open in the desktop app/,
+  )
+})
