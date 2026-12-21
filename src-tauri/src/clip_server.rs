@@ -4,7 +4,7 @@ use std::thread;
 use tauri::AppHandle;
 use tiny_http::{Header, Method, Response, Server};
 
-use crate::cors::{local_cors_headers, request_origin};
+use crate::cors::{is_allowed_browser_origin, local_cors_headers, request_origin};
 use crate::server_bind;
 
 static CURRENT_PROJECT: Mutex<String> = Mutex::new(String::new());
@@ -103,6 +103,14 @@ pub fn start_clip_server(app: AppHandle) {
             for mut request in server.incoming_requests() {
                 let origin = request_origin(&request);
                 let cors_headers = cors_headers(origin.as_deref());
+
+                if !request_origin_allowed(origin.as_deref()) {
+                    let response =
+                        Response::from_string(r#"{"ok":false,"error":"Origin not allowed"}"#)
+                            .with_status_code(403);
+                    let _ = request.respond(response);
+                    continue;
+                }
 
                 // Handle CORS preflight
                 if request.method() == &Method::Options {
@@ -325,6 +333,19 @@ fn cors_headers(origin: Option<&str>) -> Vec<Header> {
     local_cors_headers(origin, "Content-Type, Authorization, X-LLM-Wiki-Token")
 }
 
+fn request_origin_allowed(origin: Option<&str>) -> bool {
+    origin.map(is_allowed_browser_origin).unwrap_or(true)
+}
+
+fn is_registered_project(project_path: &str, current: &str, projects: &[(String, String)]) -> bool {
+    let normalized = project_path.replace('\\', "/");
+    !normalized.is_empty()
+        && (current.replace('\\', "/") == normalized
+            || projects
+                .iter()
+                .any(|(_, path)| path.replace('\\', "/") == normalized))
+}
+
 fn request_is_loopback(request: &tiny_http::Request) -> bool {
     address_is_loopback(request.remote_addr())
 }
@@ -351,7 +372,10 @@ fn request_is_authorized(app: &AppHandle, request: &tiny_http::Request) -> bool 
 
 #[cfg(test)]
 mod lan_auth_tests {
-    use super::{address_is_loopback, next_restart_count, MAX_RESTART_RETRIES};
+    use super::{
+        address_is_loopback, handle_clip, is_registered_project, next_restart_count,
+        request_origin_allowed, MAX_RESTART_RETRIES,
+    };
     use std::net::SocketAddr;
 
     #[test]
@@ -373,6 +397,46 @@ mod lan_auth_tests {
             assert_eq!(count, expected);
         }
         assert_eq!(next_restart_count(count), None);
+    }
+
+    #[test]
+    fn clip_requests_reject_untrusted_browser_origins() {
+        assert!(request_origin_allowed(None));
+        assert!(request_origin_allowed(Some("http://tauri.localhost")));
+        assert!(request_origin_allowed(Some("chrome-extension://example")));
+        assert!(!request_origin_allowed(Some("https://example.com")));
+        assert!(!request_origin_allowed(Some("null")));
+    }
+
+    #[test]
+    fn clip_destinations_must_match_a_registered_or_current_project() {
+        let projects = vec![("Other".to_string(), "D:/wiki/other".to_string())];
+        assert!(is_registered_project(
+            "D:\\wiki\\current",
+            "D:/wiki/current",
+            &projects
+        ));
+        assert!(is_registered_project(
+            "D:\\wiki\\other",
+            "D:/wiki/current",
+            &projects
+        ));
+        assert!(!is_registered_project(
+            "D:/wiki/unknown",
+            "D:/wiki/current",
+            &projects
+        ));
+        assert!(!is_registered_project("", "", &projects));
+    }
+
+    #[test]
+    fn unregistered_clip_does_not_create_directories() {
+        let path =
+            std::env::temp_dir().join(format!("llm-wiki-unregistered-{}", uuid::Uuid::new_v4()));
+        let request = serde_json::json!({"projectPath": path, "content": "example"});
+        let response = handle_clip(&request.to_string());
+        assert!(response.contains("projectPath is not a registered project"));
+        assert!(!path.exists());
     }
 }
 
@@ -425,6 +489,18 @@ fn handle_clip(body: &str) -> String {
     if project_path.is_empty() {
         return r#"{"ok":false,"error":"projectPath is required (set via POST /project or include in request body)"}"#
             .to_string();
+    }
+
+    let current = match CURRENT_PROJECT.lock() {
+        Ok(guard) => guard.clone(),
+        Err(e) => return format!(r#"{{"ok":false,"error":"Lock error: {}"}}"#, e),
+    };
+    let projects = match ALL_PROJECTS.lock() {
+        Ok(guard) => guard.clone(),
+        Err(e) => return format!(r#"{{"ok":false,"error":"Lock error: {}"}}"#, e),
+    };
+    if !is_registered_project(&project_path, &current, &projects) {
+        return r#"{"ok":false,"error":"projectPath is not a registered project"}"#.to_string();
     }
 
     if content.is_empty() {
