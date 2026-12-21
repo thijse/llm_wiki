@@ -1072,6 +1072,35 @@ async function autoIngestImpl(
 
   let analysis = precomputedAnalysis
 
+  // Output size depends on density, not length, so a source below the length
+  // trigger can still overflow the analysis output limit; redo it in small chunks.
+  const analyzeInSmallChunks = () => analyzeLongSourceInChunks(
+    pp,
+    llmConfig,
+    purpose,
+    schema,
+    index,
+    sourceIdentity,
+    sourceSummarySlug,
+    folderContext,
+    sourceContext,
+    sourceBudget,
+    activityId,
+    signal,
+    LONG_SOURCE_CHUNK_MIN,
+  )
+  const useChunkedPlan = (plan: LongSourcePlan) => {
+    analysis = plan.analysis
+    sourceContext = plan.sourceContext
+    longSourceCheckpointPath = plan.checkpointPath
+  }
+
+  // A checkpoint here can only come from an earlier truncation fallback: resume it.
+  if (!analysis && await hasLongSourceCheckpoint(pp, sourceSummarySlug, sourceContext)) {
+    const plan = await analyzeInSmallChunks()
+    if (plan.chunked) useChunkedPlan(plan)
+  }
+
   if (!analysis) {
     let analysisTruncated = false
     const analysisRequest = ingestAnalysisRequest(llmConfig)
@@ -1092,11 +1121,20 @@ async function autoIngestImpl(
       { temperature: 0.1, reasoning: analysisRequest.reasoning, max_tokens: analysisRequest.maxTokens },
     )
     if (analysisTruncated) {
-      const message =
-        `Analysis was truncated after reaching the ${analysisRequest.maxTokens.toLocaleString()} token output limit. ` +
-        "Wiki pages were not generated from the incomplete analysis. The saved queue task will retry; if it repeats, split the source or choose a model with a larger output limit."
-      activity.updateItem(activityId, { status: "error", detail: message })
-      throw new Error(message)
+      activity.updateItem(activityId, {
+        detail: "Analysis output truncated; retrying in smaller chunks...",
+      })
+      analysis = ""
+      const plan = await analyzeInSmallChunks()
+      if (!plan.chunked) {
+        const message =
+          `Analysis was truncated after reaching the ${analysisRequest.maxTokens.toLocaleString()} token output limit ` +
+          "and the source is too short to split into smaller chunks. " +
+          "The saved queue task will retry; if it repeats, split the source or choose a model with a larger output limit."
+        activity.updateItem(activityId, { status: "error", detail: message })
+        throw new Error(message)
+      }
+      useChunkedPlan(plan)
     }
   }
 
@@ -3180,6 +3218,14 @@ function longSourceCheckpointPath(
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-progress/${sourceSummarySlug}-${sourceHash}.json`
 }
 
+function hasLongSourceCheckpoint(
+  projectPath: string,
+  sourceSummarySlug: string,
+  sourceContent: string,
+): Promise<boolean> {
+  return fileExists(longSourceCheckpointPath(projectPath, sourceSummarySlug, hashTextHex(sourceContent)))
+}
+
 function generationCheckpointPath(
   projectPath: string,
   sourceSummarySlug: string,
@@ -3382,8 +3428,13 @@ async function analyzeLongSourceInChunks(
   sourceBudget: number,
   activityId: string,
   signal?: AbortSignal,
+  targetCharsOverride?: number,
 ): Promise<LongSourcePlan> {
-  const targetChars = clampNumber(Math.floor(sourceBudget * 0.55), LONG_SOURCE_CHUNK_MIN, LONG_SOURCE_CHUNK_MAX)
+  const targetChars = clampNumber(
+    targetCharsOverride ?? Math.floor(sourceBudget * 0.55),
+    LONG_SOURCE_CHUNK_MIN,
+    LONG_SOURCE_CHUNK_MAX,
+  )
   const overlapChars = clampNumber(Math.floor(targetChars * 0.08), 800, 3_000)
   const chunks = splitSourceIntoSemanticChunks(sourceContent, targetChars, overlapChars)
   if (chunks.length <= 1) {
