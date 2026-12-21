@@ -36,6 +36,7 @@ import {
 import { applyTheme, type AppTheme } from "@/lib/theme"
 import type { SettingsDraft, DraftSetter } from "./settings-types"
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
+import { normalizeCommentMarkerRules } from "@/lib/comment-markers"
 import { setIngestWorkerLimit } from "@/lib/ingest-queue"
 import { LlmProviderSection } from "./sections/llm-provider-section"
 import { EmbeddingSection } from "./sections/embedding-section"
@@ -193,6 +194,7 @@ function initialDraft(
     apiToken: apiConfig.token,
     autostart: generalConfig.autostart,
     closeBehavior: generalConfig.closeBehavior,
+    commentMarkerRules: generalConfig.commentMarkerRules,
     uiLanguage,
     theme: theme ?? "system",
     zoomLevel: zoomLevel ?? useZoomStore.getState().level,
@@ -460,6 +462,7 @@ export function SettingsView() {
     const newGeneralConfig = {
       autostart: draft.autostart,
       closeBehavior: draft.closeBehavior,
+      commentMarkerRules: normalizeCommentMarkerRules(draft.commentMarkerRules),
     }
 
     // Push all config values to zustand before any awaited save below. The

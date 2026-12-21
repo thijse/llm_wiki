@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest"
-import { __projectStoreTest } from "./project-store"
+import { __projectStoreTest, normalizeGeneralConfig } from "./project-store"
+
+describe("project-store general config normalization", () => {
+  it("keeps valid comment-marker rules and defaults older configs to none", () => {
+    expect(normalizeGeneralConfig({ autostart: true, closeBehavior: "exit" })).toEqual({
+      autostart: true,
+      closeBehavior: "exit",
+      commentMarkerRules: [],
+    })
+    expect(normalizeGeneralConfig({
+      commentMarkerRules: [
+        { name: "workwiki:sources", mode: "hide-content" },
+        { name: "  ", mode: "show" },
+        { name: "workwiki:*", mode: "bogus" as never },
+      ],
+    }).commentMarkerRules).toEqual([{ name: "workwiki:sources", mode: "hide-content" }])
+  })
+})
 
 describe("project-store MinerU config normalization", () => {
   it("preserves valid MinerU config values", () => {

@@ -1,4 +1,5 @@
 import type { CustomApiMode } from "./llm-presets"
+import type { CommentMarkerRule } from "@/lib/comment-markers"
 import type { AzureModelFamily, CloseBehavior, MineruEffort, MineruLocalBackend, MineruModelVersion, MineruParseMethod, ReasoningConfig, SourceWatchConfig } from "@/stores/wiki-store"
 
 /**
@@ -74,6 +75,7 @@ export interface SettingsDraft {
   uiLanguage: string
   theme: "light" | "dark" | "system"
   zoomLevel: number
+  commentMarkerRules: CommentMarkerRule[]
 
   // General app behavior
   autostart: boolean

@@ -916,7 +916,16 @@
         "zoom": "界面缩放",
         "zoomHint": "缩放应用内文字和基于 rem 的间距。少数固定像素面板会保留实际尺寸限制。",
         "zoomIn": "放大",
-        "zoomOut": "缩小"
+        "zoomOut": "缩小",
+        "commentMarkers": "页面中的标记区段",
+        "commentMarkersHint": "阅读页面时对 <!-- 名称:start --> 与 <!-- 名称:end --> 这类注释对的处理规则。可用 * 作通配符，例如 tool:*。精确名称优先于通配符；没有规则的标记保持可见。",
+        "commentMarkerName": "标记名称",
+        "commentMarkerMode": "隐藏内容",
+        "commentMarkerHideContent": "隐藏标记和内容",
+        "commentMarkerHideMarkers": "仅隐藏标记",
+        "commentMarkerShow": "全部显示",
+        "commentMarkerAdd": "添加规则",
+        "commentMarkerRemove": "删除规则"
       },
       "maintenance": {
         "title": "维护",

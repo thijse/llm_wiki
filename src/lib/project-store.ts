@@ -4,6 +4,7 @@ import type { ApiConfig, CustomLlmPreset, GeneralConfig, LlmConfig, SearchApiCon
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { normalizePath } from "@/lib/path-utils"
 import { DEFAULT_ZOOM_LEVEL, clampZoomLevel } from "@/stores/zoom-store"
+import { normalizeCommentMarkerRules } from "@/lib/comment-markers"
 
 const STORE_NAME = "app-state.json"
 const RECENT_PROJECTS_KEY = "recentProjects"
@@ -307,6 +308,7 @@ const GENERAL_CONFIG_KEY = "generalConfig"
 export const DEFAULT_GENERAL_CONFIG: GeneralConfig = {
   autostart: false,
   closeBehavior: "minimize",
+  commentMarkerRules: [],
 }
 
 export function normalizeGeneralConfig(config?: Partial<GeneralConfig> | null): GeneralConfig {
@@ -317,6 +319,7 @@ export function normalizeGeneralConfig(config?: Partial<GeneralConfig> | null): 
       closeBehavior === "ask" || closeBehavior === "minimize" || closeBehavior === "exit"
         ? closeBehavior
         : DEFAULT_GENERAL_CONFIG.closeBehavior,
+    commentMarkerRules: normalizeCommentMarkerRules(config?.commentMarkerRules),
   }
 }
 

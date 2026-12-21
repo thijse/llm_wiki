@@ -916,7 +916,16 @@
         "zoom": "Zoom dell'interfaccia",
         "zoomHint": "Scala il testo e le spaziature basate su rem in tutta l'app. Alcuni pannelli a pixel fissi mantengono i loro limiti pratici di dimensione.",
         "zoomIn": "Aumenta lo zoom",
-        "zoomOut": "Riduci lo zoom"
+        "zoomOut": "Riduci lo zoom",
+        "commentMarkers": "Sezioni marcate nelle pagine",
+        "commentMarkersHint": "Regole per coppie di commenti come <!-- nome:start --> e <!-- nome:end --> durante la lettura delle pagine. Usa * come carattere jolly, ad es. tool:*. Un nome esatto prevale su un jolly; i marcatori senza regola restano visibili.",
+        "commentMarkerName": "Nome del marcatore",
+        "commentMarkerMode": "Cosa nascondere",
+        "commentMarkerHideContent": "Nascondi marcatori e contenuto",
+        "commentMarkerHideMarkers": "Nascondi solo i marcatori",
+        "commentMarkerShow": "Mostra tutto",
+        "commentMarkerAdd": "Aggiungi regola",
+        "commentMarkerRemove": "Rimuovi regola"
       },
       "maintenance": {
         "title": "Manutenzione",

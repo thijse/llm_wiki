@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next"
 import { Label } from "@/components/ui/label"
-import { Plus, Minus } from "lucide-react"
+import { Plus, Minus, Trash2 } from "lucide-react"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
 import type { AppTheme } from "@/lib/theme"
+import type { CommentMarkerMode, CommentMarkerRule } from "@/lib/comment-markers"
 import { useState, useEffect } from "react"
 import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, ZOOM_STEP, clampZoomLevel, roundZoomLevel } from "@/stores/zoom-store"
 
@@ -23,6 +24,12 @@ const THEMES = [
   { value: "light" as const, labelKey: "settings.sections.interface.themeLight" },
   { value: "dark" as const, labelKey: "settings.sections.interface.themeDark" },
   { value: "system" as const, labelKey: "settings.sections.interface.themeSystem" },
+]
+
+const MARKER_MODES: Array<{ value: CommentMarkerMode; labelKey: string }> = [
+  { value: "hide-content", labelKey: "settings.sections.interface.commentMarkerHideContent" },
+  { value: "hide-markers", labelKey: "settings.sections.interface.commentMarkerHideMarkers" },
+  { value: "show", labelKey: "settings.sections.interface.commentMarkerShow" },
 ]
 
 export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
@@ -49,6 +56,12 @@ export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
       setInputText(String(Math.round(level * 100)))
     }
   }
+
+  const rules = draft.commentMarkerRules
+  const setRules = (next: CommentMarkerRule[]) => setDraft("commentMarkerRules", next)
+  const updateRule = (index: number, patch: Partial<CommentMarkerRule>) =>
+    setRules(rules.map((rule, at) => (at === index ? { ...rule, ...patch } : rule)))
+
   return (
     <div className="space-y-6">
       <div>
@@ -152,6 +165,52 @@ export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
         <p className="text-xs text-muted-foreground">
           {t("settings.sections.interface.zoomHint")}
         </p>
+      </div>
+
+      <div className="space-y-2">
+        <Label>{t("settings.sections.interface.commentMarkers")}</Label>
+        <p className="text-xs text-muted-foreground">
+          {t("settings.sections.interface.commentMarkersHint")}
+        </p>
+        {rules.map((rule, index) => (
+          <div key={index} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={rule.name}
+              placeholder="workwiki:sources"
+              aria-label={t("settings.sections.interface.commentMarkerName")}
+              onChange={(event) => updateRule(index, { name: event.target.value })}
+              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            />
+            <select
+              value={rule.mode}
+              aria-label={t("settings.sections.interface.commentMarkerMode")}
+              onChange={(event) => updateRule(index, { mode: event.target.value as CommentMarkerMode })}
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+            >
+              {MARKER_MODES.map((mode) => (
+                <option key={mode.value} value={mode.value}>{t(mode.labelKey)}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setRules(rules.filter((_, at) => at !== index))}
+              className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              aria-label={t("settings.sections.interface.commentMarkerRemove")}
+              title={t("settings.sections.interface.commentMarkerRemove")}
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => setRules([...rules, { name: "", mode: "hide-content" }])}
+          className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent"
+        >
+          <Plus className="size-3.5" />
+          {t("settings.sections.interface.commentMarkerAdd")}
+        </button>
       </div>
     </div>
   )

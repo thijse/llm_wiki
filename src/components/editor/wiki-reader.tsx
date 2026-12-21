@@ -1,5 +1,5 @@
 import { useMemo } from "react"
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { type Options as MarkdownOptions } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
@@ -12,6 +12,7 @@ import { detectLanguage } from "@/lib/detect-language"
 import { getHtmlLang, getTextDirection } from "@/lib/language-metadata"
 import { useWikiStore } from "@/stores/wiki-store"
 import { MermaidDiagram, unwrapMermaidPre } from "@/components/mermaid-diagram"
+import { remarkCommentMarkers } from "@/lib/comment-markers"
 
 interface WikiReaderProps {
   body: string
@@ -45,7 +46,11 @@ export function WikiReader({ body, sourceBody, sourceOffset = 0, filePath }: Wik
   const project = useWikiStore((s) => s.project)
   const projectPathIndex = useWikiStore((s) => s.projectPathIndex)
   const openPathInPreview = useWikiStore((s) => s.openPathInPreview)
-
+  const commentMarkerRules = useWikiStore((s) => s.generalConfig.commentMarkerRules)
+  const remarkPlugins = useMemo<MarkdownOptions["remarkPlugins"]>(
+    () => [remarkGfm, remarkMath, [remarkCommentMarkers, commentMarkerRules]],
+    [commentMarkerRules],
+  )
   // Image embeds (`![[…]]`) must be rewritten BEFORE the generic
   // wikilink pass, otherwise the embed target gets mangled into a
   // `#fragment` link.
@@ -110,7 +115,7 @@ export function WikiReader({ body, sourceBody, sourceOffset = 0, filePath }: Wik
       style={{ textAlign: "start" }}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={[rehypeKatex]}
         components={{
           p: ({ node, children, ...props }) => <p {...sourceAttrs(node)} {...props}>{children}</p>,

@@ -8,6 +8,7 @@ import {
 } from "@/lib/wiki-page-resolver"
 import { DEFAULT_GRAPH_FILTERS, type GraphFilterState } from "@/lib/graph-filters"
 import type { OutputLanguage } from "@/lib/output-language-options"
+import type { CommentMarkerRule } from "@/lib/comment-markers"
 
 /**
  * Wire protocol used when `provider === "custom"`. Other providers have a
@@ -265,6 +266,7 @@ export function createDefaultGraphUiState(): GraphUiState {
 export interface GeneralConfig {
   autostart: boolean
   closeBehavior: CloseBehavior
+  commentMarkerRules: CommentMarkerRule[]
 }
 
 interface SourceWatchConfig {
@@ -721,6 +723,7 @@ export const useWikiStore = create<WikiState>((set) => ({
   generalConfig: {
     autostart: false,
     closeBehavior: "minimize",
+    commentMarkerRules: [],
   },
 
   graphUiState: createDefaultGraphUiState(),

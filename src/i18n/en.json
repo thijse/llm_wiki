@@ -916,7 +916,16 @@
         "zoom": "Interface zoom",
         "zoomHint": "Scales text and rem-based spacing across the app. Some fixed pixel panels keep their practical size limits.",
         "zoomIn": "Zoom in",
-        "zoomOut": "Zoom out"
+        "zoomOut": "Zoom out",
+        "commentMarkers": "Marked sections in pages",
+        "commentMarkersHint": "Rules for comment pairs like <!-- name:start --> and <!-- name:end --> when reading pages. Use * as a wildcard, e.g. tool:*. An exact name beats a wildcard; markers without a rule stay visible.",
+        "commentMarkerName": "Marker name",
+        "commentMarkerMode": "What to hide",
+        "commentMarkerHideContent": "Hide markers and content",
+        "commentMarkerHideMarkers": "Hide markers only",
+        "commentMarkerShow": "Show everything",
+        "commentMarkerAdd": "Add rule",
+        "commentMarkerRemove": "Remove rule"
       },
       "maintenance": {
         "title": "Maintenance",
