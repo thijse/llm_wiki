@@ -50,7 +50,7 @@
 - **Mermaid Diagram Rendering** — render Mermaid code blocks directly in chat and preview, with compact syntax-error cards instead of raw parser output
 - **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries
 - **Chrome Web Clipper** — one-click web page capture with auto-ingest into knowledge base
-- **Local HTTP API + MCP Server + AI Agent Skill** — built-in `127.0.0.1:19828` JSON API and bundled MCP server for hybrid search, file read, graph traversal, and source rescan; ready-made [agent skill](https://github.com/nashsu/llm_wiki_skill) installs into Claude Code / Codex with one command (`npx skills add …`)
+- **Local HTTP API + MCP Server + AI Agent Skill** — built-in `127.0.0.1:19828` JSON API and bundled MCP server for hybrid search, file read, graph traversal, source rescan, and ingest queue control; ready-made [agent skill](https://github.com/nashsu/llm_wiki_skill) installs into Claude Code / Codex with one command (`npx skills add …`)
 
 ## What is this?
 
@@ -272,6 +272,7 @@ Not in the original. Rich Markdown rendering across chat and preview:
 - **Unicode fallback** — 100+ symbol mappings (α, ∑, →, ≤, etc.) for simple inline notation outside math blocks
 - **Mermaid code blocks** — fenced `mermaid` diagrams render directly as flowcharts, sequence diagrams, and other Mermaid-supported visuals
 - **Compact Mermaid errors** — syntax failures are captured inside a small error card instead of spilling raw parser output into the chat
+- **Marked comment sections** — for comment pairs such as `<!-- tool:notes:start -->` … `<!-- tool:notes:end -->`, **Settings → Interface** rules choose per name (with `*` wildcards) whether the reader hides the markers and their content, hides only the markers, or shows everything. Markers without a rule stay visible, and the file itself is never changed
 
 ### 12. Review System (Async Human-in-the-Loop)
 
@@ -452,10 +453,12 @@ LLM Wiki ships a built-in local HTTP API at `http://127.0.0.1:19828` (token-prot
 - `GET /api/v1/projects/{id}/graph` — wikilinks graph; supports `q`, `nodeType`, `limit` (max 1000), `offset`, and `edgeScope=page|filtered`, and returns `totalCount` / `hasMore` for large projects
 - `POST /api/v1/projects/{id}/sources/rescan` — trigger a backend rescan
 - `POST /api/v1/projects/{id}/pages/embed` — index one externally created or updated `wiki/*.md` page without rebuilding the whole vector database
+- `GET /api/v1/projects/{id}/ingest/status` — ingest queue counts, paused state, and up to 100 unfinished tasks (`omittedTasks` counts the rest)
+- `POST /api/v1/projects/{id}/ingest/pause`, `…/ingest/resume`, `…/ingest/retry-failed` — control the ingest queue. These only work for the project open in the desktop app (other projects get `409`); a pause lasts until resume or an app restart
 
 Enable the API, generate a token, and choose whether local unauthenticated access is allowed in **Settings → API + MCP**.
 
-For MCP-compatible clients, LLM Wiki also includes a local MCP server in `mcp-server/`. After building it with `npm run mcp:build`, **Settings → API + MCP** shows a copyable MCP client configuration with the correct local path for your machine. The MCP tools call the same API surface, so agent clients can list projects, read files, export unresolved Review items, run hybrid search, inspect the graph, trigger source rescans, and call the same Rust backend Agent chat endpoint without custom HTTP glue code.
+For MCP-compatible clients, LLM Wiki also includes a local MCP server in `mcp-server/`. After building it with `npm run mcp:build`, **Settings → API + MCP** shows a copyable MCP client configuration with the correct local path for your machine. The MCP tools call the same API surface, so agent clients can list projects, read files, export unresolved Review items, run hybrid search, inspect the graph, trigger source rescans, check, pause, resume, or retry the ingest queue, and call the same Rust backend Agent chat endpoint without custom HTTP glue code.
 
 ### Plug your AI agent in with one command
 
