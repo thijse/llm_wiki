@@ -17,7 +17,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install frontend dependencies
         run: npm ci
@@ -76,7 +76,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install frontend dependencies
         run: npm install
@@ -84,10 +84,12 @@ jobs:
       - name: Check frontend build
         run: npx vite build
 
-      - name: Prepare MCP server resources
+      - name: Prepare MCP server and background worker resources
         run: |
           npm --prefix mcp-server ci
           npm run mcp:build
+          npm run build:worker
+          npm run fetch:node
 
       - name: Check Rust build
         working-directory: src-tauri
