@@ -824,6 +824,9 @@
         "interval": "Intervallo di scansione (minuti)",
         "intervalHelp": "Ogni quanto controllare le modifiche. Minimo: 1 minuto.",
         "scanNow": "Scansiona ora",
+        "confirmRemovalsTitle": "Rimuovere le fonti?",
+        "confirmRemovals": "File importati in precedenza che non sono più nella cartella monitorata: {{count}}. Sono più di quanti l'app rimuova da sola, quindi chiede prima. Anche un'unità di rete o una cartella sincronizzata non disponibile può dare questo risultato. Rimuovere queste fonti e le pagine wiki create da esse?",
+        "confirmRemovalsButton": "Rimuovi",
         "scanning": "Scansione...",
         "lastScan": "Ultima scansione: {{time}}",
         "never": "Mai"

@@ -824,6 +824,9 @@
         "interval": "Scan Interval (minutes)",
         "intervalHelp": "How often to check for changes. Minimum: 1 minute.",
         "scanNow": "Scan Now",
+        "confirmRemovalsTitle": "Remove sources?",
+        "confirmRemovals": "Files that were imported before and are no longer in the watched folder: {{count}}. This is more than the app removes on its own, so it asks first. A network drive or sync folder that is not available can also look like this. Remove these sources and the wiki pages made from them?",
+        "confirmRemovalsButton": "Remove",
         "scanning": "Scanning...",
         "lastScan": "Last scan: {{time}}",
         "never": "Never"

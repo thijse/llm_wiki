@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Folder, Play, RefreshCw } from "lucide-react"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
 import { useWikiStore } from "@/stores/wiki-store"
+import { useAppDialog } from "@/stores/app-dialog-store"
 import {
   isProjectManagedScheduledImportPath,
   resolveImportPath,
@@ -22,6 +23,7 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
+  const appDialog = useAppDialog()
   const [isScanning, setIsScanning] = useState(false)
 
   const handleSelectDirectory = async () => {
@@ -42,13 +44,24 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
 
     setIsScanning(true)
     try {
-      await scanAndImport(project, draft.scheduledImportPath)
+      const { heldRemovals } = await scanAndImport(project, draft.scheduledImportPath)
+      if (heldRemovals > 0) {
+        const confirmed = await appDialog.confirm({
+          title: t("settings.sections.scheduledImport.confirmRemovalsTitle"),
+          message: t("settings.sections.scheduledImport.confirmRemovals", { count: heldRemovals }),
+          confirmLabel: t("settings.sections.scheduledImport.confirmRemovalsButton"),
+          variant: "destructive",
+        })
+        if (confirmed) {
+          await scanAndImport(project, draft.scheduledImportPath, { confirmRemovals: true })
+        }
+      }
     } catch (err) {
       console.error("[Scheduled Import] Manual scan failed:", err)
     } finally {
       setIsScanning(false)
     }
-  }, [project, draft.scheduledImportPath, isScanning])
+  }, [appDialog, project, draft.scheduledImportPath, isScanning, t])
 
   const lastScanDate = scheduledImportConfig.lastScan
     ? new Date(scheduledImportConfig.lastScan).toLocaleString()

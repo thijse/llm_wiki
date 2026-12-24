@@ -55,6 +55,7 @@ vi.mock("@/lib/project-store", () => ({
 }))
 
 import {
+  checkScheduledImportRemovals,
   isProjectManagedScheduledImportPath,
   resolveImportPath,
   scheduledImportDestinationForFile,
@@ -64,6 +65,19 @@ import {
   shouldSkipScheduledImportFile,
 } from "./scheduled-import"
 import { useWikiStore } from "@/stores/wiki-store"
+
+describe("checkScheduledImportRemovals", () => {
+  it("allows a few removals, or up to one in ten", () => {
+    expect(checkScheduledImportRemovals({ known: 4, removed: 3, seen: 1 })).toEqual({ allowed: true })
+    expect(checkScheduledImportRemovals({ known: 100, removed: 10, seen: 90 })).toEqual({ allowed: true })
+    expect(checkScheduledImportRemovals({ known: 100, removed: 11, seen: 89 })).toEqual({ allowed: false, reason: "too-many" })
+  })
+
+  it("never removes on its own when the folder looks empty", () => {
+    expect(checkScheduledImportRemovals({ known: 1, removed: 1, seen: 0 })).toEqual({ allowed: false, reason: "folder-empty" })
+    expect(checkScheduledImportRemovals({ known: 1, removed: 1, seen: 0, confirmed: true })).toEqual({ allowed: true })
+  })
+})
 
 describe("scheduled import path handling", () => {
   const projectPath = "/Users/me/wiki-project"
@@ -439,7 +453,10 @@ describe("scanAndImport failure handling", () => {
         },
       },
     }))
-    mocks.listDirectory.mockResolvedValue([])
+    mocks.listDirectory.mockResolvedValue([
+      { name: "paper.pdf", path: "/Users/me/inbox/paper.pdf", is_dir: false },
+    ])
+    mocks.enqueueSourceIngest.mockResolvedValue(["task-1"])
 
     await scanAndImport(project, "/Users/me/inbox")
 
@@ -453,6 +470,56 @@ describe("scanAndImport failure handling", () => {
       "/Users/me/wiki-project/.llm-wiki/scheduled-import-db.json",
       expect.not.stringContaining("old.pdf"),
     )
+  })
+
+  it("keeps sources when the watched folder looks empty, and removes them after confirmation", async () => {
+    mocks.fileExists.mockResolvedValue(true)
+    mocks.readFile.mockResolvedValue(JSON.stringify({
+      version: 1,
+      directories: {
+        "/Users/me/inbox": { files: { "/Users/me/inbox/old.pdf": "old-md5" }, lastScan: 123 },
+      },
+    }))
+    mocks.listDirectory.mockResolvedValue([])
+
+    await expect(scanAndImport(project, "/Users/me/inbox")).resolves.toEqual({ heldRemovals: 1 })
+    expect(mocks.deleteSourceFile).not.toHaveBeenCalled()
+    expect(mocks.writeFileAtomic).toHaveBeenCalledWith(
+      "/Users/me/wiki-project/.llm-wiki/scheduled-import-db.json",
+      expect.stringContaining('"/Users/me/inbox/old.pdf": "old-md5"'),
+    )
+
+    await expect(scanAndImport(project, "/Users/me/inbox", { confirmRemovals: true })).resolves.toEqual({ heldRemovals: 0 })
+    expect(mocks.deleteSourceFile).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps sources when many files disappear at once, but still removes excluded ones", async () => {
+    const known = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [`/Users/me/inbox/doc${i}.pdf`, `md5-${i}`]),
+    )
+    known["/Users/me/inbox/settings.json"] = "old-md5"
+    mocks.fileExists.mockResolvedValue(true)
+    mocks.readFile.mockResolvedValue(JSON.stringify({
+      version: 1,
+      directories: { "/Users/me/inbox": { files: known, lastScan: 123 } },
+    }))
+    // Five documents are gone; settings.json is still there but now excluded as a config file.
+    mocks.listDirectory.mockResolvedValue([
+      ...[5, 6, 7, 8, 9].map((i) => ({ name: `doc${i}.pdf`, path: `/Users/me/inbox/doc${i}.pdf`, is_dir: false })),
+      { name: "settings.json", path: "/Users/me/inbox/settings.json", is_dir: false },
+    ])
+    mocks.getFileMd5.mockImplementation(async (path: string) => `md5-${path.match(/doc(\d)/)?.[1]}`)
+
+    await expect(scanAndImport(project, "/Users/me/inbox")).resolves.toEqual({ heldRemovals: 5 })
+    expect(mocks.deleteSourceFile).toHaveBeenCalledTimes(1)
+    expect(mocks.deleteSourceFile).toHaveBeenCalledWith(
+      project.path,
+      "/Users/me/wiki-project/raw/sources/scheduled-import/settings.json",
+      expect.any(Object),
+    )
+    const saved = String(mocks.writeFileAtomic.mock.calls[0][1])
+    expect(saved).toContain('"/Users/me/inbox/doc0.pdf"')
+    expect(saved).not.toContain("settings.json")
   })
 
   it("keeps an existing source record when the file is temporarily unreadable", async () => {

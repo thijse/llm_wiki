@@ -63,6 +63,39 @@ type ScanOptions = {
   runId?: number
   allowInactive?: boolean
   sourceWatchConfig?: SourceWatchConfig
+  /** The user confirmed that the files missing from the folder were deleted on purpose. */
+  confirmRemovals?: boolean
+}
+
+export interface ScanResult {
+  /** Sources whose files are gone from the folder, kept because the removal needs a confirmation. */
+  heldRemovals: number
+}
+
+const NOTHING_HELD: ScanResult = { heldRemovals: 0 }
+
+/** Without a confirmation, one scan may remove a few sources, or at most this share of them. */
+const MAX_UNCONFIRMED_REMOVAL_SHARE = 0.1
+const SMALL_REMOVAL_COUNT = 3
+
+export type RemovalCheck = { allowed: true } | { allowed: false; reason: "folder-empty" | "too-many" }
+
+/**
+ * A scan that cannot see a file does not prove the file was deleted: a network drive or a sync
+ * folder can look empty or half-filled for a while. Large removals wait for the user.
+ */
+export function checkScheduledImportRemovals(counts: {
+  known: number
+  removed: number
+  seen: number
+  confirmed?: boolean
+}): RemovalCheck {
+  if (counts.removed === 0 || counts.confirmed) return { allowed: true }
+  if (counts.seen === 0) return { allowed: false, reason: "folder-empty" }
+  if (counts.removed > SMALL_REMOVAL_COUNT && counts.removed > counts.known * MAX_UNCONFIRMED_REMOVAL_SHARE) {
+    return { allowed: false, reason: "too-many" }
+  }
+  return { allowed: true }
 }
 
 const EMPTY_DB: ImportDb = {
@@ -172,6 +205,27 @@ function notifyManagedScheduledImportPath(project: WikiProject, importRoot: stri
     title: "Scheduled import skipped",
     status: "error",
     detail: `Scheduled import path is inside or contains the current LLM Wiki project: ${importRoot}. Choose an external folder; project sources are handled by source folder monitoring.`,
+    filesWritten: [],
+  })
+}
+
+function notifyHeldScheduledImportRemovals(
+  project: WikiProject,
+  importRoot: string,
+  count: number,
+  reason: "folder-empty" | "too-many",
+): void {
+  const key = `${project.id}:${normalizePath(importRoot)}:held:${count}`
+  if (managedPathWarningKeys.has(key)) return
+  managedPathWarningKeys.add(key)
+  const why = reason === "folder-empty"
+    ? "the folder looks empty, which also happens when a network drive or a sync folder is not available"
+    : "that is more than one in ten of the imported files at once"
+  useActivityStore.getState().addItem({
+    type: "ingest",
+    title: "Scheduled import: sources kept",
+    status: "error",
+    detail: `${count} files that were imported before are missing from the watched folder ${importRoot}. Their sources and wiki pages were not removed, because ${why}. If you deleted the files on purpose, open Settings, Scheduled import, and click Scan Now to confirm.`,
     filesWritten: [],
   })
 }
@@ -324,12 +378,9 @@ async function cleanupRemovedScheduledImports(
   project: WikiProject,
   importRoot: string,
   db: ImportDb,
-  observedEligibleKeys: ReadonlySet<string>,
+  removedKeys: string[],
   nextDb: ImportDb,
 ): Promise<boolean> {
-  const removedKeys = Object.keys(db.files).filter(
-    (key) => !observedEligibleKeys.has(key) && !(key in nextDb.files),
-  )
   if (removedKeys.length === 0) return false
 
   const destinations = removedKeys.map((key) => ({
@@ -448,8 +499,8 @@ export async function scanAndImport(
   project: WikiProject,
   importPath: string,
   options: ScanOptions = {},
-): Promise<void> {
-  if (!importPath) return
+): Promise<ScanResult> {
+  if (!importPath) return NOTHING_HELD
 
   const projectPath = normalizePath(project.path)
   const importRoot = resolveImportPath(projectPath, importPath)
@@ -460,16 +511,17 @@ export async function scanAndImport(
     if (isCurrentProject(project.id)) {
       notifyManagedScheduledImportPath(project, importRoot)
     }
-    return
+    return NOTHING_HELD
   }
 
-  if (scanning) return
+  if (scanning) return NOTHING_HELD
 
   scanning = true
+  let heldRemovals = 0
 
   try {
     if (!isCurrentRun(project.id, options.runId, options.allowInactive)) {
-      return
+      return NOTHING_HELD
     }
 
     const tree = await listDirectory(importRoot)
@@ -485,8 +537,12 @@ export async function scanAndImport(
     const nextStatCache: Record<string, ImportStat> = {}
     const changedFiles: Array<{ key: string; md5: string; destPath: string }> = []
     const observedEligibleKeys = new Set<string>()
+    // Every file in the listing, eligible or not: a source whose file is listed but now excluded by
+    // the user's rules was not lost by a bad scan.
+    const listedKeys = new Set<string>()
 
     for (const file of collectFiles(tree)) {
+      listedKeys.add(dbDirectoryKey(file.path))
       try {
         const sourcePath = normalizePath(file.path)
         if (
@@ -501,7 +557,7 @@ export async function scanAndImport(
         const key = dbDirectoryKey(sourcePath)
 
         if (!isCurrentRun(project.id, options.runId, options.allowInactive)) {
-          return
+          return NOTHING_HELD
         }
 
         const size = await getFileSize(sourcePath)
@@ -551,28 +607,42 @@ export async function scanAndImport(
     }
 
     if (!isCurrentRun(project.id, options.runId, options.allowInactive)) {
-      return
+      return NOTHING_HELD
     }
 
     let removedSourcesChanged = false
+    const removedKeys = Object.keys(db.files).filter(
+      (key) => !observedEligibleKeys.has(key) && !(key in nextDb.files),
+    )
+    const missingKeys = removedKeys.filter((key) => !listedKeys.has(key))
+    const removal = checkScheduledImportRemovals({
+      known: Object.keys(db.files).length,
+      removed: missingKeys.length,
+      seen: listedKeys.size,
+      confirmed: options.confirmRemovals,
+    })
+    const keysToRemove = removal.allowed ? removedKeys : removedKeys.filter((key) => listedKeys.has(key))
+    const keysToKeep = removedKeys.filter((key) => !keysToRemove.includes(key))
     if (isCurrentProject(project.id)) {
       removedSourcesChanged = await cleanupRemovedScheduledImports(
         project,
         importRoot,
         db,
-        observedEligibleKeys,
+        keysToRemove,
         nextDb,
       )
-    } else {
-      // Defer destructive cleanup until the project is opened. Preserve old
-      // records so the first active scan can still identify removals.
-      for (const [key, md5] of Object.entries(db.files)) {
-        if (!observedEligibleKeys.has(key)) nextDb.files[key] = md5
+      for (const key of keysToKeep) nextDb.files[key] = db.files[key]
+      if (!removal.allowed) {
+        notifyHeldScheduledImportRemovals(project, importRoot, missingKeys.length, removal.reason)
+        heldRemovals = missingKeys.length
       }
+    } else {
+      // Deleting waits until the project is open. Keep the records so that scan still sees the removals.
+      for (const key of removedKeys) nextDb.files[key] = db.files[key]
     }
 
     if (!isCurrentRun(project.id, options.runId, options.allowInactive)) {
-      return
+      return NOTHING_HELD
     }
 
     if (changedFiles.length > 0) {
@@ -636,6 +706,7 @@ export async function scanAndImport(
   } finally {
     scanning = false
   }
+  return { heldRemovals }
 }
 
 export function startScheduledImport(

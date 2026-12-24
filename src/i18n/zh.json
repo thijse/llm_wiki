@@ -824,6 +824,9 @@
         "interval": "扫描间隔（分钟）",
         "intervalHelp": "检查变更的频率。最小值：1 分钟。",
         "scanNow": "立即扫描",
+        "confirmRemovalsTitle": "删除来源？",
+        "confirmRemovals": "之前导入、但已不在监视文件夹中的文件：{{count}} 个。这超过了应用自动删除的数量，所以先询问你。网络驱动器或同步文件夹暂时不可用时也会出现这种情况。要删除这些来源以及由它们生成的 wiki 页面吗？",
+        "confirmRemovalsButton": "删除",
         "scanning": "扫描中...",
         "lastScan": "上次扫描：{{time}}",
         "never": "从未"
