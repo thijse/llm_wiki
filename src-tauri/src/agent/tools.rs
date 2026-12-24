@@ -3124,10 +3124,16 @@ mod tests {
             "hello"
         );
         assert!(!root.join("generated.txt").exists());
-        assert!(output
-            .stdout
-            .replace('\\', "/")
-            .contains(&workspace.to_string_lossy().replace('\\', "/")));
+        // Windows paths are case-insensitive; TEMP may differ in case from the real folder.
+        let normalize = |s: &str| {
+            let s = s.replace('\\', "/");
+            if cfg!(windows) {
+                s.to_lowercase()
+            } else {
+                s
+            }
+        };
+        assert!(normalize(&output.stdout).contains(&normalize(&workspace.to_string_lossy())));
         assert!(output
             .generated_files
             .iter()

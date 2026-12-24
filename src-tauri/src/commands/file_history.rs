@@ -110,7 +110,28 @@ fn project_root_for(path: &Path) -> Option<PathBuf> {
 }
 
 fn history_path(root: &Path, path: &Path) -> PathBuf {
-    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    let relative = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned();
+    // Callers pass `wiki/page.md` or a canonical `wiki\page.md`; both must address one store.
+    let normalized = if cfg!(windows) {
+        relative.replace('\\', "/")
+    } else {
+        relative.clone()
+    };
+    let primary = history_store_path(root, &normalized);
+    if normalized != relative && !primary.exists() {
+        let legacy = history_store_path(root, &relative);
+        if legacy.exists() {
+            return legacy;
+        }
+    }
+    primary
+}
+
+fn history_store_path(root: &Path, relative: &str) -> PathBuf {
     // Fixed FNV-1a keeps history addresses stable across Rust/toolchain upgrades.
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in relative.as_bytes() {
@@ -498,6 +519,39 @@ mod tests {
         record_file_version(&file, "agent", "test.write");
 
         assert!(!history_dir(&root).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn reads_history_stored_under_the_legacy_backslash_key() {
+        let root = std::env::temp_dir().join(format!("llm-wiki-history-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".llm-wiki")).unwrap();
+        fs::create_dir_all(root.join("wiki")).unwrap();
+        enable_history(&root, 10);
+        let file = root.join("wiki").join("page.md");
+        fs::write(&file, "current").unwrap();
+        let legacy = history_store_path(&root, "wiki\\page.md");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let entry = FileHistoryEntry {
+            id: "legacy-1".to_string(),
+            path: file.to_string_lossy().replace('\\', "/"),
+            timestamp: 1,
+            author: "agent".to_string(),
+            tool: "test.legacy".to_string(),
+            content: "old".to_string(),
+        };
+        fs::write(&legacy, serde_json::to_string(&vec![entry]).unwrap()).unwrap();
+
+        let entries = list_file_history(
+            root.to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "legacy-1");
         let _ = fs::remove_dir_all(root);
     }
 

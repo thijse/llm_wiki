@@ -47,7 +47,8 @@ fn is_absolute_path_cross_platform(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    if Path::new(path).is_absolute() {
+    // Matches the frontend's isAbsolutePath: on Windows `/x` is drive-rooted, never cwd-relative.
+    if Path::new(path).is_absolute() || path.starts_with('/') {
         return true;
     }
 
