@@ -161,6 +161,14 @@ describe("serializeBaseline", () => {
     expect(text).toBe('{\n  "version": 1,\n  "findings": [\n    {"tool":"t","rule":"r","path":"p","message":"m","count":2,"reason":"r1","expires":"2027-01-31"}\n  ]\n}\n')
     expect(JSON.parse(serializeBaseline(empty))).toEqual(empty)
   })
+
+  it("sorts entries by tool, rule, path and message, whatever order the tools ran in", () => {
+    const entry = (tool: string, rule: string, path: string) => ({ tool, rule, path, message: "m", count: 1 })
+    const a = [entry("oxlint", "b", "src/z.ts"), entry("clippy", "x", "src-tauri/a.rs"), entry("oxlint", "a", "src/z.ts"), entry("Zed", "r", "p")]
+    const text = serializeBaseline({ version: 1, findings: a })
+    expect(serializeBaseline({ version: 1, findings: [...a].reverse() })).toBe(text)
+    expect(JSON.parse(text).findings.map((e: { tool: string; rule: string }) => `${e.tool}/${e.rule}`)).toEqual(["Zed/r", "clippy/x", "oxlint/a", "oxlint/b"])
+  })
 })
 
 describe("text output for agents", () => {

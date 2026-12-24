@@ -144,6 +144,13 @@ describe("fromCargo", () => {
     expect(fromCargo("").failures).toEqual(["cargo: no build-finished message (did the command run?)"])
   })
 
+  it("treats a coded compiler error (E0514 stale artifact, E0308 type error) as a failure, not a finding", () => {
+    const stale = { level: "error", message: "found crate `tauri_build` compiled by an incompatible version of rustc", code: { code: "E0514" }, spans: [span] }
+    const out = fromCargo([msg(stale), done(false)].join("\n"))
+    expect(out.findings).toEqual([])
+    expect(out.failures).toEqual(["cargo: src\\lib.rs:10 E0514 found crate `tauri_build` compiled by an incompatible version of rustc"])
+  })
+
   it("does not call a failed build clean when only deny-level lints failed it", () => {
     const denied = fromCargo([msg({ ...lint, level: "error" }), done(false)].join("\n"))
     expect(denied.failures).toEqual([])

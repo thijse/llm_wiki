@@ -1,6 +1,6 @@
 // @ts-check
 // Runner logic without I/O: arguments, path rebasing, decisions, and the text/JSON/annotation outputs.
-import { applyBaseline, buildBaseline, pruneBaseline } from "./findings.mjs"
+import { applyBaseline, buildBaseline, findingKey, pruneBaseline } from "./findings.mjs"
 
 /**
  * @typedef {import("./findings.mjs").Finding} Finding
@@ -135,11 +135,15 @@ export function decide({ findings, failures, baseline, policy, today, options, c
 }
 
 /**
- * One finding per line, keys in a fixed order: reviewable diffs and fewer merge conflicts.
+ * One finding per line, keys in a fixed order, entries sorted (ordinal, not locale): reviewable diffs and fewer merge conflicts.
  * @param {Baseline} baseline
  */
 export function serializeBaseline(baseline) {
-  const lines = baseline.findings.map((e) => {
+  const sorted = baseline.findings
+    .map((e) => /** @type {const} */ ([findingKey(e), e]))
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([, e]) => e)
+  const lines = sorted.map((e) => {
     /** @type {Record<string, unknown>} */
     const ordered = { tool: e.tool, rule: e.rule, path: e.path, message: e.message, count: e.count }
     if (e.reason) ordered.reason = e.reason

@@ -79,6 +79,11 @@ export function fromCargo(text) {
       continue
     }
     if (!span) continue
+    // rustc's own error codes (E0308, E0514) mean the crate did not compile: a tool failure, not a lint finding.
+    if (m.level === "error" && /^E\d{4}$/.test(code)) {
+      failures.push(`cargo: ${span.file_name}:${span.line_start} ${code} ${m.message}`)
+      continue
+    }
     const path = String(span.file_name).replace(/\\/g, "/")
     // --all-targets reports lib warnings again for the test build.
     const dedupe = `${code}|${path}|${span.line_start}|${span.column_start}|${m.message}`
