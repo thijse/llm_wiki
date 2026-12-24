@@ -813,10 +813,15 @@ fn atomic_replace_file(path: &Path, content: &[u8]) -> Result<(), String> {
                 .map_err(|err| format!("Failed to stage existing wiki page: {err}"))?;
         }
         if let Err(err) = fs::rename(&temp, path) {
-            if had_target {
-                let _ = fs::rename(&backup, path);
-            }
             let _ = fs::remove_file(&temp);
+            if had_target {
+                if let Err(restore_err) = fs::rename(&backup, path) {
+                    return Err(format!(
+                        "Failed to replace wiki page: {err}; restoring the previous version also failed ({restore_err}), it is kept at {}",
+                        backup.display()
+                    ));
+                }
+            }
             return Err(format!("Failed to replace wiki page: {err}"));
         }
         if had_target {

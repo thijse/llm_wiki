@@ -342,76 +342,25 @@ pub async fn search_project_inner(
         tokens
     };
     let query_phrase = trim_query_punctuation(&query.to_lowercase());
-    let mut results = Vec::new();
-    let mut page_paths_by_vector_id = BTreeMap::new();
-    let mut legacy_stem_candidates = BTreeMap::<String, Vec<String>>::new();
-    let mut graph_pages = BTreeMap::new();
-
-    let wiki_root = Path::new(&project_path).join("wiki");
-    if wiki_root.exists() {
-        let mut searched_files = 0usize;
-        for entry in WalkDir::new(&wiki_root).into_iter().filter_map(Result::ok) {
-            if !entry.file_type().is_file()
-                || !entry
-                    .path()
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            {
-                continue;
-            }
-            searched_files += 1;
-            if searched_files > MAX_SEARCH_FILES {
-                eprintln!(
-                    "[Search] stopped scanning wiki after {MAX_SEARCH_FILES} markdown files in {project_path}"
-                );
-                break;
-            }
-            let content = match fs::read_to_string(entry.path()) {
-                Ok(content) => content,
-                Err(_) => continue,
-            };
-            let relative_path = relative_to_project(&project_path, entry.path());
-            if let Some(vector_id) = vector_page_id(&relative_path) {
-                page_paths_by_vector_id.insert(vector_id, relative_path.clone());
-            }
-            if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
-                legacy_stem_candidates
-                    .entry(stem.to_string())
-                    .or_default()
-                    .push(relative_path.clone());
-            }
-            let title = extract_title(
-                &content,
-                entry
-                    .path()
-                    .file_name()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or_default(),
-            );
-            let hit = score_file(
-                &project_path,
-                entry.path(),
-                &content,
-                &effective_tokens,
-                &query_phrase,
-                &query,
-                include_content,
-            );
-            graph_pages.insert(
-                normalize_path(&relative_path),
-                GraphPage {
-                    path: relative_path,
-                    title,
-                    links: extract_graph_links(&content),
-                    content,
-                },
-            );
-            if let Some(hit) = hit {
-                results.push(hit);
-            }
-        }
-    }
+    // Walking and reading every wiki page blocks; keep it off the async executor.
+    let WikiScan {
+        mut results,
+        page_paths_by_vector_id,
+        legacy_stem_candidates,
+        graph_pages,
+    } = {
+        let (project_path, tokens, phrase, query) = (
+            project_path.clone(),
+            effective_tokens.clone(),
+            query_phrase.clone(),
+            query.clone(),
+        );
+        tauri::async_runtime::spawn_blocking(move || {
+            scan_wiki_pages(&project_path, &tokens, &phrase, &query, include_content)
+        })
+        .await
+        .map_err(|e| format!("wiki scan task failed: {e}"))?
+    };
     let legacy_page_paths = legacy_stem_candidates
         .into_iter()
         .filter_map(|(stem, paths)| (paths.len() == 1).then(|| (stem, paths[0].clone())))
@@ -492,6 +441,96 @@ pub async fn search_project_inner(
         graph_hits,
         results,
     })
+}
+
+struct WikiScan {
+    results: Vec<ProjectSearchResult>,
+    page_paths_by_vector_id: BTreeMap<String, String>,
+    legacy_stem_candidates: BTreeMap<String, Vec<String>>,
+    graph_pages: BTreeMap<String, GraphPage>,
+}
+
+fn scan_wiki_pages(
+    project_path: &str,
+    effective_tokens: &[String],
+    query_phrase: &str,
+    query: &str,
+    include_content: bool,
+) -> WikiScan {
+    let mut scan = WikiScan {
+        results: Vec::new(),
+        page_paths_by_vector_id: BTreeMap::new(),
+        legacy_stem_candidates: BTreeMap::new(),
+        graph_pages: BTreeMap::new(),
+    };
+    let wiki_root = Path::new(project_path).join("wiki");
+    if !wiki_root.exists() {
+        return scan;
+    }
+    let mut searched_files = 0usize;
+    for entry in WalkDir::new(&wiki_root).into_iter().filter_map(Result::ok) {
+        if !entry.file_type().is_file()
+            || !entry
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        searched_files += 1;
+        if searched_files > MAX_SEARCH_FILES {
+            eprintln!(
+                "[Search] stopped scanning wiki after {MAX_SEARCH_FILES} markdown files in {project_path}"
+            );
+            break;
+        }
+        let content = match fs::read_to_string(entry.path()) {
+            Ok(content) => content,
+            Err(_) => continue,
+        };
+        let relative_path = relative_to_project(project_path, entry.path());
+        if let Some(vector_id) = vector_page_id(&relative_path) {
+            scan.page_paths_by_vector_id
+                .insert(vector_id, relative_path.clone());
+        }
+        if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
+            scan.legacy_stem_candidates
+                .entry(stem.to_string())
+                .or_default()
+                .push(relative_path.clone());
+        }
+        let title = extract_title(
+            &content,
+            entry
+                .path()
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default(),
+        );
+        let hit = score_file(
+            project_path,
+            entry.path(),
+            &content,
+            effective_tokens,
+            query_phrase,
+            query,
+            include_content,
+        );
+        scan.graph_pages.insert(
+            normalize_path(&relative_path),
+            GraphPage {
+                path: relative_path,
+                title,
+                links: extract_graph_links(&content),
+                content,
+            },
+        );
+        if let Some(hit) = hit {
+            scan.results.push(hit);
+        }
+    }
+    scan
 }
 
 fn apply_rrf_scores(

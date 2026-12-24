@@ -133,14 +133,18 @@ async fn agent_start_turn<R: tauri::Runtime>(
         .finish(&project.id, &active_session_id, &active_run_id);
     let response = result?;
     if persist_session {
-        app.state::<agent::session::AgentSessionStore>()
+        if let Err(err) = app
+            .state::<agent::session::AgentSessionStore>()
             .append_turn(
                 &project.path,
                 &project.id,
                 &response.session_id,
                 &user_message,
                 &response.message,
-            );
+            )
+        {
+            eprintln!("[agent] chat turn was not saved: {err}");
+        }
     }
     Ok(response)
 }
@@ -239,7 +243,7 @@ async fn agent_start_turn_stream<R: tauri::Runtime>(
         match result {
             Ok(response) => {
                 if persist_session {
-                    app_for_task
+                    if let Err(err) = app_for_task
                         .state::<agent::session::AgentSessionStore>()
                         .append_turn(
                             &project_for_task.path,
@@ -247,7 +251,10 @@ async fn agent_start_turn_stream<R: tauri::Runtime>(
                             &response.session_id,
                             &user_message,
                             &response.message,
-                        );
+                        )
+                    {
+                        eprintln!("[agent] chat turn was not saved: {err}");
+                    }
                 }
             }
             Err(err) => {

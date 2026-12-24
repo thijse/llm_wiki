@@ -19,6 +19,13 @@
       "command": ["cargo", "clippy", "--all-targets", "--message-format=json"],
       "cwd": "src-tauri",
       "format": "cargo-json"
+    },
+    "korsai": {
+      "description": "Rust cross-function analysis (korsai 0.18.1 on PATH; ~10 min cold; models in src-tauri/korsai.toml)",
+      "command": ["korsai", "check", ".", "--format", "sarif", "--color", "never"],
+      "cwd": "src-tauri",
+      "format": "sarif",
+      "okExitCodes": [0, 1]
     }
   },
   "policy": {
@@ -34,7 +41,12 @@
     "report": [
       "clippy::too_many_lines",
       "clippy::cognitive_complexity",
-      "clippy::too_many_arguments"
+      "clippy::too_many_arguments",
+      "korsai:stringly-error",
+      "korsai:untyped-json",
+      "korsai:bool-literal-argument",
+      "korsai:single-instantiation-generic",
+      "korsai:long-file"
     ]
   }
 }

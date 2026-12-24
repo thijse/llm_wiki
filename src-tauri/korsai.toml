@@ -1,0 +1,8 @@
+# Korsai (Rust cross-function analysis) settings. Run via `node scripts/quality/run.mjs --tools=korsai`.
+# Tauri re-exports tokio's runtime as tauri::async_runtime; Korsai's built-in models only know tokio's paths.
+
+[models.blocking]
+offload = ["tauri::async_runtime::spawn_blocking"]
+
+[models.tasks]
+spawner_crates = ["tauri"]

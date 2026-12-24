@@ -2088,14 +2088,18 @@ fn persist_chat_response(
     response: &agent::types::AgentChatResponse,
 ) {
     if prepared.persist_session {
-        app.state::<agent::session::AgentSessionStore>()
+        if let Err(err) = app
+            .state::<agent::session::AgentSessionStore>()
             .append_turn(
                 &prepared.project.path,
                 &prepared.project.id,
                 &response.session_id,
                 &prepared.user_message,
                 &response.message,
-            );
+            )
+        {
+            eprintln!("[api] chat turn was not saved: {err}");
+        }
     }
 }
 

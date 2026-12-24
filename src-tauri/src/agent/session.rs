@@ -43,11 +43,12 @@ impl AgentSessionStore {
         session_id: &str,
         user: &str,
         assistant: &str,
-    ) {
+    ) -> Result<(), String> {
         let now = now_ms();
-        let Ok(mut guard) = self.inner.lock() else {
-            return;
-        };
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Agent session store is unavailable".to_string())?;
         let cache_key = session_cache_key(project_path, session_id);
         let session = guard
             .entry(cache_key)
@@ -69,8 +70,9 @@ impl AgentSessionStore {
             session.messages.drain(0..drop_count);
         }
         session.updated_at = now;
-        let _ = save_session(project_path, session);
+        let saved = save_session(project_path, session);
         trim_session_cache(&mut guard);
+        saved
     }
 
     pub fn recent_messages(
@@ -225,8 +227,12 @@ mod tests {
     fn append_turn_tracks_recent_messages() {
         let project = temp_project("recent");
         let store = AgentSessionStore::default();
-        store.append_turn(project.to_str().unwrap(), "p1", "s1", "hello", "hi");
-        store.append_turn(project.to_str().unwrap(), "p1", "s1", "question", "answer");
+        store
+            .append_turn(project.to_str().unwrap(), "p1", "s1", "hello", "hi")
+            .unwrap();
+        store
+            .append_turn(project.to_str().unwrap(), "p1", "s1", "question", "answer")
+            .unwrap();
 
         let messages = store.recent_messages(project.to_str().unwrap(), "s1", 3);
         assert_eq!(messages.len(), 3);
@@ -247,10 +253,45 @@ mod tests {
     }
 
     #[test]
+    fn append_turn_reports_a_failed_save() {
+        let project = temp_project("save-fails");
+        fs::create_dir_all(project.join(".llm-wiki")).unwrap();
+        // A file where the sessions directory belongs makes the save fail.
+        fs::write(project.join(".llm-wiki").join("agent-sessions"), "x").unwrap();
+        let store = AgentSessionStore::default();
+
+        let err = store
+            .append_turn(project.to_str().unwrap(), "p1", "s1", "hello", "hi")
+            .expect_err("a failed save must be reported");
+
+        assert!(err.contains("session"), "unexpected error: {err}");
+        assert_eq!(
+            store
+                .recent_messages(project.to_str().unwrap(), "s1", 10)
+                .len(),
+            2,
+            "the turn stays available in memory"
+        );
+        fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
+    fn append_turn_rejects_an_invalid_session_id() {
+        let project = temp_project("invalid-id");
+        let store = AgentSessionStore::default();
+        assert!(store
+            .append_turn(project.to_str().unwrap(), "p1", "../escape", "u", "a")
+            .is_err());
+        fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
     fn append_turn_persists_session_to_project_state_dir() {
         let project = temp_project("persist");
         let store = AgentSessionStore::default();
-        store.append_turn(project.to_str().unwrap(), "p1", "s.persist", "hello", "hi");
+        store
+            .append_turn(project.to_str().unwrap(), "p1", "s.persist", "hello", "hi")
+            .unwrap();
 
         let fresh = AgentSessionStore::default();
         let messages = fresh.recent_messages(project.to_str().unwrap(), "s.persist", 10);
@@ -269,13 +310,15 @@ mod tests {
         let project = temp_project("bounded");
         let store = AgentSessionStore::default();
         for idx in 0..(MAX_CACHED_SESSIONS + 5) {
-            store.append_turn(
-                project.to_str().unwrap(),
-                "p1",
-                &format!("s{idx:03}"),
-                "hello",
-                "hi",
-            );
+            store
+                .append_turn(
+                    project.to_str().unwrap(),
+                    "p1",
+                    &format!("s{idx:03}"),
+                    "hello",
+                    "hi",
+                )
+                .unwrap();
         }
         let guard = store.inner.lock().unwrap();
         assert!(guard.len() <= MAX_CACHED_SESSIONS);
@@ -287,20 +330,24 @@ mod tests {
         let project_a = temp_project("isolate-a");
         let project_b = temp_project("isolate-b");
         let store = AgentSessionStore::default();
-        store.append_turn(
-            project_a.to_str().unwrap(),
-            "p1",
-            "same",
-            "hello a",
-            "answer a",
-        );
-        store.append_turn(
-            project_b.to_str().unwrap(),
-            "p2",
-            "same",
-            "hello b",
-            "answer b",
-        );
+        store
+            .append_turn(
+                project_a.to_str().unwrap(),
+                "p1",
+                "same",
+                "hello a",
+                "answer a",
+            )
+            .unwrap();
+        store
+            .append_turn(
+                project_b.to_str().unwrap(),
+                "p2",
+                "same",
+                "hello b",
+                "answer b",
+            )
+            .unwrap();
 
         let a_messages = store.recent_messages(project_a.to_str().unwrap(), "same", 10);
         let b_messages = store.recent_messages(project_b.to_str().unwrap(), "same", 10);
@@ -325,8 +372,12 @@ mod tests {
     fn list_sessions_returns_persisted_sessions_newest_first() {
         let project = temp_project("list");
         let store = AgentSessionStore::default();
-        store.append_turn(project.to_str().unwrap(), "p1", "s1", "one", "a");
-        store.append_turn(project.to_str().unwrap(), "p1", "s2", "two", "b");
+        store
+            .append_turn(project.to_str().unwrap(), "p1", "s1", "one", "a")
+            .unwrap();
+        store
+            .append_turn(project.to_str().unwrap(), "p1", "s2", "two", "b")
+            .unwrap();
 
         let sessions = store.list_sessions(project.to_str().unwrap());
         assert_eq!(sessions.len(), 2);
