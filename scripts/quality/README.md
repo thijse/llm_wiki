@@ -95,7 +95,7 @@ Measured on the developer's Windows machine:
 
 ## HTML report
 
-Every run of `run.mjs` and `check.mjs` (except with `--plan`) adds one line to `.git/quality-logs/runs.jsonl` and then rewrites the page `quality/report.html`. The log stays on your machine, is never committed, and keeps the newest 200 runs. The page is listed in `.gitignore`. To rewrite it by hand, run `node scripts/quality/report.mjs`.
+Every run of `run.mjs` and `check.mjs` (except with `--plan`) adds one line to `.git/quality-logs/runs.jsonl` and then rewrites the page `quality/report.html`. The log stays on your machine, is never committed, and keeps the newest 200 runs. The page itself is part of the repository: commit it together with your changes, so the latest results travel with the code. Because every run rewrites it, the check levels never count it as a change: a full run still counts as passed when only the report changed afterwards. To rewrite it by hand, run `node scripts/quality/report.mjs`.
 
 | Section | Where the data comes from | Maximum length |
 |---|---|---|

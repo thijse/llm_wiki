@@ -107,6 +107,12 @@ describe("verifyFullPass", () => {
     expect(verifyFullPass({ lastFull: null, head, dirty: false }).message).toBe("the full level never passed here; run it first")
     expect(verifyFullPass({ lastFull: head, head: null, dirty: false }).ok).toBe(false)
   })
+
+  it("still passes when later commits only changed the report", () => {
+    const later = "c".repeat(40)
+    expect(verifyFullPass({ lastFull: head, head: later, dirty: false, codeChangedSinceFull: false })).toEqual({ ok: true, message: "the full level passed on aaaaaaaa; only the report changed since" })
+    expect(verifyFullPass({ lastFull: head, head: later, dirty: false, codeChangedSinceFull: true }).ok).toBe(false)
+  })
 })
 
 describe("fullAdvice", () => {

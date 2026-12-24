@@ -36,16 +36,17 @@ export function parseCheckArgs(argv, checks) {
 }
 
 /**
- * Gate for deploy and release scripts: did the full level pass on exactly this commit, with nothing uncommitted?
- * @param {{ lastFull: string | null, head: string | null, dirty: boolean }} state
+ * Gate for deploy and release scripts: did the full level pass on this commit, with nothing uncommitted?
+ * Commits after the pass that only changed the report (codeChangedSinceFull === false) still count.
+ * @param {{ lastFull: string | null, head: string | null, dirty: boolean, codeChangedSinceFull?: boolean | null }} state
  * @returns {{ ok: boolean, message: string }}
  */
-export function verifyFullPass({ lastFull, head, dirty }) {
+export function verifyFullPass({ lastFull, head, dirty, codeChangedSinceFull = null }) {
   if (!head) return { ok: false, message: "not a git repository with commits" }
   if (!lastFull) return { ok: false, message: "the full level never passed here; run it first" }
-  if (lastFull !== head) return { ok: false, message: `the full level last passed on ${lastFull.slice(0, 8)}, not on HEAD ${head.slice(0, 8)}; run it again` }
-  if (dirty) return { ok: false, message: `the full level passed on HEAD ${head.slice(0, 8)}, but there are uncommitted changes since` }
-  return { ok: true, message: `the full level passed on HEAD ${head.slice(0, 8)}` }
+  if (lastFull !== head && codeChangedSinceFull !== false) return { ok: false, message: `the full level last passed on ${lastFull.slice(0, 8)}, not on HEAD ${head.slice(0, 8)}; run it again` }
+  if (dirty) return { ok: false, message: `the full level passed on ${lastFull.slice(0, 8)}, but there are uncommitted changes since` }
+  return { ok: true, message: lastFull === head ? `the full level passed on HEAD ${head.slice(0, 8)}` : `the full level passed on ${lastFull.slice(0, 8)}; only the report changed since` }
 }
 
 /**

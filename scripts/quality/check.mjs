@@ -44,8 +44,13 @@ if (options.help) {
 const gitDir = git(["rev-parse", "--absolute-git-dir"])
 const markerPath = gitDir ? join(gitDir, "quality-last-full") : null
 const lastFull = markerPath && existsSync(markerPath) ? readFileSync(markerPath, "utf8").trim() : null
+// The report is rewritten by every run, so it never counts as a code change.
+const notReport = ["--", ".", ":(exclude)quality/report.html"]
+const isDirty = () => git(["status", "--porcelain", "--untracked-files=no", ...notReport]) !== ""
 if (options.verifyFull) {
-  const gate = verifyFullPass({ lastFull, head: git(["rev-parse", "HEAD"]), dirty: git(["status", "--porcelain", "--untracked-files=no"]) !== "" })
+  const head = git(["rev-parse", "HEAD"])
+  const changedSinceFull = lastFull && head ? git(["diff", "--name-only", lastFull, head, ...notReport]) : null
+  const gate = verifyFullPass({ lastFull, head, dirty: isDirty(), codeChangedSinceFull: changedSinceFull === null ? null : changedSinceFull !== "" })
   console.log(`check: ${gate.ok ? "PASS" : "FAIL"} ${gate.message}`)
   process.exit(gate.ok ? CHECK_EXIT.pass : CHECK_EXIT.failed)
 }
@@ -121,9 +126,8 @@ for (const p of planned) {
 
 if (!options.plan && !failed && options.level === checks.fullLevel && markerPath) {
   const head = git(["rev-parse", "HEAD"])
-  const dirty = git(["status", "--porcelain", "--untracked-files=no"])
   // Only a clean tree proves the commit passed.
-  if (head && dirty === "") writeFileSync(markerPath, `${head}\n`)
+  if (head && !isDirty()) writeFileSync(markerPath, `${head}\n`)
 }
 
 console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan }))
