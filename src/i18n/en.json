@@ -929,11 +929,11 @@
       },
       "maintenance": {
         "worker": {
-          "title": "Background worker",
-          "enabled": "Run ingest in the background worker (experimental)",
-          "enabledHint": "Processes sources in a separate background process, so ingest keeps running when this window reloads. Takes effect after restarting the app.",
-          "restartNeeded": "Restart the app to apply this change.",
-          "restart": "Restart worker",
+          "title": "Background processing",
+          "enabled": "Process sources in the background (test version)",
+          "enabledHint": "The app adds sources to the wiki in a separate background program, so the work keeps going when this window reloads. The change takes effect after you restart the app.",
+          "restartNeeded": "Restart the app to use this change.",
+          "restart": "Restart the background program",
           "state": {
             "disabled": "Off",
             "starting": "Starting",
