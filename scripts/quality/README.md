@@ -72,7 +72,7 @@ Each step has a `lane`. Steps in the same lane run one after another; different 
 
 ### Building and installing locally (Windows)
 
-`scripts/deploy-local.ps1` builds the app from this repository and installs it in a separate folder (default `%LOCALAPPDATA%\LLM Wiki Source`), so an official install stays untouched. By default it runs the standard level, makes a fast build and installs it; it warns when a full check is advised. `-Release` installs the release build, but only after `--verify-full` passes. `-SkipChecks` skips the checks for an urgent fix, with a warning. `-NoBuild` installs the existing build. It refuses to stop the app while an ingest is running (override with `-Force`), keeps the previous exe as `llm-wiki.exe.bak`, and checks that the installed exe matches the build. Run it without options to see the options.
+`scripts/deploy-local.ps1` builds the app from this repository and installs it in a separate folder (default `%LOCALAPPDATA%\LLM Wiki Source`), so an official install stays untouched. By default it runs the standard level, makes a fast build and installs it; it warns when a full check is advised. `-Release` installs the release build, but only after `--verify-full` passes. `-SkipChecks` skips the checks for an urgent fix, with a warning. `-NoBuild` installs the existing build. It refuses to stop the app while an ingest is running (override with `-Force`), keeps the previous exe as `llm-wiki.exe.bak`, and checks that the installed exe matches the build. It also copies the background worker's `node/` and `worker/` folders from next to the build. Run it without options to see the options.
 
 ### Running the checks automatically
 

@@ -76,13 +76,20 @@ foreach ($dir in 'dist', 'node_modules') {
     robocopy "$repo\mcp-server\$dir" "$InstallDir\mcp-server\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy $dir failed ($LASTEXITCODE)" }
 }
+# The background worker: Tauri copies these resources next to the build's exe.
+$buildDir = Split-Path $exe -Parent
+foreach ($dir in 'node', 'worker') {
+    if (-not (Test-Path "$buildDir\$dir")) { throw "No $dir folder next to the build at $buildDir (run npm run build:$buildProfile)" }
+    robocopy "$buildDir\$dir" "$InstallDir\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy $dir failed ($LASTEXITCODE)" }
+}
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$InstallDir\llm-wiki.exe").Hash) { throw 'The installed exe differs from the build.' }
 
 Start-Process "$InstallDir\llm-wiki.exe"
 $up = $false
 for ($i = 0; $i -lt 60 -and -not $up; $i++) {
     Start-Sleep -Milliseconds 500
-    $up = [bool](try { Invoke-RestMethod $health -TimeoutSec 3 } catch { $null })
+    $up = [bool]$(try { Invoke-RestMethod $health -TimeoutSec 3 } catch { $null })
 }
 Write-Host "Deployed the $buildProfile build$(if ($SkipChecks) { ' WITHOUT checks' }); the app is $(if ($up) { 'running' } else { 'starting (its API did not answer within 30 s; check the window)' })."
 # robocopy leaves exit code 1 (files copied) behind; the deploy succeeded.
