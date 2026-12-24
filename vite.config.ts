@@ -49,6 +49,10 @@ export default defineConfig(async () => ({
     // Loads .env.test.local into process.env for real-LLM tests.
     // The loader itself is a no-op if the file is absent, so this is
     // safe to keep on for every test run.
-    setupFiles: ["./src/test-helpers/load-test-env.ts", "./src/test-helpers/install-test-host.ts"],
+    setupFiles: [
+      "./src/test-helpers/load-test-env.ts",
+      "./src/test-helpers/install-test-host.ts",
+      "./src/ports/install-screen.ts",
+    ],
   },
 }))

@@ -7,7 +7,7 @@ import type {
   ProviderConfigs,
   TaskModelRoutingConfig,
 } from "@/stores/wiki-store"
-import { useWikiStore } from "@/stores/wiki-store"
+import { settings } from "@/ports"
 
 export type LlmTaskKind = "chat" | "ingest"
 
@@ -61,7 +61,7 @@ export function resolveTaskLlmConfig(
 
 /** Resolve against one atomic Zustand snapshot for imperative/background code. */
 export function getTaskLlmConfig(task: LlmTaskKind, fallback?: LlmConfig): LlmConfig {
-  const state = useWikiStore.getState()
+  const state = settings()
   return resolveTaskLlmConfig(
     task,
     fallback ?? state.llmConfig,

@@ -36,7 +36,7 @@ import {
 } from "@/lib/sources-merge"
 import type { FileNode } from "@/types/wiki"
 import { loadReviewItems, saveReviewItems } from "@/lib/persist"
-import { useReviewStore } from "@/stores/review-store"
+import { reviews as reviewsPort } from "@/ports"
 
 /**
  * Detect whether a wiki page lives under `wiki/sources/`. We treat
@@ -160,10 +160,7 @@ async function pruneDeletedPagesFromReviews(
     })
     if (!changed) return
     await saveReviewItems(projectPath, remaining)
-    const activeProject = (await import("@/stores/wiki-store")).useWikiStore.getState().project
-    if (activeProject && pathKey(activeProject.path) === projectKey) {
-      useReviewStore.getState().setItems(remaining)
-    }
+    reviewsPort().replaced(projectPath, remaining)
   } catch (err) {
     console.warn("[wiki-delete] failed to prune orphaned reviews:", err)
   }

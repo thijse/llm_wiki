@@ -18,7 +18,7 @@
  */
 
 import { host } from "@/commands/host"
-import { useWikiStore } from "@/stores/wiki-store"
+import { settings } from "@/ports"
 import { isProxyActive, type ProxyConfig } from "@/lib/proxy-config"
 
 let pluginFetchPromise: Promise<typeof globalThis.fetch> | null = null
@@ -64,7 +64,7 @@ export function getHttpFetch(): Promise<typeof globalThis.fetch> {
           // Read at request time so changing Network settings takes effect
           // immediately. The option is deliberately scoped to the proxy
           // toggle; disabling the proxy restores normal TLS verification.
-          const proxy = useWikiStore.getState().proxyConfig
+          const proxy = settings().proxyConfig
           const requestInit = withProxyTlsSettings(init, proxy)
           return baseFetch(input, requestInit)
         }

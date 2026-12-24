@@ -48,7 +48,7 @@ export interface DisplayMessage {
   contextFiles?: string[]  // absolute project files explicitly attached to this user turn
 }
 
-interface ChatState {
+export interface ChatState {
   conversations: Conversation[]
   activeConversationId: string | null
   messages: DisplayMessage[]

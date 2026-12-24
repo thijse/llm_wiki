@@ -11,11 +11,9 @@ import {
 } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
-import { useWikiStore } from "@/stores/wiki-store"
+import { activity as activityPort, chat, reviews, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
-import { useChatStore } from "@/stores/chat-store"
-import { useActivityStore } from "@/stores/activity-store"
-import { useReviewStore, type ReviewItem } from "@/stores/review-store"
+import type { ReviewItem } from "@/lib/review-items"
 import { getFileName, getRelativePath, normalizePath } from "@/lib/path-utils"
 import {
   sourceIdentityForPath,
@@ -45,7 +43,6 @@ import {
 import type { MultimodalConfig } from "@/stores/wiki-store"
 import { GENERATION_WIKI_TYPES } from "@/lib/wiki-page-types"
 import { computeContextBudget } from "@/lib/context-budget"
-import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { persistParsedMarkdown } from "@/lib/parsed-source-output"
 import { PROJECT_LOCAL_TERM_QUERY_RULES } from "@/lib/research-query-grounding"
 
@@ -652,7 +649,7 @@ export async function autoIngest(
 function throwIfIngestAborted(signal: AbortSignal | undefined, activityId?: string): void {
   if (!signal?.aborted) return
   if (activityId) {
-    useActivityStore.getState().updateItem(activityId, {
+    activityPort().updateItem(activityId, {
       status: "error",
       detail: "Ingest cancelled",
     })
@@ -715,7 +712,7 @@ async function autoIngestImpl(
 ): Promise<string[]> {
   const pp = normalizePath(projectPath)
   const sp = normalizePath(sourcePath)
-  const activity = useActivityStore.getState()
+  const activity = activityPort()
   const fileName = getFileName(sp)
   const sourceIdentity = sourceIdentityForPath(pp, sp)
   const sourceSummarySlug = sourceSummarySlugFromIdentity(sourceIdentity)
@@ -736,7 +733,7 @@ async function autoIngestImpl(
   // ── MinerU preprocessing for PDF files ──
   const lowerExt = fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() : ""
   const isPdf = lowerExt === "pdf"
-  const mineruCfg = useWikiStore.getState().mineruConfig
+  const mineruCfg = settings().mineruConfig
   let mineruSucceeded = false
   let mineruSavedImages: SavedImage[] = []
   const mineruConfigured = mineruCfg.backend === "local" || Boolean(mineruCfg.token)
@@ -783,7 +780,7 @@ async function autoIngestImpl(
     tryReadFile(`${pp}/wiki/index.md`),
     tryReadFile(`${pp}/wiki/overview.md`),
   ])
-  if (useWikiStore.getState().sourceWatchConfig.persistExtractedMarkdown) {
+  if (settings().sourceWatchConfig.persistExtractedMarkdown) {
     try {
       await persistParsedMarkdown(pp, sp, sourceContent)
     } catch (err) {
@@ -844,7 +841,7 @@ async function autoIngestImpl(
         // doesn't proactively scrub old wiki content. The user
         // would need to delete the wiki/sources/<slug>.md page
         // to start clean.)
-        const mmCfg = useWikiStore.getState().multimodalConfig
+        const mmCfg = settings().multimodalConfig
         if (!mmCfg.enabled) {
           console.log(
             `[ingest:caption] cache-hit + disabled — skipping caption + safety-net inject (${savedImages.length} image(s) untouched on disk)`,
@@ -984,7 +981,7 @@ async function autoIngestImpl(
     pp,
     appendSavedImageRefsForCaption(sourceContent, savedImages),
   )
-  const mmCfg = useWikiStore.getState().multimodalConfig
+  const mmCfg = settings().multimodalConfig
   const captionLlm = resolveCaptionConfig(mmCfg, llmConfig)
   if (!mmCfg.enabled && savedImages.length > 0) {
     // Strip recognized `![alt](url)` references with the shared parser. Preserve a single space
@@ -1141,7 +1138,7 @@ async function autoIngestImpl(
   // A silent `return []` here would look like success to the queue
   // runner and cause the task to be filter()'d out. Throw instead so
   // processNext's catch-block path (retry / mark failed) engages.
-  const analysisActivity = useActivityStore.getState().items.find((i) => i.id === activityId)
+  const analysisActivity = activityPort().getItem(activityId)
   if (analysisActivity?.status === "error") {
     throw new Error(analysisActivity.detail || "Analysis stream failed")
   }
@@ -1507,7 +1504,7 @@ async function autoIngestImpl(
 
   if (writtenPaths.length > 0) {
     try {
-      await refreshProjectFileTree(pp, { bumpDataVersion: true })
+      await workspace().filesChanged(pp, { bumpDataVersion: true })
     } catch {
       // ignore
     }
@@ -1572,7 +1569,7 @@ async function autoIngestImpl(
     ...parseReviewBlocks(reviewSuggestionOutput, sp),
   ]
   if (reviewItems.length > 0) {
-    useReviewStore.getState().addItems(reviewItems)
+    reviews().addItems(reviewItems)
   }
 
   // ── Step 5: Save to cache ───────────────────────────────────
@@ -1595,7 +1592,7 @@ async function autoIngestImpl(
   }
 
   // ── Step 6: Generate embeddings (if enabled) ───────────────
-  const embCfg = useWikiStore.getState().embeddingConfig
+  const embCfg = settings().embeddingConfig
   if (embCfg.enabled && embCfg.model && writtenPaths.length > 0) {
     try {
       const { embedPage, wikiPageIdFromPath } = await import("@/lib/embedding")
@@ -2166,7 +2163,7 @@ async function writeFileBlocks(
   const hardFailures: string[] = []
   const projectSchemaRouting = await loadProjectWikiSchemaRouting(projectPath)
 
-  const targetLang = useWikiStore.getState().outputLanguage
+  const targetLang = settings().outputLanguage
   const today = currentWikiDate()
 
   for (const { path: rawRelativePath, content: rawContent } of blocks) {
@@ -2992,7 +2989,7 @@ function uniqueNormalizedPaths(paths: readonly string[]): string[] {
 }
 
 function getStore() {
-  return useChatStore.getState()
+  return chat()
 }
 
 async function tryReadFile(path: string): Promise<string> {
@@ -3445,7 +3442,7 @@ async function analyzeLongSourceInChunks(
     return { chunked: false, analysis: "", sourceContext: sourceContent }
   }
 
-  const activity = useActivityStore.getState()
+  const activity = activityPort()
   const systemPrompt = buildChunkAnalysisSystemPrompt(purpose, schema, index, sourceContent)
   const sourceHash = hashTextHex(sourceContent)
   const checkpointPath = longSourceCheckpointPath(projectPath, sourceSummarySlug, sourceHash)
@@ -3789,7 +3786,7 @@ async function reembedSourceSummary(
   sourceIdentity: string,
   sourceSummarySlug: string,
 ): Promise<void> {
-  const embCfg = useWikiStore.getState().embeddingConfig
+  const embCfg = settings().embeddingConfig
   if (!embCfg.enabled || !embCfg.model) return
   const sourceSummaryFullPath = `${pp}/wiki/sources/${sourceSummarySlug}.md`
   try {
@@ -4097,7 +4094,7 @@ async function executeIngestWritesImpl(
   // the full rationale. When captioning is disabled, we skip the
   // safety-net inject here too so the executeIngestWrites path
   // stays consistent with autoIngest.
-  const mmCfgWrites = useWikiStore.getState().multimodalConfig
+  const mmCfgWrites = settings().multimodalConfig
   if (ingestSource && mmCfgWrites.enabled) {
     let extractionKey: string | null = null
     try {

@@ -8,7 +8,7 @@
 
 import { invoke, listen, type Unlisten as UnlistenFn } from "@/commands/host"
 import type { LlmConfig } from "@/stores/wiki-store"
-import { useWikiStore } from "@/stores/wiki-store"
+import { settings } from "@/ports"
 import type { ChatMessage, ContentBlock, RequestOverrides } from "./llm-providers"
 import type { StreamCallbacks } from "./llm-client"
 
@@ -225,7 +225,7 @@ export async function streamCodexCli(
 
     if (aborted) return
 
-    const workingDirectory = useWikiStore.getState().project?.path
+    const workingDirectory = settings().project?.path
     if (!workingDirectory) {
       throw new Error("Codex CLI requires an active project working directory")
     }

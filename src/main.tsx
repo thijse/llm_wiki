@@ -1,4 +1,5 @@
 import "@/commands/install-tauri-host";
+import "@/ports/install-screen";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

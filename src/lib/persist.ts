@@ -1,5 +1,5 @@
 import { writeFile, readFile, createDirectory, listDirectory } from "@/commands/fs"
-import { normalizeReviewItems, type ReviewItem } from "@/stores/review-store"
+import { normalizeReviewItems, type ReviewItem } from "@/lib/review-items"
 import type { LintItem } from "@/stores/lint-store"
 import type { DisplayMessage, Conversation } from "@/stores/chat-store"
 import type { ChatAgentMode, ChatRetrievalMode } from "@/lib/chat-agent-types"

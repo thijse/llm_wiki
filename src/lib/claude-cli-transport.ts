@@ -12,7 +12,7 @@
 
 import { invoke, listen, type Unlisten as UnlistenFn } from "@/commands/host"
 import type { LlmConfig } from "@/stores/wiki-store"
-import { useWikiStore } from "@/stores/wiki-store"
+import { settings } from "@/ports"
 import type { ChatMessage, RequestOverrides } from "./llm-providers"
 import type { StreamCallbacks } from "./llm-client"
 
@@ -258,7 +258,7 @@ export async function streamClaudeCodeCli(
   signal?.addEventListener("abort", abortListener)
 
   try {
-    const workingDirectory = useWikiStore.getState().project?.path
+    const workingDirectory = settings().project?.path
     if (!workingDirectory) {
       throw new Error("Claude Code CLI requires an active project working directory")
     }

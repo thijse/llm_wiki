@@ -1,0 +1,102 @@
+/**
+ * Rule R2 of plans/background-worker-detailed-design.md: the code that runs in the background
+ * worker may not depend, at runtime, on the screen (stores, components, React, i18n) or on Tauri.
+ * Type-only imports are allowed; they disappear at build time.
+ */
+import { existsSync, readFileSync } from "node:fs"
+import path from "node:path"
+import ts from "typescript"
+import { describe, expect, it } from "vitest"
+
+const ROOT = path.resolve(__dirname, "../..")
+
+/** Entry points of the worker. Becomes worker/main.ts once the worker exists. */
+const WORKER_ENTRIES = ["src/lib/ingest-queue.ts", "src/lib/embedding.ts", "src/lib/image-caption-pipeline.ts"]
+
+const FORBIDDEN_PACKAGES = [/^react($|\/)/, /^react-dom($|\/)/, /^react-i18next$/, /^i18next$/, /^zustand($|\/)/, /^@tauri-apps\//]
+const FORBIDDEN_FOLDERS = ["src/stores/", "src/i18n/", "src/components/", "src/hooks/"]
+// Pure logic that still lives under src/components; to be moved to src/lib.
+const ALLOWED_FILES = new Set(["src/components/settings/llm-presets.ts", "src/components/settings/preset-resolver.ts"])
+
+function resolveLocal(spec: string, fromFile: string): string | null {
+  let base: string
+  if (spec.startsWith("@/")) base = path.join(ROOT, "src", spec.slice(2))
+  else if (spec.startsWith(".")) base = path.resolve(path.dirname(fromFile), spec)
+  else return null
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")]) {
+    if (/\.(tsx?|json)$/.test(candidate) && existsSync(candidate)) return candidate
+  }
+  throw new Error(`Cannot resolve "${spec}" from ${path.relative(ROOT, fromFile)}`)
+}
+
+function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
+  const clause = node.importClause
+  if (!clause) return false
+  if (clause.isTypeOnly) return true
+  if (clause.name) return false
+  const bindings = clause.namedBindings
+  return Boolean(bindings && ts.isNamedImports(bindings) && bindings.elements.length > 0 && bindings.elements.every((e) => e.isTypeOnly))
+}
+
+/** Module specifiers a file loads at runtime (static, re-exports and dynamic imports). */
+function runtimeImports(file: string): string[] {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
+  const specs: string[] = []
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && !isTypeOnlyImport(node)) {
+      specs.push(node.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
+      specs.push(node.moduleSpecifier.text)
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [arg] = node.arguments
+      if (arg && ts.isStringLiteral(arg)) specs.push(arg.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return specs
+}
+
+function findViolations(entries: string[]): string[] {
+  const parent = new Map<string, string | null>()
+  const queue = entries.map((e) => path.join(ROOT, e))
+  queue.forEach((e) => parent.set(e, null))
+  const violations: string[] = []
+  const chain = (file: string): string => {
+    const parts: string[] = []
+    for (let f: string | null = file; f; f = parent.get(f) ?? null) parts.unshift(path.relative(ROOT, f).replace(/\\/g, "/"))
+    return parts.join(" -> ")
+  }
+  while (queue.length > 0) {
+    const file = queue.shift()!
+    if (file.endsWith(".json")) continue
+    for (const spec of runtimeImports(file)) {
+      const resolved = resolveLocal(spec, file)
+      if (!resolved) {
+        if (FORBIDDEN_PACKAGES.some((re) => re.test(spec))) violations.push(`${chain(file)} imports "${spec}"`)
+        continue
+      }
+      const rel = path.relative(ROOT, resolved).replace(/\\/g, "/")
+      const forbidden = rel.endsWith(".tsx") || FORBIDDEN_FOLDERS.some((folder) => rel.startsWith(folder))
+      if (forbidden && !ALLOWED_FILES.has(rel)) {
+        violations.push(`${chain(file)} -> ${rel}`)
+        continue
+      }
+      if (!parent.has(resolved)) {
+        parent.set(resolved, file)
+        queue.push(resolved)
+      }
+    }
+  }
+  return violations
+}
+
+describe("worker boundary", () => {
+  it("keeps screen code and Tauri out of the worker's runtime imports", () => {
+    expect(findViolations(WORKER_ENTRIES)).toEqual([])
+  })
+
+  it("detects a screen import with the chain that leads to it", () => {
+    expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
+  })
+})

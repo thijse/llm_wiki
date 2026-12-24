@@ -5,6 +5,7 @@ import { getProjectPathById } from "@/lib/project-identity"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { IngestCommitCoordinator } from "@/lib/ingest-commit-coordinator"
+import { workspace } from "@/ports"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
 
 // ── Types ─────────────────────────────────────────────────────────────────
@@ -1182,9 +1183,7 @@ async function onQueueDrained(projectId: string, projectPath: string, epoch: num
   const signal = sweepAbortController.signal
 
   try {
-    const { sweepResolvedReviews } = await import("@/lib/sweep-reviews")
-    if (currentProjectId !== projectId || queueEpoch !== epoch) return
-    await sweepResolvedReviews(projectPath, signal)
+    await workspace().queueDrained(projectPath, signal)
   } catch (err) {
     console.error("[Ingest Queue] Failed to load sweep-reviews:", err)
   } finally {
