@@ -70,6 +70,10 @@ Each step has a `lane`. Steps in the same lane run one after another; different 
 
 `"cargoJobs": "auto"` limits cargo to three quarters of the processor cores (21 of 28 here), so the computer stays usable during a long build. A number sets the limit directly; an existing `CARGO_BUILD_JOBS` environment variable always wins.
 
+### Building and installing locally (Windows)
+
+`scripts/deploy-local.ps1` builds the app from this repository and installs it in a separate folder (default `%LOCALAPPDATA%\LLM Wiki Source`), so an official install stays untouched. By default it runs the standard level, makes a fast build and installs it; it warns when a full check is advised. `-Release` installs the release build, but only after `--verify-full` passes. `-SkipChecks` skips the checks for an urgent fix, with a warning. `-NoBuild` installs the existing build. It refuses to stop the app while an ingest is running (override with `-Force`), keeps the previous exe as `llm-wiki.exe.bak`, and checks that the installed exe matches the build. Run it without options to see the options.
+
 ### Running the checks automatically
 
 `npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.

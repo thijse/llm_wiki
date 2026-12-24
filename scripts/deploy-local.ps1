@@ -1,0 +1,89 @@
+# Builds LLM Wiki from this repository and installs it into a local folder, next to (not over) an official install.
+#   default      standard checks, fast build (minutes), install
+#   -Release     release build; needs a passed full check on this commit (npm run quality:full)
+#   -SkipChecks  no checks, for an urgent fix; says so loudly
+#   -NoBuild     install the existing build of the chosen profile
+#   -Force       stop the app even while an ingest is running (the queue resumes after the restart)
+# Windows only. The app's settings and projects are shared with any other install of the same app.
+param(
+    [string]$InstallDir = "$env:LOCALAPPDATA\LLM Wiki Source",
+    [switch]$Release,
+    [switch]$SkipChecks,
+    [switch]$NoBuild,
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path $PSScriptRoot -Parent
+$buildProfile = if ($Release) { 'release' } else { 'fast' }
+$exe = Join-Path $repo "src-tauri\target\$buildProfile\llm-wiki.exe"
+$statePath = "$env:APPDATA\com.llmwiki.app\app-state.json"
+$health = 'http://127.0.0.1:19828/health'
+
+$mode = if ($SkipChecks) { 'no checks' } elseif ($Release) { 'needs a passed full check' } else { 'standard checks' }
+Write-Host "deploy-local: $buildProfile build, $mode$(if ($NoBuild) { ', existing build' }) -> $InstallDir"
+Write-Host '  Options: -Release (needs npm run quality:full first), -SkipChecks (urgent fix), -NoBuild (reuse the build), -Force (stop during ingest), -InstallDir <folder>.'
+
+function Test-IngestBusy {
+    if (-not (Test-Path $statePath)) { return $false }
+    $project = (Get-Content $statePath -Raw | ConvertFrom-Json).lastProject
+    if (-not $project) { return $false }
+    $dir = Join-Path $project.path '.llm-wiki'
+    $items = @(try { Get-Content "$dir\ingest-queue.json" -Raw | ConvertFrom-Json } catch { })
+    $items += @(try { (Get-Content "$dir\file-change-queue.json" -Raw | ConvertFrom-Json).tasks } catch { })
+    [bool]($items | Where-Object { $_.status -in 'pending', 'processing' })
+}
+
+function Stop-App {
+    if (-not (Get-Process llm-wiki -ErrorAction SilentlyContinue)) { return }
+    if (-not $Force -and (Test-IngestBusy)) { throw 'An ingest is running; wait for it, or use -Force (the queue resumes after the restart).' }
+    Get-Process llm-wiki | Stop-Process
+    Wait-Process llm-wiki -Timeout 20 -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -like '*com.llmwiki.app*' |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+    if (Get-Process llm-wiki -ErrorAction SilentlyContinue) { throw 'llm-wiki is still running.' }
+}
+
+Push-Location $repo
+try {
+    if ($SkipChecks) {
+        Write-Warning 'Deploying WITHOUT checks. Run npm run quality afterwards.'
+    } elseif ($Release) {
+        node scripts/quality/check.mjs --verify-full
+        if ($LASTEXITCODE -ne 0) { throw 'A release deploy needs a passed full check on this commit: run npm run quality:full, or use -SkipChecks.' }
+    } else {
+        node scripts/quality/check.mjs --level=standard | Tee-Object -Variable out
+        if ($LASTEXITCODE -ne 0) { throw 'The standard checks failed. Fix them, or deploy anyway with -SkipChecks.' }
+        if ($out -match '^full advised') { Write-Warning 'A full check is advised for these changes (see above). Deploying the fast build anyway; run npm run quality:full before a release.' }
+    }
+    if (-not $NoBuild) {
+        npm run "build:$buildProfile"
+        if ($LASTEXITCODE -ne 0) { throw "The $buildProfile build failed." }
+    }
+    npm --prefix mcp-server run build 2>&1 | Select-Object -Last 3
+    if ($LASTEXITCODE -ne 0) { throw 'The mcp-server build failed.' }
+} finally {
+    Pop-Location
+}
+if (-not (Test-Path $exe)) { throw "No $buildProfile build at $exe" }
+
+Stop-App
+New-Item -ItemType Directory -Force "$InstallDir\mcp-server" | Out-Null
+if (Test-Path "$InstallDir\llm-wiki.exe") { Copy-Item "$InstallDir\llm-wiki.exe" "$InstallDir\llm-wiki.exe.bak" -Force }
+Copy-Item $exe "$InstallDir\llm-wiki.exe" -Force
+Copy-Item "$repo\mcp-server\package.json" "$InstallDir\mcp-server\package.json" -Force
+foreach ($dir in 'dist', 'node_modules') {
+    robocopy "$repo\mcp-server\$dir" "$InstallDir\mcp-server\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy $dir failed ($LASTEXITCODE)" }
+}
+if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$InstallDir\llm-wiki.exe").Hash) { throw 'The installed exe differs from the build.' }
+
+Start-Process "$InstallDir\llm-wiki.exe"
+$up = $false
+for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+    Start-Sleep -Milliseconds 500
+    $up = [bool](try { Invoke-RestMethod $health -TimeoutSec 3 } catch { $null })
+}
+Write-Host "Deployed the $buildProfile build$(if ($SkipChecks) { ' WITHOUT checks' }); the app is $(if ($up) { 'running' } else { 'starting (its API did not answer within 30 s; check the window)' })."
+# robocopy leaves exit code 1 (files copied) behind; the deploy succeeded.
+exit 0
