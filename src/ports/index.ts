@@ -7,6 +7,7 @@ import type { ActivityItem } from "@/stores/activity-store"
 import type { ChatState } from "@/stores/chat-store"
 import type { WikiState } from "@/stores/wiki-store"
 import type { ReviewOp } from "@/lib/review-items"
+import type { RunFinish, RunLogLine, RunStart, RunUpdate } from "@/lib/runs"
 
 export type WorkflowSettings = Pick<
   WikiState,
@@ -61,11 +62,21 @@ export type ChatPort = Pick<
   | "messages"
 >
 
+/** Reports a piece of background work for the Activity page. Never throws. */
+export interface RunsPort {
+  /** Returns the new run's id. */
+  start(run: Omit<RunStart, "id" | "at">): string
+  update(id: string, update: RunUpdate): void
+  log(id: string, text: string, options?: Pick<RunLogLine, "level" | "refs">): void
+  finish(id: string, finish: Omit<RunFinish, "at">): void
+}
+
 export interface WorkflowPorts {
   /** A current snapshot; call it again instead of keeping the result. */
   settings(): WorkflowSettings
   activity: ActivityPort
   reviews: ReviewsPort
+  runs: RunsPort
   workspace: WorkspacePort
   /** A current snapshot of the chat; absent outside the screen. */
   chat?: () => ChatPort
@@ -98,6 +109,10 @@ export function activity(): ActivityPort {
 
 export function reviews(): ReviewsPort {
   return ports().reviews
+}
+
+export function runs(): RunsPort {
+  return ports().runs
 }
 
 export function workspace(): WorkspacePort {

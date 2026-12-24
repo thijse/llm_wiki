@@ -11,7 +11,7 @@ import {
 } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
-import { activity as activityPort, chat, reviews, settings, workspace } from "@/ports"
+import { activity as activityPort, chat, reviews, runs, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
 import type { ReviewItem } from "@/lib/review-items"
 import { getFileName, getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -632,18 +632,36 @@ export async function autoIngest(
 ): Promise<string[]> {
   const pp = normalizePath(projectPath)
   const sp = normalizePath(sourcePath)
-  return withProjectLock(
-    `ingest-source\0${pp}\0${sp}`,
-    () => autoIngestImpl(
-      projectPath,
-      sourcePath,
-      llmConfig,
-      signal,
-      folderContext,
-      onFileWritten,
-      options,
-    ),
-  )
+  const fileName = getFileName(sp)
+  const run = runs().start({ activity: "ingest", projectPath: pp, trigger: fileName, step: `Processing ${fileName}` })
+  try {
+    const written = await withProjectLock(
+      `ingest-source\0${pp}\0${sp}`,
+      () => autoIngestImpl(
+        projectPath,
+        sourcePath,
+        llmConfig,
+        signal,
+        folderContext,
+        onFileWritten,
+        options,
+      ),
+    )
+    if (written.length > 0) {
+      runs().log(run, `Wrote ${written.length} page(s) from ${fileName}`, {
+        refs: written.slice(0, 50).map((path) => ({ kind: "page" as const, path })),
+      })
+    }
+    runs().update(run, { stats: { pages: written.length } })
+    runs().finish(run, { state: "done", step: `${fileName}: ${written.length} page(s) written` })
+    return written
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    runs().finish(run, signal?.aborted
+      ? { state: "stopped", step: `${fileName}: stopped` }
+      : { state: "failed", step: `${fileName}: failed`, error: message })
+    throw err
+  }
 }
 
 function throwIfIngestAborted(signal: AbortSignal | undefined, activityId?: string): void {

@@ -31,6 +31,7 @@ import {
 import { discardTasksForSources, enqueueInactiveProjectBatch } from "@/lib/ingest-queue-client"
 import { useActivityStore } from "@/stores/activity-store"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
+import { runs, type RunsPort } from "@/ports"
 
 interface ImportStat {
   size: number
@@ -518,6 +519,17 @@ export async function scanAndImport(
 
   scanning = true
   let heldRemovals = 0
+  const run = runs().start({
+    activity: "scheduled-import",
+    projectPath,
+    trigger: options.confirmRemovals ? "confirmed by you" : options.runId === undefined ? "manual" : "timer",
+    step: `Scanning ${importRoot}`,
+  })
+  let runFinished = false
+  const finishRun = (finish: Parameters<RunsPort["finish"]>[1]) => {
+    runFinished = true
+    runs().finish(run, finish)
+  }
 
   try {
     if (!isCurrentRun(project.id, options.runId, options.allowInactive)) {
@@ -701,10 +713,30 @@ export async function scanAndImport(
         lastScan: nextDb.lastScan,
       })
     }
+
+    const imported = changedFiles.filter((file) => nextDb.files[file.key])
+    if (imported.length > 0) {
+      runs().log(run, `Queued ${imported.length} new or changed file(s) for processing`, {
+        refs: imported.slice(0, 50).map((file) => ({ kind: "source" as const, path: file.destPath })),
+      })
+    }
+    if (removedSourcesChanged) runs().log(run, "Removed sources whose files left the folder or are now excluded")
+    if (heldRemovals > 0) {
+      const why = `${heldRemovals} file(s) are missing from the folder. Their sources were kept; click Scan Now in the settings to confirm the removal.`
+      runs().log(run, why, { level: "warn" })
+      runs().update(run, { needsAttention: why })
+    }
+    runs().update(run, { stats: { files: listedKeys.size, queued: imported.length, kept: heldRemovals } })
+    finishRun({
+      state: "done",
+      step: `${listedKeys.size} file(s) checked, ${imported.length} queued${heldRemovals > 0 ? `, ${heldRemovals} kept` : ""}`,
+    })
   } catch (err) {
     console.error("Scheduled import scan failed:", err)
+    finishRun({ state: "failed", step: "Scan failed", error: err instanceof Error ? err.message : String(err) })
   } finally {
     scanning = false
+    if (!runFinished) runs().finish(run, { state: "stopped", step: "Stopped: the open project changed" })
   }
   return { heldRemovals }
 }

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react"
+import { useState, useCallback, useEffect, useMemo } from "react"
 import {
   Link2Off,
   Unlink,
@@ -17,8 +17,9 @@ import { Button } from "@/components/ui/button"
 import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
 import { useLintStore, type LintItem } from "@/stores/lint-store"
-import { runStructuralLint, runSemanticLint } from "@/lib/lint"
-import { hasUsableLlm } from "@/lib/has-usable-llm"
+import { useRunStore } from "@/stores/run-store"
+import { runLintPass, stopLintPass } from "@/lib/lint-run"
+import { sameProject } from "@/lib/runs"
 import { readFile, writeFile } from "@/commands/fs"
 import { normalizePath } from "@/lib/path-utils"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
@@ -62,7 +63,6 @@ export function LintView() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
   const project = useWikiStore((s) => s.project)
-  const llmConfig = useWikiStore((s) => s.llmConfig)
   const openFileInPreview = useWikiStore((s) => s.openFileInPreview)
 
   // Dynamic type config based on i18n
@@ -74,13 +74,14 @@ export function LintView() {
   }), [t])
 
   const items = useLintStore((s) => s.items)
-  const addLintItems = useLintStore((s) => s.addItems)
   const removeLintItems = useLintStore((s) => s.removeItems)
-  const clearLintItems = useLintStore((s) => s.clearItems)
 
-  const [running, setRunning] = useState(false)
-  const [lintProgress, setLintProgress] = useState<{ completed: number; total: number } | null>(null)
   const [hasRun, setHasRun] = useState(false)
+  const lintRun = useRunStore((s) =>
+    project ? s.runs.find((r) => r.activity === "lint" && r.state === "running" && sameProject(r.projectPath, project.path)) : undefined,
+  )
+  const running = Boolean(lintRun)
+  const lintProgress = lintRun?.progress?.total ? { completed: lintRun.progress.done, total: lintRun.progress.total } : null
   const [runSemantic, setRunSemantic] = useState(false)
   const [showRuleSettings, setShowRuleSettings] = useState(false)
   const [lintConfig, setLintConfig] = useState<LintConfig>(DEFAULT_LINT_CONFIG)
@@ -91,9 +92,6 @@ export function LintView() {
   const [batchFixing, setBatchFixing] = useState(false)
   const [fixError, setFixError] = useState<string | null>(null)
   const [selectedLintIds, setSelectedLintIds] = useState<Set<string>>(() => new Set())
-  const lintAbortRef = useRef<AbortController | null>(null)
-
-  useEffect(() => () => lintAbortRef.current?.abort(), [])
 
   useEffect(() => {
     let active = true
@@ -117,7 +115,7 @@ export function LintView() {
     return () => { active = false }
   }, [project])
 
-  const handleSaveLintConfig = useCallback(async () => {
+  async function handleSaveLintConfig() {
     if (!project || savingConfig) return
     const projectPath = project.path
     setSavingConfig(true)
@@ -138,55 +136,22 @@ export function LintView() {
     } finally {
       if (useWikiStore.getState().project?.path === projectPath) setSavingConfig(false)
     }
-  }, [ignoredPagesDraft, lintConfig, project, savingConfig])
+  }
 
-  const handleRunLint = useCallback(async () => {
+  async function handleRunLint() {
     if (!project || running) return
-    const pp = normalizePath(project.path)
-    setRunning(true)
     setFixError(null)
-    setLintProgress(null)
     setSelectedLintIds(new Set())
-    clearLintItems()
-    const controller = new AbortController()
-    lintAbortRef.current = controller
     try {
-      const structural = await runStructuralLint(pp, {
-        signal: controller.signal,
-        config: {
-          ...lintConfig,
-          ignorePages: ignoredPagesDraft.split(/[,，\n]/),
-        },
-        onProgress: (completed, total) => setLintProgress({ completed, total }),
+      const found = await runLintPass(project.path, {
+        config: { ...lintConfig, ignorePages: ignoredPagesDraft.split(/[,，\n]/) },
+        semantic: runSemantic,
       })
-      let all = structural
-
-      if (runSemantic && hasUsableLlm(llmConfig)) {
-        const semantic = await runSemanticLint(pp, llmConfig, controller.signal)
-        all = [...structural, ...semantic]
-      }
-
-      addLintItems(all)
-      setHasRun(true)
+      if (found) setHasRun(true)
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        console.error("Lint failed:", err)
-      }
-    } finally {
-      lintAbortRef.current = null
-      setRunning(false)
-      setLintProgress(null)
+      console.error("Lint failed:", err)
     }
-  }, [
-    project,
-    llmConfig,
-    lintConfig,
-    ignoredPagesDraft,
-    running,
-    runSemantic,
-    addLintItems,
-    clearLintItems,
-  ])
+  }
 
   async function handleOpenPage(page: string) {
     if (!project) return
@@ -494,7 +459,7 @@ export function LintView() {
           <Button
             size="sm"
             variant={running ? "outline" : "default"}
-            onClick={running ? () => lintAbortRef.current?.abort() : handleRunLint}
+            onClick={running ? stopLintPass : handleRunLint}
             disabled={!project}
           >
             <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />

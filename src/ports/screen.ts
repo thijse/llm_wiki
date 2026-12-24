@@ -5,6 +5,8 @@ import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { applyReviewOps } from "@/lib/review-items"
+import { runsPortFrom } from "@/lib/runs"
+import { applyRunOpInWindow } from "@/lib/window-runs"
 
 function pathKey(path: string): string {
   const normalized = normalizePath(path)
@@ -42,6 +44,7 @@ export function installScreenPorts(): void {
         if (result.changed) await saveReviewItems(projectPath, result.items)
       },
     },
+    runs: runsPortFrom(applyRunOpInWindow),
     workspace: {
       // Imported at call time so these screen modules stay out of the workflow code's imports.
       async filesChanged(projectPath, options) {

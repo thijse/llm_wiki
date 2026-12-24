@@ -27,6 +27,9 @@ import { applyReviewOps, type ReviewItem } from "@/lib/review-items"
 import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { useActivityStore, type ActivityItem } from "@/stores/activity-store"
 import { setReviewForwarder, useReviewStore } from "@/stores/review-store"
+import { useRunStore } from "@/stores/run-store"
+import { parseRuns, type RunRecord } from "@/lib/runs"
+import { setRunOwner } from "@/lib/window-runs"
 import { useWikiStore } from "@/stores/wiki-store"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
@@ -46,6 +49,11 @@ export function applyWorkerEvent(event: WorkerEvent): void {
     case "activity.upsert":
       if (isRecord(payload.item)) useActivityStore.getState().upsertItem(payload.item as unknown as ActivityItem)
       break
+    case "runs.changed": {
+      const [run] = parseRuns([payload.run])
+      if (run) useRunStore.getState().upsert(run)
+      break
+    }
     case "reviews.changed":
       // The worker owns review.json; its list replaces the window's copy.
       if (isCurrentProject(payload.projectPath) && Array.isArray(payload.items)) {
@@ -102,6 +110,12 @@ export async function initBackgroundWorker(): Promise<void> {
     return
   }
   setQueueMode("worker")
+  setRunOwner({
+    apply: async (ops) => {
+      await workerCall("runs.apply", { ops })
+    },
+    list: (projectPath) => workerCall<RunRecord[]>("runs.list", { projectPath }),
+  })
   setReviewForwarder(async (projectPath, ops) => {
     try {
       await workerCall("reviews.apply", { projectPath, ops })

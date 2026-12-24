@@ -15,6 +15,7 @@ import {
 } from "@/lib/dedup_embedding"
 import { loadEmbeddingConfig } from "@/lib/project-store"
 import { normalizePath } from "@/lib/path-utils"
+import { runs } from "@/ports"
 import type { EmbeddingConfig, LlmConfig } from "@/stores/wiki-store"
 import type { FileNode } from "@/types/wiki"
 
@@ -192,6 +193,12 @@ export interface DuplicateDetectionOptions {
 
 type ScanOptions = DuplicateDetectionOptions & { notDuplicates?: string[][] }
 
+const STAGE_TEXT: Record<DuplicateDetectionProgress["stage"], string> = {
+  loading: "Reading pages",
+  embedding: "Comparing pages",
+  scanning: "Asking the AI about likely duplicates",
+}
+
 /**
  * Stage 1 + 2 from the user's perspective: scan the project for
  * duplicate-candidate groups. Reads notDuplicates whitelist from
@@ -201,6 +208,36 @@ export async function runDuplicateDetection(
   projectPath: string,
   llmConfig: LlmConfig,
   options: DuplicateDetectionOptions = {},
+): Promise<DuplicateGroup[]> {
+  const run = runs().start({ activity: "duplicate-scan", projectPath: normalizePath(projectPath), trigger: "manual", step: STAGE_TEXT.loading })
+  try {
+    const groups = await detectDuplicates(projectPath, llmConfig, {
+      ...options,
+      onProgress: (progress) => {
+        runs().update(run, { step: STAGE_TEXT[progress.stage], progress: { done: progress.completed, total: progress.total } })
+        options.onProgress?.(progress)
+      },
+    })
+    runs().update(run, { stats: { groups: groups.length } })
+    runs().finish(run, {
+      state: "done",
+      step: groups.length === 0 ? "No duplicates found" : `${groups.length} group(s) of possible duplicates; see Settings, Maintenance`,
+    })
+    return groups
+  } catch (err) {
+    if (isAbortError(err) || options.signal?.aborted) {
+      runs().finish(run, { state: "stopped", step: "Stopped" })
+    } else {
+      runs().finish(run, { state: "failed", step: "Duplicate scan failed", error: err instanceof Error ? err.message : String(err) })
+    }
+    throw err
+  }
+}
+
+async function detectDuplicates(
+  projectPath: string,
+  llmConfig: LlmConfig,
+  options: DuplicateDetectionOptions,
 ): Promise<DuplicateGroup[]> {
   options.onProgress?.({ stage: "loading", completed: 0, total: 1 })
   const summaries = await loadAllEntitySummaries(projectPath)

@@ -53,6 +53,7 @@ export default defineConfig(async () => ({
       "./src/test-helpers/load-test-env.ts",
       "./src/test-helpers/install-test-host.ts",
       "./src/ports/install-screen.ts",
+      "./src/test-helpers/install-test-runs.ts",
     ],
   },
 }))

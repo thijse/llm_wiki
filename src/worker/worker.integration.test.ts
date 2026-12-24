@@ -132,7 +132,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest", "reviews"],
+      services: ["ingest", "reviews", "runs"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -197,6 +197,17 @@ describe("background worker (built bundle, child process)", () => {
       const queueEvent = await waitFor(events, (e) => e.topic === "ingest.queue", 5_000, describeState)
       expect(queueEvent.payload).toMatchObject({ projectId: "project-1" })
 
+      // The ingest is recorded as a run, published and listed.
+      const runEvent = await waitFor(
+        events,
+        (e) => e.topic === "runs.changed" && (e.payload as { run: { state: string } }).run.state === "done",
+        5_000,
+        describeState,
+      )
+      expect(runEvent.payload).toMatchObject({ run: { activity: "ingest", stats: { pages: expect.any(Number) } } })
+      const listed = await worker.peer.request<{ activity: string }[]>("runs.list", { projectPath: project.path })
+      expect(listed.map((run) => run.activity)).toContain("ingest")
+
       // The worker owns review.json: two changes in a row both end up in the file.
       type Applied = { items: { id: string; title: string; resolved: boolean; resolvedAction?: string }[]; notFound: string[] }
       const added = await worker.peer.request<Applied>("reviews.apply", {
@@ -217,6 +228,7 @@ describe("background worker (built bundle, child process)", () => {
 
       await worker.peer.request("shutdown")
       await expect(worker.exited).resolves.toBe(0)
+      await expect(realFs.fileExists(`${project.path}/.llm-wiki/runs.json`)).resolves.toBe(true)
     } finally {
       worker.child.kill()
       model.close()

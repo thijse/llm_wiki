@@ -93,6 +93,13 @@ function App() {
     } catch (err) {
       console.warn("[startup] failed to load lint items:", err)
     }
+
+    try {
+      const { loadProjectRuns } = await import("@/lib/window-runs")
+      await loadProjectRuns(proj.path)
+    } catch (err) {
+      console.warn("[startup] failed to load the run history:", err)
+    }
   }
 
   async function hydrateScheduledImportAfterOpen(proj: WikiProject): Promise<void> {

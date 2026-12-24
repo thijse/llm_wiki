@@ -1,5 +1,6 @@
-import { writeFile, readFile, createDirectory, listDirectory } from "@/commands/fs"
+import { writeFile, writeFileAtomic, readFile, fileExists, createDirectory, listDirectory } from "@/commands/fs"
 import { normalizeReviewItems, type ReviewItem } from "@/lib/review-items"
+import type { RunRecord } from "@/lib/runs"
 import type { LintItem } from "@/stores/lint-store"
 import type { DisplayMessage, Conversation } from "@/stores/chat-store"
 import type { ChatAgentMode, ChatRetrievalMode } from "@/lib/chat-agent-types"
@@ -31,6 +32,19 @@ export async function saveLintItems(projectPath: string, items: LintItem[]): Pro
   const pp = normalizePath(projectPath)
   await ensureDir(pp)
   await writeFile(`${pp}/.llm-wiki/lint.json`, JSON.stringify(items, null, 2))
+}
+
+/** The saved run records of a project (parsed JSON), or null when there are none. */
+export async function loadRunsFile(projectPath: string): Promise<unknown> {
+  const path = `${normalizePath(projectPath)}/.llm-wiki/runs.json`
+  if (!(await fileExists(path))) return null
+  return JSON.parse(await readFile(path)) as unknown
+}
+
+export async function saveRunsFile(projectPath: string, runs: RunRecord[]): Promise<void> {
+  const pp = normalizePath(projectPath)
+  await ensureDir(pp)
+  await writeFileAtomic(`${pp}/.llm-wiki/runs.json`, JSON.stringify(runs))
 }
 
 export async function loadLintItems(projectPath: string): Promise<LintItem[]> {
