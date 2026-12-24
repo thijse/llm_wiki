@@ -7,6 +7,36 @@ on:
     branches: [main]
 
 jobs:
+  frontend:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Lint and IPC contract (new findings only, see quality/baseline.json)
+        run: npm run lint -- --github-annotations
+
+      - name: Unit tests
+        run: npm run test:mocks -- --testTimeout=15000
+
+      - name: MCP server checks
+        run: |
+          npm --prefix mcp-server ci
+          npm --prefix mcp-server run typecheck
+          npm --prefix mcp-server test
+
   check:
     strategy:
       fail-fast: false
@@ -21,6 +51,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Install protoc (macOS)
         if: matrix.platform == 'macos-latest'
@@ -60,3 +92,12 @@ jobs:
       - name: Check Rust build
         working-directory: src-tauri
         run: cargo build
+
+      - name: Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      # The Clippy baseline is recorded on Windows; cfg(windows)/cfg(unix) code yields different findings elsewhere.
+      - name: Clippy (new findings only, see quality/baseline.json)
+        if: matrix.platform == 'windows-latest'
+        run: npm run lint:rust -- --github-annotations

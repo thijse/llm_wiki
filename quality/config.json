@@ -1,0 +1,40 @@
+{
+  "baseline": "quality/baseline.json",
+  "defaultTools": ["oxlint", "ipc"],
+  "tools": {
+    "oxlint": {
+      "description": "TypeScript/React lint with type-aware rules (.oxlintrc.json)",
+      "command": ["npx", "--no-install", "oxlint", "--type-aware", "-f", "json", "src"],
+      "format": "oxlint-json",
+      "okExitCodes": [0, 1]
+    },
+    "ipc": {
+      "description": "Tauri command names and argument keys vs frontend invoke() calls",
+      "command": ["node", "scripts/quality/check-ipc.mjs", "--json"],
+      "format": "findings-json",
+      "okExitCodes": [0, 1]
+    },
+    "clippy": {
+      "description": "Rust lints (slow: compiles the crate in check mode)",
+      "command": ["cargo", "clippy", "--all-targets", "--message-format=json"],
+      "cwd": "src-tauri",
+      "format": "cargo-json"
+    }
+  },
+  "policy": {
+    "block": [
+      "clippy::let_underscore_must_use",
+      "clippy::let_underscore_future",
+      "clippy::await_holding_lock",
+      "clippy::allow_attributes_without_reason",
+      "clippy::dbg_macro",
+      "clippy::todo",
+      "clippy::unimplemented"
+    ],
+    "report": [
+      "clippy::too_many_lines",
+      "clippy::cognitive_complexity",
+      "clippy::too_many_arguments"
+    ]
+  }
+}
