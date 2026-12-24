@@ -6,6 +6,7 @@ import { recordParam } from "@/rpc/params"
 import { PROTOCOL_VERSION, RpcError, RpcErrorCode, RpcPeer } from "@/rpc/peer"
 import { registerIngestService } from "./ingest-service"
 import { createWorkerPorts } from "./ports"
+import { createReviewService, registerReviewService } from "./review-service"
 import { createRpcHost } from "./rpc-host"
 
 export interface WorkerIo {
@@ -26,7 +27,8 @@ export function runWorker(io: WorkerIo): RpcPeer {
   })
   setHost(createRpcHost(peer))
   const publish = (topic: string, payload: unknown) => peer.notify("event", { topic, payload })
-  const worker = createWorkerPorts(publish)
+  const reviewService = createReviewService(publish)
+  const worker = createWorkerPorts(publish, reviewService.apply)
   installWorkflowPorts(worker.ports)
 
   peer.handle("initialize", (params) => {
@@ -41,7 +43,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest"],
+      services: ["ingest", "reviews"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -57,6 +59,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
     }
   })
   registerIngestService(peer, publish)
+  registerReviewService(peer, reviewService)
 
   io.onInput(createLineSplitter((line) => peer.receive(line), {
     onOversize: (length) => io.log("error", `Dropped a message of ${length} characters: longer than the limit`),

@@ -132,7 +132,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest"],
+      services: ["ingest", "reviews"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -196,6 +196,24 @@ describe("background worker (built bundle, child process)", () => {
       expect(events.some((e) => e.topic === "files.changed")).toBe(true)
       const queueEvent = await waitFor(events, (e) => e.topic === "ingest.queue", 5_000, describeState)
       expect(queueEvent.payload).toMatchObject({ projectId: "project-1" })
+
+      // The worker owns review.json: two changes in a row both end up in the file.
+      type Applied = { items: { id: string; title: string; resolved: boolean; resolvedAction?: string }[]; notFound: string[] }
+      const added = await worker.peer.request<Applied>("reviews.apply", {
+        projectPath: project.path,
+        ops: [{ kind: "add", items: [{ type: "confirm", title: "Check the dates", description: "", options: [] }] }],
+      })
+      const id = added.items.find((item) => item.title === "Check the dates")!.id
+      const resolved = await worker.peer.request<Applied>("reviews.apply", {
+        projectPath: project.path,
+        ops: [{ kind: "resolve", ids: [id, "review-missing"], action: "Checked" }],
+      })
+      expect(resolved.notFound).toEqual(["review-missing"])
+      const onDisk = JSON.parse(await realFs.readFile(`${project.path}/.llm-wiki/review.json`)) as Applied["items"]
+      expect(onDisk.find((item) => item.id === id)).toMatchObject({ resolved: true, resolvedAction: "Checked" })
+      expect(events.filter((e) => e.topic === "reviews.changed").length).toBeGreaterThanOrEqual(2)
+      await expect(worker.peer.request("reviews.apply", { projectPath: project.path, ops: [{ kind: "explode" }] }))
+        .rejects.toThrow(/unknown kind/)
 
       await worker.peer.request("shutdown")
       await expect(worker.exited).resolves.toBe(0)

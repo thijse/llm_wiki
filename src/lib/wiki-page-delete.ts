@@ -35,7 +35,6 @@ import {
   writeFrontmatterArray,
 } from "@/lib/sources-merge"
 import type { FileNode } from "@/types/wiki"
-import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { reviews as reviewsPort } from "@/ports"
 
 /**
@@ -134,33 +133,8 @@ async function pruneDeletedPagesFromReviews(
   projectPath: string,
   deletedPaths: readonly string[],
 ): Promise<void> {
-  const pathKey = (path: string) => {
-    const normalized = normalizePath(path)
-    return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//")
-      ? normalized.toLowerCase()
-      : normalized
-  }
-  const projectKey = pathKey(projectPath)
-  const deleted = new Set(deletedPaths.map(pathKey))
-  const toAbsolute = (path: string) => {
-    const normalized = normalizePath(path)
-    if (pathKey(normalized).startsWith(`${projectKey}/`)) return pathKey(normalized)
-    const relative = normalized.replace(/^wiki\//i, "")
-    return pathKey(`${projectPath}/wiki/${relative}`)
-  }
   try {
-    const reviews = await loadReviewItems(projectPath)
-    let changed = false
-    const remaining = reviews.flatMap((item) => {
-      if (!item.affectedPages?.length) return [item]
-      const affectedPages = item.affectedPages.filter((path) => !deleted.has(toAbsolute(path)))
-      if (affectedPages.length === item.affectedPages.length) return [item]
-      changed = true
-      return affectedPages.length > 0 ? [{ ...item, affectedPages }] : []
-    })
-    if (!changed) return
-    await saveReviewItems(projectPath, remaining)
-    reviewsPort().replaced(projectPath, remaining)
+    await reviewsPort().apply(projectPath, [{ kind: "prunePages", projectPath, deletedPaths: [...deletedPaths] }])
   } catch (err) {
     console.warn("[wiki-delete] failed to prune orphaned reviews:", err)
   }

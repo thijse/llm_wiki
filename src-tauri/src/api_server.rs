@@ -1607,7 +1607,20 @@ fn handle_patch_review(
         }
     };
     let resolved = req.resolved.unwrap_or(true);
-    match patch_review_item(&project.path, review_id, resolved, req.action.as_deref()) {
+    let mut op = if resolved {
+        json!({ "kind": "resolve", "ids": [review_id] })
+    } else {
+        json!({ "kind": "unresolve", "ids": [review_id] })
+    };
+    if let (true, Some(action)) = (resolved, req.action.as_deref()) {
+        op["action"] = json!(action);
+    }
+    let found = match apply_reviews_in_worker(app, &project.path, op) {
+        Some(Ok(not_found)) => Ok(not_found.is_empty()),
+        Some(Err(response)) => return response,
+        None => patch_review_item(&project.path, review_id, resolved, req.action.as_deref()),
+    };
+    match found {
         Ok(true) => ok(json!({
             "ok": true,
             "projectId": project.id,
@@ -1634,7 +1647,13 @@ fn handle_delete_review(app: &AppHandle, project_id: &str, review_id: &str) -> A
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
-    match delete_review_item(&project.path, review_id) {
+    let op = json!({ "kind": "dismiss", "ids": [review_id] });
+    let deleted = match apply_reviews_in_worker(app, &project.path, op) {
+        Some(Ok(not_found)) => Ok(not_found.is_empty()),
+        Some(Err(response)) => return response,
+        None => delete_review_item(&project.path, review_id),
+    };
+    match deleted {
         Ok(true) => ok(json!({
             "ok": true,
             "projectId": project.id,
@@ -1681,7 +1700,16 @@ fn handle_bulk_resolve_reviews(app: &AppHandle, project_id: &str, body: &str) ->
     if req.ids.is_empty() {
         return err(400, "ids must be a non-empty array".to_string());
     }
-    match resolve_review_items(&project.path, &req.ids, req.action.as_deref()) {
+    let mut op = json!({ "kind": "resolve", "ids": req.ids });
+    if let Some(action) = req.action.as_deref() {
+        op["action"] = json!(action);
+    }
+    let outcome = match apply_reviews_in_worker(app, &project.path, op) {
+        Some(Ok(not_found)) => Ok(split_by_not_found(&req.ids, &not_found)),
+        Some(Err(response)) => return response,
+        None => resolve_review_items(&project.path, &req.ids, req.action.as_deref()),
+    };
+    match outcome {
         Ok((resolved, not_found)) => ok(json!({
             "ok": true,
             "projectId": project.id,
@@ -3129,6 +3157,51 @@ fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
     Some(err(status, message))
 }
 
+/// With the background worker turned on, asks it and returns its answer; `None` when it is off.
+fn call_worker(app: &AppHandle, method: &str, params: Value) -> Option<Result<Value, ApiResponse>> {
+    let supervisor = app.try_state::<crate::worker::WorkerSupervisor>()?;
+    if !supervisor.status().enabled {
+        return None;
+    }
+    if !supervisor.is_ready() {
+        return Some(Err(err(
+            503,
+            "The background worker is not ready; try again shortly",
+        )));
+    }
+    let call = supervisor.request(method, params, INGEST_API_TIMEOUT);
+    Some(tauri::async_runtime::block_on(call).map_err(|message| err(504, message)))
+}
+
+/// With the worker on, it is the only writer of `review.json`: the change goes to it.
+/// Returns the requested ids it did not find; `None` when the worker is off.
+fn apply_reviews_in_worker(
+    app: &AppHandle,
+    project_path: &str,
+    op: Value,
+) -> Option<Result<Vec<String>, ApiResponse>> {
+    let params = json!({ "projectPath": project_path, "ops": [op] });
+    call_worker(app, "reviews.apply", params)
+        .map(|answer| answer.map(|result| not_found_ids(&result)))
+}
+
+fn not_found_ids(result: &Value) -> Vec<String> {
+    result
+        .get("notFound")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `(resolved, not_found)` in the caller's order, like `resolve_review_items`.
+fn split_by_not_found(ids: &[String], not_found: &[String]) -> (Vec<String>, Vec<String>) {
+    ids.iter().cloned().partition(|id| !not_found.contains(id))
+}
+
 /// With the background worker turned on, the worker owns the ingest queue and answers directly.
 /// Otherwise the queue lives in the desktop UI, so the request is forwarded as a Tauri event and
 /// answered through the `ingest_api_response` command.
@@ -3137,23 +3210,17 @@ fn handle_ingest_control(app: &AppHandle, project_id: &str, action: &str) -> Api
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
-    if let Some(supervisor) = app.try_state::<crate::worker::WorkerSupervisor>() {
-        if supervisor.status().enabled {
-            if !supervisor.is_ready() {
-                return err(503, "The background worker is not ready; try again shortly");
-            }
-            let params = json!({ "action": action, "projectId": project.id });
-            let call = supervisor.request("ingest.control", params, INGEST_API_TIMEOUT);
-            return match tauri::async_runtime::block_on(call) {
-                Ok(result) => match ingest_api_error(&result) {
-                    Some(error) => error,
-                    None => ok(
-                        json!({ "ok": true, "action": action, "projectId": project.id, "result": result }),
-                    ),
-                },
-                Err(message) => err(504, message),
-            };
-        }
+    let params = json!({ "action": action, "projectId": project.id });
+    if let Some(answer) = call_worker(app, "ingest.control", params) {
+        return match answer {
+            Ok(result) => match ingest_api_error(&result) {
+                Some(error) => error,
+                None => ok(
+                    json!({ "ok": true, "action": action, "projectId": project.id, "result": result }),
+                ),
+            },
+            Err(response) => response,
+        };
     }
     handle_ingest_control_in_ui(app, &project, action)
 }
@@ -3928,6 +3995,18 @@ mod tests {
         let found = patch_review_item(root.to_str().unwrap(), "r1", true, None).unwrap();
         assert!(!found);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn worker_review_answer_splits_ids_in_the_callers_order() {
+        let answer = json!({ "items": [], "notFound": ["b", 7] });
+        let not_found = not_found_ids(&answer);
+        assert_eq!(not_found, vec!["b".to_string()]);
+        let ids: Vec<String> = ["c", "b", "a"].iter().map(|id| id.to_string()).collect();
+        let (resolved, missing) = split_by_not_found(&ids, &not_found);
+        assert_eq!(resolved, vec!["c".to_string(), "a".to_string()]);
+        assert_eq!(missing, vec!["b".to_string()]);
+        assert!(not_found_ids(&json!({})).is_empty());
     }
 
     #[test]

@@ -1,0 +1,84 @@
+import { loadReviewItems, saveReviewItems } from "@/lib/persist"
+import { applyReviewOps, type ReviewItem, type ReviewOp } from "@/lib/review-items"
+import { normalizePath } from "@/lib/path-utils"
+import type { RpcPeer } from "@/rpc/peer"
+import { RpcError } from "@/rpc/peer"
+import { isRecord, stringParam } from "@/rpc/params"
+import type { Publish } from "./ports"
+
+/** JSON-RPC "invalid params". */
+const INVALID_PARAMS = -32602
+const ID_KINDS = new Set(["resolve", "unresolve", "dismiss"])
+
+export interface ReviewApplyResult {
+  items: ReviewItem[]
+  notFound: string[]
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string")
+}
+
+/** Checks the shape of the operations; the items inside `add` come from the app's own code. */
+export function parseReviewOps(value: unknown): ReviewOp[] {
+  if (!Array.isArray(value)) throw new RpcError(INVALID_PARAMS, 'Parameter "ops" must be an array')
+  return value.map((op, index) => {
+    const bad = (why: string) => new RpcError(INVALID_PARAMS, `Review operation ${index}: ${why}`)
+    if (!isRecord(op) || typeof op.kind !== "string") throw bad("missing kind")
+    if (ID_KINDS.has(op.kind) && !isStringArray(op.ids)) throw bad('"ids" must be a list of strings')
+    if (op.kind === "resolve" && op.action !== undefined && typeof op.action !== "string") {
+      throw bad('"action" must be a string')
+    }
+    if (op.kind === "add" && !Array.isArray(op.items)) throw bad('"items" must be a list')
+    if (op.kind === "setAiScores" && !Array.isArray(op.scores)) throw bad('"scores" must be a list')
+    if (op.kind === "prunePages" && (typeof op.projectPath !== "string" || !isStringArray(op.deletedPaths))) {
+      throw bad('"projectPath" and "deletedPaths" are required')
+    }
+    if (!ID_KINDS.has(op.kind) && !["add", "clearResolved", "setAiScores", "prunePages"].includes(op.kind)) {
+      throw bad(`unknown kind "${op.kind}"`)
+    }
+    return op as unknown as ReviewOp
+  })
+}
+
+/**
+ * The worker is the only writer of each project's `.llm-wiki/review.json`. Changes for one project
+ * run one after another, each reading the file, so no change is lost; after a change the new list
+ * is published as `reviews.changed`.
+ */
+export function createReviewService(publish: Publish) {
+  const chains = new Map<string, Promise<unknown>>()
+
+  function apply(projectPath: string, ops: ReviewOp[]): Promise<ReviewApplyResult> {
+    const key = normalizePath(projectPath).toLowerCase()
+    const previous = chains.get(key) ?? Promise.resolve()
+    const run = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const result = applyReviewOps(await loadReviewItems(projectPath), ops)
+        if (result.changed) {
+          await saveReviewItems(projectPath, result.items)
+          publish("reviews.changed", { projectPath, items: result.items })
+        }
+        return { items: result.items, notFound: result.notFound }
+      })
+    chains.set(key, run)
+    run
+      .finally(() => {
+        if (chains.get(key) === run) chains.delete(key)
+      })
+      .catch(() => undefined)
+    return run
+  }
+
+  return { apply }
+}
+
+export type ReviewService = ReturnType<typeof createReviewService>
+
+export function registerReviewService(peer: RpcPeer, service: ReviewService): void {
+  peer.handle("reviews.apply", (params) =>
+    service.apply(stringParam(params, "projectPath"), parseReviewOps(isRecord(params) ? params.ops : undefined)),
+  )
+  peer.handle("reviews.load", async (params) => ({ items: await loadReviewItems(stringParam(params, "projectPath")) }))
+}

@@ -1,9 +1,10 @@
 import { installWorkflowPorts } from "@/ports"
 import { useActivityStore } from "@/stores/activity-store"
 import { useChatStore } from "@/stores/chat-store"
-import { useReviewStore } from "@/stores/review-store"
+import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
+import { applyReviewOps } from "@/lib/review-items"
 
 function pathKey(path: string): string {
   const normalized = normalizePath(path)
@@ -23,12 +24,22 @@ export function installScreenPorts(): void {
       getItem: (id) => useActivityStore.getState().items.find((item) => item.id === id),
     },
     reviews: {
-      addItems: (items) => useReviewStore.getState().addItems(items),
-      replaced: (projectPath, items) => {
+      async apply(projectPath, ops) {
         const active = useWikiStore.getState().project
         if (active && pathKey(active.path) === pathKey(projectPath)) {
-          useReviewStore.getState().setItems(items)
+          // Auto-save writes the file, or the forwarder hands the change to the worker.
+          useReviewStore.getState().applyOps(ops)
+          return
         }
+        const forward = reviewForwarder()
+        if (forward) {
+          await forward(projectPath, ops)
+          return
+        }
+        // Imported at call time: tests mock the file commands that persist.ts uses.
+        const { loadReviewItems, saveReviewItems } = await import("@/lib/persist")
+        const result = applyReviewOps(await loadReviewItems(projectPath), ops)
+        if (result.changed) await saveReviewItems(projectPath, result.items)
       },
     },
     workspace: {

@@ -22,9 +22,11 @@ import {
 import { startSettingsSync } from "@/lib/worker-settings"
 import { normalizePath } from "@/lib/path-utils"
 import { isRecord } from "@/rpc/params"
-import { reviews, workspace, type NewReviewItem } from "@/ports"
-import type { ReviewItem } from "@/lib/review-items"
+import { workspace } from "@/ports"
+import { applyReviewOps, type ReviewItem } from "@/lib/review-items"
+import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { useActivityStore, type ActivityItem } from "@/stores/activity-store"
+import { setReviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
@@ -44,14 +46,10 @@ export function applyWorkerEvent(event: WorkerEvent): void {
     case "activity.upsert":
       if (isRecord(payload.item)) useActivityStore.getState().upsertItem(payload.item as unknown as ActivityItem)
       break
-    case "reviews.added":
+    case "reviews.changed":
+      // The worker owns review.json; its list replaces the window's copy.
       if (isCurrentProject(payload.projectPath) && Array.isArray(payload.items)) {
-        reviews().addItems(payload.items as NewReviewItem[])
-      }
-      break
-    case "reviews.replaced":
-      if (typeof payload.projectPath === "string" && Array.isArray(payload.items)) {
-        reviews().replaced(payload.projectPath, payload.items as ReviewItem[])
+        useReviewStore.getState().setItems(payload.items as ReviewItem[])
       }
       break
     case "files.changed":
@@ -104,6 +102,16 @@ export async function initBackgroundWorker(): Promise<void> {
     return
   }
   setQueueMode("worker")
+  setReviewForwarder(async (projectPath, ops) => {
+    try {
+      await workerCall("reviews.apply", { projectPath, ops })
+    } catch (err) {
+      // The worker reads the file before every change, so writing it here loses nothing.
+      console.warn("[Worker] The background worker did not take a review change; saving it directly:", err)
+      const result = applyReviewOps(await loadReviewItems(projectPath), ops)
+      if (result.changed) await saveReviewItems(projectPath, result.items)
+    }
+  })
   startSettingsSync()
 
   let lastId = Number(sessionStorage.getItem(LAST_EVENT_KEY) ?? "0") || 0

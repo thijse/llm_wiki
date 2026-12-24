@@ -93,13 +93,13 @@ describe("applyWorkerEvent", () => {
     expect(useActivityStore.getState().items).toEqual([{ ...item, status: "done" }])
   })
 
-  it("adds reviews only for the open project", () => {
+  it("takes the worker's review list for the open project only", () => {
     useWikiStore.setState({ project: { id: "p1", name: "P", path: "C:/Wiki/P" } })
-    const review = { type: "confirm", title: "Check this", description: "", options: [] }
-    applyWorkerEvent({ id: 3, topic: "reviews.added", payload: { projectPath: "D:/Other", items: [review] } })
+    const review = { id: "x", type: "confirm", title: "Check this", description: "", options: [], resolved: false, createdAt: 1 }
+    applyWorkerEvent({ id: 3, topic: "reviews.changed", payload: { projectPath: "D:/Other", items: [review] } })
     expect(useReviewStore.getState().items).toHaveLength(0)
-    applyWorkerEvent({ id: 4, topic: "reviews.added", payload: { projectPath: "C:/Wiki/P", items: [review] } })
-    applyWorkerEvent({ id: 5, topic: "reviews.added", payload: { projectPath: "C:/Wiki/P", items: [review] } })
+    applyWorkerEvent({ id: 4, topic: "reviews.changed", payload: { projectPath: "C:/Wiki/P", items: [review] } })
+    applyWorkerEvent({ id: 5, topic: "reviews.changed", payload: { projectPath: "C:/Wiki/P", items: [review] } })
     expect(useReviewStore.getState().items).toHaveLength(1)
   })
 

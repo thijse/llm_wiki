@@ -1,4 +1,5 @@
 import { normalizeReviewTitle } from "@/lib/review-utils"
+import { normalizePath } from "@/lib/path-utils"
 
 export interface ReviewOption {
   label: string
@@ -107,4 +108,148 @@ export function normalizeReviewItems(items: ReviewItem[]): ReviewItem[] {
     byId.set(remapped.id, existing ? mergeReviewItems(existing, remapped) : remapped)
   }
   return [...byId.values()]
+}
+
+export type NewReviewItem = Omit<ReviewItem, "id" | "resolved" | "createdAt">
+
+/**
+ * One change to a project's review list. The app window and the background worker apply the same
+ * operations, so their lists cannot drift apart.
+ */
+export type ReviewOp =
+  | { kind: "add"; items: NewReviewItem[] }
+  /** Without an action, an already resolved item keeps its old action. */
+  | { kind: "resolve"; ids: string[]; action?: string }
+  | { kind: "unresolve"; ids: string[] }
+  | { kind: "dismiss"; ids: string[] }
+  | { kind: "clearResolved" }
+  | { kind: "setAiScores"; scores: ReviewScore[] }
+  /** Drops deleted wiki pages from `affectedPages`, and items left with no page. */
+  | { kind: "prunePages"; projectPath: string; deletedPaths: string[] }
+
+export interface ReviewOpResult {
+  items: ReviewItem[]
+  /** Requested ids that matched no item (resolve, unresolve, dismiss). */
+  notFound: string[]
+  changed: boolean
+}
+
+function addReviewItems(current: ReviewItem[], incoming: NewReviewItem[], now: number): ReviewItem[] {
+  // Dedup on the content-stable id against ALL existing items, resolved ones included, so a
+  // review that comes back during ingest keeps its resolved state; array fields are merged.
+  const result = [...current]
+  const indexById = new Map<string, number>()
+  result.forEach((it, idx) => indexById.set(it.id, idx))
+  for (const item of incoming) {
+    const id = reviewIdFor(item)
+    const existingIdx = indexById.get(id)
+    if (existingIdx !== undefined) {
+      const old = result[existingIdx]
+      result[existingIdx] = {
+        ...old, // keeps resolved / resolvedAction / createdAt / id
+        description: item.description || old.description,
+        sourcePath: item.sourcePath ?? old.sourcePath,
+        affectedPages: unionField(old.affectedPages, item.affectedPages),
+        searchQueries: unionField(old.searchQueries, item.searchQueries),
+      }
+    } else {
+      result.push({ ...item, id, resolved: false, createdAt: now })
+      indexById.set(id, result.length - 1)
+    }
+  }
+  return result
+}
+
+function pathKey(path: string): string {
+  const normalized = normalizePath(path)
+  return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//") ? normalized.toLowerCase() : normalized
+}
+
+function prunePages(items: ReviewItem[], projectPath: string, deletedPaths: string[]): ReviewItem[] {
+  const projectKey = pathKey(projectPath)
+  const deleted = new Set(deletedPaths.map(pathKey))
+  const toAbsolute = (path: string) => {
+    const normalized = normalizePath(path)
+    if (pathKey(normalized).startsWith(`${projectKey}/`)) return pathKey(normalized)
+    return pathKey(`${projectPath}/wiki/${normalized.replace(/^wiki\//i, "")}`)
+  }
+  return items.flatMap((item) => {
+    if (!item.affectedPages?.length) return [item]
+    const affectedPages = item.affectedPages.filter((path) => !deleted.has(toAbsolute(path)))
+    if (affectedPages.length === item.affectedPages.length) return [item]
+    return affectedPages.length > 0 ? [{ ...item, affectedPages }] : []
+  })
+}
+
+function updateByIds(
+  items: ReviewItem[],
+  ids: string[],
+  update: (item: ReviewItem) => ReviewItem | null,
+): { items: ReviewItem[]; notFound: string[] } {
+  const wanted = new Set(ids)
+  const found = new Set<string>()
+  const next = items.flatMap((item) => {
+    if (!wanted.has(item.id)) return [item]
+    found.add(item.id)
+    const updated = update(item)
+    return updated ? [updated] : []
+  })
+  return { items: next, notFound: ids.filter((id) => !found.has(id)) }
+}
+
+export function applyReviewOp(items: ReviewItem[], op: ReviewOp, now = Date.now()): ReviewOpResult {
+  let next: ReviewItem[]
+  let notFound: string[] = []
+  switch (op.kind) {
+    case "add":
+      next = addReviewItems(items, op.items, now)
+      break
+    case "resolve":
+      ;({ items: next, notFound } = updateByIds(items, op.ids, (item) => ({
+        ...item,
+        resolved: true,
+        resolvedAction: op.action ?? item.resolvedAction,
+      })))
+      break
+    case "unresolve":
+      ;({ items: next, notFound } = updateByIds(items, op.ids, (item) => {
+        const { resolvedAction: _dropped, ...rest } = item
+        return { ...rest, resolved: false }
+      }))
+      break
+    case "dismiss":
+      ;({ items: next, notFound } = updateByIds(items, op.ids, () => null))
+      break
+    case "clearResolved":
+      next = items.filter((item) => !item.resolved)
+      break
+    case "setAiScores": {
+      const byId = new Map(op.scores.map((score) => [score.id, score]))
+      next = items.map((item) => {
+        const hit = byId.get(item.id)
+        if (!hit || item.aiScore !== undefined) return item
+        return { ...item, aiScore: hit.score, aiTier: hit.tier, aiReason: hit.reason }
+      })
+      break
+    }
+    case "prunePages":
+      next = prunePages(items, op.projectPath, op.deletedPaths)
+      break
+  }
+  const changed = next.length !== items.length || next.some((item, i) => item !== items[i])
+  return { items: changed ? next : items, notFound, changed }
+}
+
+/** Applies the operations in order; `notFound` collects the ids of all of them. */
+export function applyReviewOps(items: ReviewItem[], ops: ReviewOp[], now = Date.now()): ReviewOpResult {
+  let current = items
+  const notFound: string[] = []
+  let changed = false
+  for (const op of ops) {
+    const result = applyReviewOp(current, op, now)
+    current = result.items
+    notFound.push(...result.notFound)
+    changed ||= result.changed
+  }
+  return { items: current, notFound, changed }
 }

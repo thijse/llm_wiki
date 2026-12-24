@@ -1,11 +1,13 @@
 import { create } from "zustand"
 import {
+  applyReviewOps,
   normalizeReviewItems,
-  reviewIdFor,
-  unionField,
+  type NewReviewItem,
   type ReviewItem,
+  type ReviewOp,
   type ReviewScore,
 } from "@/lib/review-items"
+import { useWikiStore } from "@/stores/wiki-store"
 
 export {
   normalizeReviewItems,
@@ -18,9 +20,12 @@ export {
 
 interface ReviewState {
   items: ReviewItem[]
-  addItem: (item: Omit<ReviewItem, "id" | "resolved" | "createdAt">) => void
-  addItems: (items: Omit<ReviewItem, "id" | "resolved" | "createdAt">[]) => void
+  addItem: (item: NewReviewItem) => void
+  addItems: (items: NewReviewItem[]) => void
+  /** Replaces the list (project load, or the owner's latest list); not forwarded. */
   setItems: (items: ReviewItem[]) => void
+  /** Changes the list here and, when another process owns `review.json`, sends the change there. */
+  applyOps: (ops: ReviewOp[]) => void
   resolveItem: (id: string, action: string) => void
   dismissItem: (id: string) => void
   clearResolved: () => void
@@ -28,93 +33,46 @@ interface ReviewState {
   setAiScores: (scores: ReviewScore[]) => void
 }
 
-export const useReviewStore = create<ReviewState>((set) => ({
+export type ReviewForwarder = (projectPath: string, ops: ReviewOp[]) => Promise<void>
+
+let forwarder: ReviewForwarder | null = null
+
+/** Set when the background worker owns `review.json`; the window then never writes it. */
+export function setReviewForwarder(next: ReviewForwarder | null): void {
+  forwarder = next
+}
+
+export function reviewForwarder(): ReviewForwarder | null {
+  return forwarder
+}
+
+export const useReviewStore = create<ReviewState>((set, get) => ({
   items: [],
 
-  addItem: (item) =>
-    set((state) => {
-      const id = reviewIdFor(item)
-      // Same-content item already present (possibly resolved) → keep it
-      // as-is so resolved state survives. The stable id makes this a
-      // simple identity check, no separate dedup key.
-      if (state.items.some((it) => it.id === id)) {
-        return { items: state.items }
-      }
-      return {
-        items: [...state.items, { ...item, id, resolved: false, createdAt: Date.now() }],
-      }
-    }),
+  addItem: (item) => get().applyOps([{ kind: "add", items: [item] }]),
 
-  addItems: (items) =>
-    set((state) => {
-      // Dedup on the content-stable id against ALL existing items —
-      // including resolved ones. The previous scheme only deduped
-      // against *pending* items, which is exactly why re-surfacing a
-      // review during ingest discarded its resolved state. Now a
-      // resolved review with the same content is preserved (resolved
-      // wins), with array fields merged.
-      const result = [...state.items]
-      const indexById = new Map<string, number>()
-      result.forEach((it, idx) => indexById.set(it.id, idx))
-
-      for (const incoming of items) {
-        const id = reviewIdFor(incoming)
-        const existingIdx = indexById.get(id)
-
-        if (existingIdx !== undefined) {
-          const old = result[existingIdx]
-          result[existingIdx] = {
-            ...old, // preserves resolved / resolvedAction / createdAt / id
-            description: incoming.description || old.description,
-            sourcePath: incoming.sourcePath ?? old.sourcePath,
-            affectedPages: unionField(old.affectedPages, incoming.affectedPages),
-            searchQueries: unionField(old.searchQueries, incoming.searchQueries),
-          }
-        } else {
-          result.push({ ...incoming, id, resolved: false, createdAt: Date.now() })
-          indexById.set(id, result.length - 1)
-        }
-      }
-
-      return { items: result }
-    }),
+  addItems: (items) => get().applyOps([{ kind: "add", items }]),
 
   setItems: (items) => {
-    // Migrate-on-load: remap every item to its content-stable id,
-    // collapsing any that share one. Old counter ids (review-N) and
-    // their resolved state are folded in here (resolved wins), so a
-    // resolved review keeps its resolution across the id-scheme change.
-    // Computing the id from content (not the old id) makes this
-    // idempotent — no migration-version flag needed.
+    // Migrate-on-load: remap every item to its content-stable id, collapsing any that share one
+    // (resolved wins). Idempotent, so no migration-version flag is needed.
     set({ items: normalizeReviewItems(items) })
   },
 
-  resolveItem: (id, action) =>
-    set((state) => ({
-      items: state.items.map((item) =>
-        item.id === id ? { ...item, resolved: true, resolvedAction: action } : item
-      ),
-    })),
+  applyOps: (ops) => {
+    const result = applyReviewOps(get().items, ops)
+    if (result.changed) set({ items: result.items })
+    const projectPath = useWikiStore.getState().project?.path
+    if (forwarder && projectPath) {
+      forwarder(projectPath, ops).catch((err: unknown) => console.warn("[Reviews] The background worker did not take the change:", err))
+    }
+  },
 
-  dismissItem: (id) =>
-    set((state) => ({
-      items: state.items.filter((item) => item.id !== id),
-    })),
+  resolveItem: (id, action) => get().applyOps([{ kind: "resolve", ids: [id], action }]),
 
-  clearResolved: () =>
-    set((state) => ({
-      items: state.items.filter((item) => !item.resolved),
-    })),
+  dismissItem: (id) => get().applyOps([{ kind: "dismiss", ids: [id] }]),
 
-  setAiScores: (scores) =>
-    set((state) => {
-      const byId = new Map(scores.map((score) => [score.id, score]))
-      return {
-        items: state.items.map((item) => {
-          const hit = byId.get(item.id)
-          if (!hit || item.aiScore !== undefined) return item
-          return { ...item, aiScore: hit.score, aiTier: hit.tier, aiReason: hit.reason }
-        }),
-      }
-    }),
+  clearResolved: () => get().applyOps([{ kind: "clearResolved" }]),
+
+  setAiScores: (scores) => get().applyOps([{ kind: "setAiScores", scores }]),
 }))

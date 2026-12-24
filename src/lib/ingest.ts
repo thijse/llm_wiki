@@ -1569,7 +1569,11 @@ async function autoIngestImpl(
     ...parseReviewBlocks(reviewSuggestionOutput, sp),
   ]
   if (reviewItems.length > 0) {
-    reviews().addItems(reviewItems)
+    try {
+      await reviews().apply(pp, [{ kind: "add", items: reviewItems }])
+    } catch (err) {
+      console.warn("[ingest] Failed to save review items:", err)
+    }
   }
 
   // ── Step 5: Save to cache ───────────────────────────────────

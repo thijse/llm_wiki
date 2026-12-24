@@ -6,7 +6,7 @@
 import type { ActivityItem } from "@/stores/activity-store"
 import type { ChatState } from "@/stores/chat-store"
 import type { WikiState } from "@/stores/wiki-store"
-import type { ReviewItem } from "@/lib/review-items"
+import type { ReviewOp } from "@/lib/review-items"
 
 export type WorkflowSettings = Pick<
   WikiState,
@@ -34,12 +34,11 @@ export interface ActivityPort {
   getItem(id: string): ActivityItem | undefined
 }
 
-export type NewReviewItem = Omit<ReviewItem, "id" | "resolved" | "createdAt">
+export type { NewReviewItem } from "@/lib/review-items"
 
 export interface ReviewsPort {
-  addItems(items: NewReviewItem[]): void
-  /** The review list of `projectPath` was rewritten on disk (for example after a page was deleted). */
-  replaced(projectPath: string, items: ReviewItem[]): void
+  /** Changes the review list of `projectPath`, whether or not it is the open project. */
+  apply(projectPath: string, ops: ReviewOp[]): Promise<void>
 }
 
 export interface WorkspacePort {

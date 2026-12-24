@@ -1,4 +1,4 @@
-import { useReviewStore } from "@/stores/review-store"
+import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useLintStore } from "@/stores/lint-store"
 import { useChatStore } from "@/stores/chat-store"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -36,7 +36,8 @@ export async function flushAndSuspendAutoSave(): Promise<void> {
   const lint = useLintStore.getState().items
   const chat = useChatStore.getState()
   await Promise.allSettled([
-    saveReviewItems(projectPath, review),
+    // With the background worker on, it owns review.json and has written every change already.
+    reviewForwarder() ? Promise.resolve() : saveReviewItems(projectPath, review),
     saveLintItems(projectPath, lint),
     saveChatPreferences(projectPath, {
       useWebSearch: chat.useWebSearch,
@@ -83,7 +84,7 @@ export async function runWithSuspendedAutoSave<T>(
 export function setupAutoSave(): void {
   // Auto-save review items (debounced 1s)
   useReviewStore.subscribe((state) => {
-    if (suspended) return
+    if (suspended || reviewForwarder()) return
     const projectPath = useWikiStore.getState().project?.path
     if (reviewTimer) clearTimeout(reviewTimer)
     reviewTimer = setTimeout(() => {

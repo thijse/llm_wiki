@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { activity, chat, installWorkflowPorts, reviews, settings, workspace } from "@/ports"
 import { useActivityStore } from "@/stores/activity-store"
-import { useReviewStore } from "@/stores/review-store"
+import { setReviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
 const installedByTestSetup = globalThis.__llmWikiWorkflowPorts
@@ -37,13 +37,24 @@ describe("workflow ports", () => {
       expect(useActivityStore.getState().items).toHaveLength(1)
     })
 
-    it("applies replaced reviews only for the open project", () => {
+    it("applies review changes to the open project's store, and hands other projects to the owner", async () => {
       useWikiStore.setState({ project: { id: "p1", name: "P", path: "C:/Wiki/P" } })
-      const item = { id: "x", type: "confirm" as const, title: "T", description: "", options: [], resolved: false, createdAt: 1 }
-      reviews().replaced("D:/Other", [item])
-      expect(useReviewStore.getState().items).toHaveLength(0)
-      reviews().replaced("c:/wiki/p", [item])
-      expect(useReviewStore.getState().items).toHaveLength(1)
+      const forwarded: string[] = []
+      setReviewForwarder(async (projectPath) => {
+        forwarded.push(projectPath)
+      })
+      try {
+        const add = { kind: "add" as const, items: [{ type: "confirm" as const, title: "T", description: "", options: [] }] }
+        await reviews().apply("D:/Other", [add])
+        expect(useReviewStore.getState().items).toHaveLength(0)
+        expect(forwarded).toEqual(["D:/Other"])
+        await reviews().apply("c:/wiki/p", [add])
+        expect(useReviewStore.getState().items).toHaveLength(1)
+        // The open project's change reaches the owner through the store.
+        expect(forwarded).toEqual(["D:/Other", "C:/Wiki/P"])
+      } finally {
+        setReviewForwarder(null)
+      }
     })
 
     it("skips the review sweep when the queue was cleared meanwhile", async () => {
