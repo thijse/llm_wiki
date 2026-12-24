@@ -73,6 +73,28 @@ html2text = { version = "0.17.1", default-features = false, features = ["xml"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+tauri = { version = "2", features = ["test"] }
+
+# Clippy lints stay at "warn" so `cargo clippy` keeps working on legacy code;
+# `npm run lint:rust` compares them with quality/baseline.json and
+# quality/policy.json decides which new findings fail.
+[lints.rust]
+unused_must_use = "deny"
+unsafe_code = "warn"
+
+[lints.clippy]
+let_underscore_must_use = "warn"
+let_underscore_future = "warn"
+await_holding_lock = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
 
 [profile.release]
 codegen-units = 1

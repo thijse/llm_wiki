@@ -12,7 +12,7 @@ use md5::{Digest, Md5};
 use notify::event::{AccessKind, AccessMode, EventKind};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 use walkdir::WalkDir;
 
 use crate::panic_guard::run_guarded;
@@ -193,8 +193,8 @@ struct FileSyncPayload {
 }
 
 #[tauri::command]
-pub fn start_project_file_watcher(
-    app: AppHandle,
+pub fn start_project_file_watcher<R: Runtime>(
+    app: AppHandle<R>,
     state: State<FileSyncState>,
     project_id: String,
     project_path: String,
@@ -336,8 +336,8 @@ pub fn stop_project_file_watcher(state: State<FileSyncState>) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub fn rescan_project_files(
-    app: AppHandle,
+pub fn rescan_project_files<R: Runtime>(
+    app: AppHandle<R>,
     project_id: String,
     project_path: String,
     source_watch_config: Option<SourceWatchConfig>,
@@ -396,8 +396,8 @@ pub fn get_file_change_queue(project_path: String) -> Result<FileChangeQueue, St
 }
 
 #[tauri::command]
-pub fn retry_file_change_task(
-    app: AppHandle,
+pub fn retry_file_change_task<R: Runtime>(
+    app: AppHandle<R>,
     project_id: String,
     project_path: String,
     task_id: String,
@@ -426,8 +426,8 @@ pub fn retry_file_change_task(
 }
 
 #[tauri::command]
-pub fn ignore_file_change_task(
-    app: AppHandle,
+pub fn ignore_file_change_task<R: Runtime>(
+    app: AppHandle<R>,
     project_id: String,
     project_path: String,
     task_id: String,
@@ -458,8 +458,8 @@ pub fn mark_app_write_path(path: &Path) {
     ignores.insert(key, now + APP_WRITE_IGNORE_MS);
 }
 
-fn handle_changed_paths(
-    app: &AppHandle,
+fn handle_changed_paths<R: Runtime>(
+    app: &AppHandle<R>,
     root: &Path,
     project_id: &str,
     source_watch_config: &SourceWatchConfig,
@@ -519,8 +519,8 @@ fn handle_changed_paths(
     Ok(())
 }
 
-fn maybe_periodic_rescan(
-    app: &AppHandle,
+fn maybe_periodic_rescan<R: Runtime>(
+    app: &AppHandle<R>,
     root: &Path,
     project_id: &str,
     source_watch_config: &SourceWatchConfig,
@@ -552,8 +552,8 @@ fn maybe_periodic_rescan(
     }
 }
 
-fn rescan_watch_roots(
-    app: &AppHandle,
+fn rescan_watch_roots<R: Runtime>(
+    app: &AppHandle<R>,
     root: &Path,
     project_id: &str,
     source_watch_config: &SourceWatchConfig,
@@ -865,8 +865,8 @@ fn upsert_task(
     });
 }
 
-fn process_queue(
-    app: &AppHandle,
+fn process_queue<R: Runtime>(
+    app: &AppHandle<R>,
     root: &Path,
     project_id: &str,
 ) -> Result<Vec<FileChangeTask>, String> {
@@ -1282,7 +1282,7 @@ fn merge_kind(existing: &FileChangeKind, incoming: &FileChangeKind) -> FileChang
     }
 }
 
-fn emit_queue(app: &AppHandle, project_id: &str, queue: &FileChangeQueue) {
+fn emit_queue<R: Runtime>(app: &AppHandle<R>, project_id: &str, queue: &FileChangeQueue) {
     let payload = FileSyncPayload {
         project_id: project_id.to_string(),
         tasks: queue.tasks.clone(),
@@ -1290,7 +1290,11 @@ fn emit_queue(app: &AppHandle, project_id: &str, queue: &FileChangeQueue) {
     let _ = app.emit(EVENT_QUEUE_UPDATED, payload);
 }
 
-fn emit_changed_batch(app: &AppHandle, project_id: &str, tasks: Vec<FileChangeTask>) {
+fn emit_changed_batch<R: Runtime>(
+    app: &AppHandle<R>,
+    project_id: &str,
+    tasks: Vec<FileChangeTask>,
+) {
     if tasks.is_empty() {
         return;
     }

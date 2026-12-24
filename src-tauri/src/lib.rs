@@ -71,8 +71,8 @@ fn ingest_api_response(request_id: String, result: serde_json::Value) -> bool {
 }
 
 #[tauri::command]
-async fn agent_start_turn(
-    app: tauri::AppHandle,
+async fn agent_start_turn<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     project_id: String,
     mut request: agent::AgentChatRequest,
     llm_config: Option<agent::provider::LlmConfig>,
@@ -146,8 +146,8 @@ async fn agent_start_turn(
 }
 
 #[tauri::command]
-fn agent_cancel_turn(
-    app: tauri::AppHandle,
+fn agent_cancel_turn<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     project_id: String,
     session_id: String,
     run_id: Option<String>,
@@ -159,8 +159,8 @@ fn agent_cancel_turn(
 }
 
 #[tauri::command]
-async fn agent_start_turn_stream(
-    app: tauri::AppHandle,
+async fn agent_start_turn_stream<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     project_id: String,
     mut request: agent::AgentChatRequest,
     llm_config: Option<agent::provider::LlmConfig>,
@@ -266,8 +266,8 @@ async fn agent_start_turn_stream(
 }
 
 #[tauri::command]
-fn agent_get_session(
-    app: tauri::AppHandle,
+fn agent_get_session<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     project_id: String,
     session_id: String,
     limit: Option<usize>,
@@ -283,8 +283,8 @@ fn agent_get_session(
 }
 
 #[tauri::command]
-fn agent_list_sessions(
-    app: tauri::AppHandle,
+fn agent_list_sessions<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     project_id: String,
 ) -> Result<Vec<agent::session::AgentSession>, String> {
     let project = resolve_agent_project(&app, &project_id)?;
@@ -294,7 +294,7 @@ fn agent_list_sessions(
 }
 
 #[tauri::command]
-fn mcp_server_entry_path(app: tauri::AppHandle) -> Result<String, String> {
+fn mcp_server_entry_path<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
     run_guarded("mcp_server_entry_path", || {
         let relative = std::path::Path::new("mcp-server")
             .join("dist")
@@ -336,8 +336,8 @@ fn mcp_server_entry_path(app: tauri::AppHandle) -> Result<String, String> {
     })
 }
 
-fn resolve_agent_project(
-    app: &tauri::AppHandle,
+fn resolve_agent_project<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     project_id: &str,
 ) -> Result<AgentProjectEntry, String> {
     let decoded = percent_decode(project_id);
@@ -352,7 +352,7 @@ fn resolve_agent_project(
         .ok_or_else(|| format!("Unknown project: {decoded}"))
 }
 
-fn load_agent_projects(app: &tauri::AppHandle) -> Vec<AgentProjectEntry> {
+fn load_agent_projects<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Vec<AgentProjectEntry> {
     let current = normalize_path(&clip_server::current_project_path());
     let mut projects = Vec::new();
     if let Some(parsed) = load_agent_app_state(app) {
@@ -411,13 +411,13 @@ fn load_agent_projects(app: &tauri::AppHandle) -> Vec<AgentProjectEntry> {
     projects
 }
 
-fn load_agent_app_state(app: &tauri::AppHandle) -> Option<Value> {
+fn load_agent_app_state<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Value> {
     let path = app.path().app_data_dir().ok()?.join("app-state.json");
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-fn load_agent_runtime_config(app: &tauri::AppHandle) -> AgentRuntimeConfig {
+fn load_agent_runtime_config<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> AgentRuntimeConfig {
     let Some(parsed) = load_agent_app_state(app) else {
         return AgentRuntimeConfig::default();
     };
@@ -557,80 +557,11 @@ fn tray_available<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    apply_linux_webkit_compat_env();
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None::<Vec<&str>>,
-        ))
-        // Rust-backed fetch so third-party LLM APIs that reject
-        // browser-origin headers via CORS preflight (MiniMax, Volcengine
-        // Ark's api/coding/v3, etc.) still work. Requests leave the app
-        // from Rust, never the webview.
-        .plugin(tauri_plugin_http::init())
-        .setup(|app| {
-            // Let the PDF extractor find the bundled pdfium dynamic
-            // library via Tauri's platform-correct resource path.
-            if let Ok(dir) = app.path().resource_dir() {
-                commands::fs::set_resource_dir_hint(dir);
-            }
-            // Apply user-configured global HTTP proxy by setting
-            // HTTP_PROXY / HTTPS_PROXY / NO_PROXY env vars BEFORE
-            // any HTTP request is made. tauri-plugin-http's reqwest
-            // client reads these on first construction. Lives next
-            // to the resource-dir hint so the proxy applies to
-            // everything: LLM, embedding, update check, deep
-            // research, captioning. See src-tauri/src/proxy.rs.
-            if let Ok(dir) = app.path().app_data_dir() {
-                let store_path = dir.join("app-state.json");
-                eprintln!("[proxy] reading from {}", store_path.display());
-                if let Some(cfg) = proxy::read_proxy_config_from_store(&store_path) {
-                    let summary = proxy::apply_proxy_env(&cfg);
-                    eprintln!("[proxy] {summary}");
-                } else {
-                    eprintln!("[proxy] no proxyConfig in store, requests go direct");
-                }
-            } else {
-                eprintln!("[proxy] could not resolve app_data_dir");
-            }
-            // Registry of running `claude` subprocesses, keyed by the
-            // frontend-generated stream id. Populated by claude_cli_spawn,
-            // drained on process exit or by claude_cli_kill.
-            app.manage(commands::claude_cli::ClaudeCliState::default());
-            app.manage(commands::codex_cli::CodexCliState::default());
-            app.manage(commands::file_sync::FileSyncState::default());
-            app.manage(agent::session::AgentSessionStore::default());
-            app.manage(agent::cancel::AgentCancellationRegistry::default());
-            app.manage(CloseBehaviorState(Mutex::new("minimize".to_string())));
-            app.manage(TrayAvailabilityState(Mutex::new(false)));
-            // Start the API before optional desktop integrations so the
-            // backend is reachable if tray setup or another integration fails.
-            clip_server::start_clip_server(app.handle().clone());
-            api_server::start_api_server(app.handle().clone());
-            let tray_available = match tray::create_tray(app.handle()) {
-                Ok(()) => true,
-                Err(err) => {
-                    eprintln!("[tray] system tray unavailable, continuing without it: {err}");
-                    false
-                }
-            };
-            match app.state::<TrayAvailabilityState>().0.lock() {
-                Ok(mut state) => {
-                    *state = tray_available;
-                }
-                Err(err) => {
-                    eprintln!("[tray] failed to update tray availability state: {err}");
-                }
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+/// The single command registry: used by `run()` and by the IPC tests, so a
+/// command missing here is missing in both.
+macro_rules! app_invoke_handler {
+    () => {
+        tauri::generate_handler![
             commands::fs::read_file,
             commands::fs::write_file,
             commands::fs::write_file_base64,
@@ -710,7 +641,87 @@ pub fn run() {
             commands::file_sync::ignore_file_change_task,
             set_proxy_env,
             set_close_behavior,
-        ])
+        ]
+    };
+}
+
+#[cfg(test)]
+mod ipc_tests;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    apply_linux_webkit_compat_env();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None::<Vec<&str>>,
+        ))
+        // Rust-backed fetch so third-party LLM APIs that reject
+        // browser-origin headers via CORS preflight (MiniMax, Volcengine
+        // Ark's api/coding/v3, etc.) still work. Requests leave the app
+        // from Rust, never the webview.
+        .plugin(tauri_plugin_http::init())
+        .setup(|app| {
+            // Let the PDF extractor find the bundled pdfium dynamic
+            // library via Tauri's platform-correct resource path.
+            if let Ok(dir) = app.path().resource_dir() {
+                commands::fs::set_resource_dir_hint(dir);
+            }
+            // Apply user-configured global HTTP proxy by setting
+            // HTTP_PROXY / HTTPS_PROXY / NO_PROXY env vars BEFORE
+            // any HTTP request is made. tauri-plugin-http's reqwest
+            // client reads these on first construction. Lives next
+            // to the resource-dir hint so the proxy applies to
+            // everything: LLM, embedding, update check, deep
+            // research, captioning. See src-tauri/src/proxy.rs.
+            if let Ok(dir) = app.path().app_data_dir() {
+                let store_path = dir.join("app-state.json");
+                eprintln!("[proxy] reading from {}", store_path.display());
+                if let Some(cfg) = proxy::read_proxy_config_from_store(&store_path) {
+                    let summary = proxy::apply_proxy_env(&cfg);
+                    eprintln!("[proxy] {summary}");
+                } else {
+                    eprintln!("[proxy] no proxyConfig in store, requests go direct");
+                }
+            } else {
+                eprintln!("[proxy] could not resolve app_data_dir");
+            }
+            // Registry of running `claude` subprocesses, keyed by the
+            // frontend-generated stream id. Populated by claude_cli_spawn,
+            // drained on process exit or by claude_cli_kill.
+            app.manage(commands::claude_cli::ClaudeCliState::default());
+            app.manage(commands::codex_cli::CodexCliState::default());
+            app.manage(commands::file_sync::FileSyncState::default());
+            app.manage(agent::session::AgentSessionStore::default());
+            app.manage(agent::cancel::AgentCancellationRegistry::default());
+            app.manage(CloseBehaviorState(Mutex::new("minimize".to_string())));
+            app.manage(TrayAvailabilityState(Mutex::new(false)));
+            // Start the API before optional desktop integrations so the
+            // backend is reachable if tray setup or another integration fails.
+            clip_server::start_clip_server(app.handle().clone());
+            api_server::start_api_server(app.handle().clone());
+            let tray_available = match tray::create_tray(app.handle()) {
+                Ok(()) => true,
+                Err(err) => {
+                    eprintln!("[tray] system tray unavailable, continuing without it: {err}");
+                    false
+                }
+            };
+            match app.state::<TrayAvailabilityState>().0.lock() {
+                Ok(mut state) => {
+                    *state = tray_available;
+                }
+                Err(err) => {
+                    eprintln!("[tray] failed to update tray availability state: {err}");
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(app_invoke_handler!())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

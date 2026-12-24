@@ -22,7 +22,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
@@ -249,8 +249,8 @@ pub async fn claude_cli_detect() -> Result<DetectResult, String> {
 /// Emits a final `claude-cli:{stream_id}:done` event with `{ code }`
 /// when the child exits.
 #[tauri::command]
-pub async fn claude_cli_spawn(
-    app: AppHandle,
+pub async fn claude_cli_spawn<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, ClaudeCliState>,
     stream_id: String,
     model: String,

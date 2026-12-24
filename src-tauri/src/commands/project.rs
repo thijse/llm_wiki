@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use chrono::Local;
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::panic_guard::run_guarded;
@@ -264,7 +264,7 @@ pub fn open_project(path: String) -> Result<WikiProject, String> {
 }
 
 #[tauri::command]
-pub fn open_project_folder(app: AppHandle, path: String) -> Result<(), String> {
+pub fn open_project_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
     run_guarded("open_project_folder", || {
         let root = Path::new(&path);
         validate_wiki_project_root(root)?;
@@ -290,8 +290,8 @@ pub fn open_project_folder(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_path_in_project(
-    app: AppHandle,
+pub fn open_path_in_project<R: Runtime>(
+    app: AppHandle<R>,
     project_path: String,
     target_path: String,
 ) -> Result<(), String> {

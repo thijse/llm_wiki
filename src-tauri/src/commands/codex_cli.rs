@@ -14,7 +14,7 @@ use std::sync::{
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
@@ -134,8 +134,8 @@ pub async fn codex_cli_detect() -> Result<DetectResult, String> {
 }
 
 #[tauri::command]
-pub async fn codex_cli_spawn(
-    app: AppHandle,
+pub async fn codex_cli_spawn<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, CodexCliState>,
     stream_id: String,
     model: String,
