@@ -28,7 +28,7 @@ import {
   folderContextForSourcePath,
   isIngestableSourcePath,
 } from "@/lib/source-lifecycle"
-import { discardTasksForSources, enqueueInactiveProjectBatch } from "@/lib/ingest-queue"
+import { discardTasksForSources, enqueueInactiveProjectBatch } from "@/lib/ingest-queue-client"
 import { useActivityStore } from "@/stores/activity-store"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 

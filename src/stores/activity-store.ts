@@ -15,6 +15,8 @@ interface ActivityState {
   addItem: (item: Omit<ActivityItem, "id" | "createdAt">) => string
   updateItem: (id: string, updates: Partial<Pick<ActivityItem, "status" | "detail" | "filesWritten">>) => void
   appendDetail: (id: string, text: string) => void
+  /** Insert or replace an item that already has an id (activity reported by the background worker). */
+  upsertItem: (item: ActivityItem) => void
   clearDone: () => void
 }
 
@@ -46,6 +48,13 @@ export const useActivityStore = create<ActivityState>((set) => ({
       items: state.items.map((item) =>
         item.id === id ? { ...item, detail: item.detail + text } : item
       ),
+    })),
+
+  upsertItem: (item) =>
+    set((state) => ({
+      items: state.items.some((existing) => existing.id === item.id)
+        ? state.items.map((existing) => (existing.id === item.id ? item : existing))
+        : [item, ...state.items],
     })),
 
   clearDone: () =>

@@ -6,6 +6,7 @@ import App from "./App";
 import "./index.css";
 import "@/i18n";
 import { loadAndApplyTheme, watchSystemTheme } from "@/lib/theme";
+import { initBackgroundWorker } from "@/lib/worker-events";
 import { AppDialogHost } from "@/components/app-dialog-host";
 
 function applyPlatformClass() {
@@ -21,6 +22,8 @@ async function initApp() {
     applyPlatformClass();
     await loadAndApplyTheme();
     watchSystemTheme();
+    // Decides who drives the ingest queue (the window or the background worker) before anything uses it.
+    await initBackgroundWorker();
 
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>

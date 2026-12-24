@@ -30,7 +30,7 @@ import {
   retryQueuePersistence,
   subscribeIngestQueue,
   type IngestTask,
-} from "@/lib/ingest-queue"
+} from "@/lib/ingest-queue-client"
 import {
   ignoreFileChangeTask,
   rescanProjectFiles,

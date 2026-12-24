@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const workerCall = vi.hoisted(() => vi.fn())
+vi.mock("@/commands/worker", () => ({
+  workerCall,
+  workerNotify: vi.fn(async () => {}),
+}))
+
+import {
+  applyQueueSnapshot,
+  enqueueBatch,
+  getQueue,
+  getQueueSummary,
+  hasActiveRun,
+  pauseProcessing,
+  restoreQueue,
+  setQueueMode,
+  subscribeIngestQueue,
+  type IngestTask,
+  type QueueSnapshot,
+} from "./ingest-queue-client"
+import { applyWorkerEvent } from "./worker-events"
+import { useActivityStore } from "@/stores/activity-store"
+import { useReviewStore } from "@/stores/review-store"
+import { useWikiStore } from "@/stores/wiki-store"
+
+const task: IngestTask = {
+  id: "t1",
+  projectId: "p1",
+  sourcePath: "raw/sources/a.md",
+  folderContext: "",
+  status: "processing",
+  addedAt: 1,
+  error: null,
+  retryCount: 0,
+}
+
+const snapshot: QueueSnapshot = {
+  projectId: "p1",
+  tasks: [task],
+  summary: { ...getQueueSummary(), processing: 1, total: 1 },
+  activeRunIds: ["t1"],
+}
+
+beforeEach(() => {
+  workerCall.mockReset()
+  workerCall.mockResolvedValue(undefined)
+  setQueueMode("worker")
+})
+
+afterEach(() => {
+  setQueueMode("local")
+  useActivityStore.setState({ items: [] })
+  useReviewStore.setState({ items: [] })
+  useWikiStore.setState({ project: null })
+})
+
+describe("ingest queue client in worker mode", () => {
+  it("answers synchronous questions from the mirror and notifies subscribers", () => {
+    const seen: number[] = []
+    const unsubscribe = subscribeIngestQueue((tasks) => seen.push(tasks.length))
+    applyQueueSnapshot(snapshot)
+    unsubscribe()
+    expect(seen).toEqual([0, 1])
+    expect(getQueue()).toEqual([task])
+    expect(getQueueSummary().processing).toBe(1)
+    expect(hasActiveRun("t1")).toBe(true)
+    expect(hasActiveRun("other")).toBe(false)
+  })
+
+  it("sends queue calls to the worker", async () => {
+    workerCall.mockResolvedValueOnce(["id-1"])
+    const files = [{ sourcePath: "raw/sources/a.md", folderContext: "" }]
+    await expect(enqueueBatch("p1", files)).resolves.toEqual(["id-1"])
+    expect(workerCall).toHaveBeenCalledWith("ingest.enqueueBatch", { args: ["p1", files] }, expect.any(Number))
+    pauseProcessing()
+    expect(workerCall).toHaveBeenCalledWith("ingest.pauseProcessing", { args: [] }, undefined)
+  })
+
+  it("restores the queue in the worker and refreshes the mirror", async () => {
+    workerCall.mockImplementation(async (method: string) => (method === "ingest.snapshot" ? snapshot : undefined))
+    await restoreQueue("p1", "C:/Wiki/P")
+    expect(workerCall.mock.calls.map((call) => call[0])).toEqual(["ingest.restoreQueue", "ingest.snapshot"])
+    expect(getQueue()).toEqual([task])
+  })
+})
+
+describe("applyWorkerEvent", () => {
+  it("mirrors worker activity in the activity store, also when an event repeats", () => {
+    const item = { id: "w-activity-1", type: "ingest", title: "a.md", status: "running", detail: "", filesWritten: [], createdAt: 1 }
+    applyWorkerEvent({ id: 1, topic: "activity.upsert", payload: { item } })
+    applyWorkerEvent({ id: 2, topic: "activity.upsert", payload: { item: { ...item, status: "done" } } })
+    expect(useActivityStore.getState().items).toEqual([{ ...item, status: "done" }])
+  })
+
+  it("adds reviews only for the open project", () => {
+    useWikiStore.setState({ project: { id: "p1", name: "P", path: "C:/Wiki/P" } })
+    const review = { type: "confirm", title: "Check this", description: "", options: [] }
+    applyWorkerEvent({ id: 3, topic: "reviews.added", payload: { projectPath: "D:/Other", items: [review] } })
+    expect(useReviewStore.getState().items).toHaveLength(0)
+    applyWorkerEvent({ id: 4, topic: "reviews.added", payload: { projectPath: "C:/Wiki/P", items: [review] } })
+    applyWorkerEvent({ id: 5, topic: "reviews.added", payload: { projectPath: "C:/Wiki/P", items: [review] } })
+    expect(useReviewStore.getState().items).toHaveLength(1)
+  })
+
+  it("feeds queue events to the client's mirror", () => {
+    applyWorkerEvent({ id: 6, topic: "ingest.queue", payload: snapshot })
+    expect(getQueue()).toEqual([task])
+  })
+})

@@ -25,7 +25,7 @@ import {
 import {
   discardInactiveProjectTasksForSources,
   enqueueInactiveProjectBatch,
-} from "@/lib/ingest-queue"
+} from "@/lib/ingest-queue-client"
 import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { getRecentProjects, loadSourceWatchConfig } from "@/lib/project-store"

@@ -928,6 +928,21 @@
         "commentMarkerRemove": "Rimuovi regola"
       },
       "maintenance": {
+        "worker": {
+          "title": "Processo in background",
+          "enabled": "Esegui l'ingest nel processo in background (sperimentale)",
+          "enabledHint": "Elabora le fonti in un processo separato, così l'ingest continua quando questa finestra si ricarica. Ha effetto dopo il riavvio dell'app.",
+          "restartNeeded": "Riavvia l'app per applicare questa modifica.",
+          "restart": "Riavvia il processo",
+          "state": {
+            "disabled": "Spento",
+            "starting": "In avvio",
+            "ready": "In esecuzione",
+            "restarting": "Riavvio in corso",
+            "failed": "Errore",
+            "stopped": "Fermato"
+          }
+        },
         "title": "Manutenzione",
         "description": "Strumenti per fare pulizia nel wiki: individua e unisci entità/concetti duplicati che l'LLM ha creato con nomi diversi in elaborazioni successive.",
         "noProject": "Apri prima un progetto.",

@@ -43,6 +43,7 @@ import {
   type FileHistoryStats,
 } from "@/commands/fs"
 import { addToRecentProjects } from "@/lib/project-store"
+import { BackgroundWorkerCard } from "./background-worker-card"
 
 interface GroupUiEntry {
   group: DuplicateGroup
@@ -405,6 +406,8 @@ export function MaintenanceSection() {
           })}
         </p>
       </div>
+
+      <BackgroundWorkerCard />
 
       <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
         <div className="flex items-center gap-2"><ListRestart className="h-4 w-4 text-muted-foreground" /><h3 className="text-sm font-semibold">{t("settings.sections.maintenance.projectData.title")}</h3></div>

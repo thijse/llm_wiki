@@ -337,6 +337,25 @@ export async function loadGeneralConfig(): Promise<GeneralConfig> {
 
 const SCHEDULED_IMPORT_KEY_PREFIX = "scheduledImportConfig:"
 
+// Read by the Rust core at start-up (src-tauri/src/worker/mod.rs): changes apply after a restart.
+const BACKGROUND_WORKER_KEY = "backgroundWorker"
+
+export interface BackgroundWorkerConfig {
+  enabled: boolean
+}
+
+export async function saveBackgroundWorkerConfig(config: BackgroundWorkerConfig): Promise<void> {
+  const store = await getStore()
+  await store.set(BACKGROUND_WORKER_KEY, { enabled: config.enabled === true })
+  await store.save()
+}
+
+export async function loadBackgroundWorkerConfig(): Promise<BackgroundWorkerConfig> {
+  const store = await getStore()
+  const config = await store.get<Partial<BackgroundWorkerConfig>>(BACKGROUND_WORKER_KEY)
+  return { enabled: config?.enabled === true }
+}
+
 function scheduledImportKey(projectPath: string): string {
   return `${SCHEDULED_IMPORT_KEY_PREFIX}${normalizePath(projectPath)}`
 }

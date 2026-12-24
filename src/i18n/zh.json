@@ -928,6 +928,21 @@
         "commentMarkerRemove": "删除规则"
       },
       "maintenance": {
+        "worker": {
+          "title": "后台进程",
+          "enabled": "在后台进程中运行摄入（实验性）",
+          "enabledHint": "在单独的后台进程中处理来源，因此刷新此窗口时摄入会继续进行。重启应用后生效。",
+          "restartNeeded": "重启应用以应用此更改。",
+          "restart": "重启后台进程",
+          "state": {
+            "disabled": "已关闭",
+            "starting": "正在启动",
+            "ready": "运行中",
+            "restarting": "正在重启",
+            "failed": "失败",
+            "stopped": "已停止"
+          }
+        },
         "title": "维护",
         "description": "清理 wiki 的工具 —— 检测并合并 LLM 在多次再导入时用不同名字创建的重复实体 / 概念。",
         "noProject": "请先打开一个项目。",

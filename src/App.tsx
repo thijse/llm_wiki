@@ -479,7 +479,7 @@ function App() {
 
       // Apply the project-specific worker limit before restoring its queue so
       // newly enqueued tasks never start with another project's concurrency.
-      const { setIngestWorkerLimit } = await import("@/lib/ingest-queue")
+      const { setIngestWorkerLimit } = await import("@/lib/ingest-queue-client")
       try {
         const config = await loadSourceWatchConfig(proj.id)
         if (!isCurrentProject(proj)) return
@@ -498,7 +498,7 @@ function App() {
       // Await this before starting file sync: watcher events for raw/sources
       // may enqueue ingest tasks and require an active project queue.
       try {
-        const { restoreQueue } = await import("@/lib/ingest-queue")
+        const { restoreQueue } = await import("@/lib/ingest-queue-client")
         await restoreQueue(proj.id, proj.path)
       } catch (err) {
         console.error("Failed to restore ingest queue:", err)

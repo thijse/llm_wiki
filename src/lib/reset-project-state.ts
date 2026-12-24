@@ -58,7 +58,7 @@ export async function resetProjectState(): Promise<void> {
   // Module-level caches — load in parallel and clear each, surfacing any
   // failure instead of swallowing it.
   const [queueMod, dedupQueueMod, graphMod, fileSyncMod, scheduledImportMod] = await Promise.allSettled([
-    import("@/lib/ingest-queue"),
+    import("@/lib/ingest-queue-client"),
     import("@/lib/dedup-queue"),
     import("@/lib/graph-relevance"),
     import("@/lib/project-file-sync"),
