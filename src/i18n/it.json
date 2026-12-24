@@ -1114,6 +1114,9 @@
     "settings": "Impostazioni",
     "openSources": "Apri le fonti",
     "openFindings": "Apri i risultati",
+    "checkNow": "Controlla ora",
+    "needsFolder": "Scegli prima una cartella in Impostazioni, Importazione pianificata.",
+    "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
     "state": {
@@ -1130,7 +1133,8 @@
       "kept": "Conservati, in attesa di te",
       "warnings": "Avvisi",
       "info": "Note",
-      "groups": "Gruppi trovati"
+      "groups": "Gruppi trovati",
+      "changed": "Nuovi, modificati o rimossi"
     },
     "activities": {
       "ingest": {
@@ -1147,7 +1151,7 @@
       },
       "duplicate-scan": {
         "name": "Ricerca duplicati",
-        "description": "Cerca pagine sullo stesso argomento con nomi diversi. Avviala in Impostazioni, Manutenzione."
+        "description": "Cerca pagine sullo stesso argomento con nomi diversi. I gruppi trovati e la loro unione sono in Impostazioni, Manutenzione."
       }
     }
   },

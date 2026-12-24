@@ -1114,6 +1114,9 @@
     "settings": "Settings",
     "openSources": "Open sources",
     "openFindings": "Open findings",
+    "checkNow": "Check now",
+    "needsFolder": "Choose a folder in Settings, Scheduled import first.",
+    "needsModel": "Set up an AI model in Settings first.",
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
     "state": {
@@ -1130,7 +1133,8 @@
       "kept": "Kept, waiting for you",
       "warnings": "Warnings",
       "info": "Notes",
-      "groups": "Groups found"
+      "groups": "Groups found",
+      "changed": "New, changed or removed"
     },
     "activities": {
       "ingest": {
@@ -1147,7 +1151,7 @@
       },
       "duplicate-scan": {
         "name": "Duplicate scan",
-        "description": "Looks for pages about the same thing under different names. Start it in Settings, Maintenance."
+        "description": "Looks for pages about the same thing under different names. The groups it finds, and merging them, are in Settings, Maintenance."
       }
     }
   },

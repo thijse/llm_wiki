@@ -729,7 +729,9 @@ export async function scanAndImport(
     runs().update(run, { stats: { files: listedKeys.size, queued: imported.length, kept: heldRemovals } })
     finishRun({
       state: "done",
-      step: `${listedKeys.size} file(s) checked, ${imported.length} queued${heldRemovals > 0 ? `, ${heldRemovals} kept` : ""}`,
+      step: imported.length === 0 && heldRemovals === 0 && !removedSourcesChanged
+        ? `No new or changed files (${listedKeys.size} checked)`
+        : `${listedKeys.size} file(s) checked, ${imported.length} queued${heldRemovals > 0 ? `, ${heldRemovals} kept` : ""}`,
     })
   } catch (err) {
     console.error("Scheduled import scan failed:", err)

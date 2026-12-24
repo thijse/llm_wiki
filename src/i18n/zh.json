@@ -1114,6 +1114,9 @@
     "settings": "设置",
     "openSources": "打开来源",
     "openFindings": "打开结果",
+    "checkNow": "立即检查",
+    "needsFolder": "请先在设置的“定时导入”中选择一个文件夹。",
+    "needsModel": "请先在设置中配置 AI 模型。",
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
     "state": {
@@ -1130,7 +1133,8 @@
       "kept": "已保留，等待你确认",
       "warnings": "警告",
       "info": "提示",
-      "groups": "找到的组"
+      "groups": "找到的组",
+      "changed": "新增、修改或删除"
     },
     "activities": {
       "ingest": {
@@ -1147,7 +1151,7 @@
       },
       "duplicate-scan": {
         "name": "重复项扫描",
-        "description": "查找用不同名称描述同一事物的页面。请在设置的维护部分启动。"
+        "description": "查找用不同名称描述同一事物的页面。找到的组以及合并操作在设置的维护部分。"
       }
     }
   },

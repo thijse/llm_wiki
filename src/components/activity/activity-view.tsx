@@ -28,6 +28,7 @@ import {
 } from "@/lib/activities"
 import type { RunRecord, RunRef } from "@/lib/runs"
 import { canStopRun, stopRun } from "@/lib/window-runs"
+import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { useRunStore } from "@/stores/run-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
@@ -118,9 +119,13 @@ interface CardProps {
   onOpenSettings?: () => void
   /** The label of the link button; defaults to "Settings". */
   openLabelKey?: string
+  /** The label of the start button; defaults to "Run now". */
+  runNowLabelKey?: string
+  /** Shown when the start button is disabled. */
+  runNowHintKey?: string
 }
 
-function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings, openLabelKey }: CardProps) {
+function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings, openLabelKey, runNowLabelKey, runNowHintKey }: CardProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const { latest, running } = summary
@@ -135,7 +140,8 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
 
   return (
     <div className="rounded-lg border bg-card">
-      <button type="button" className="flex w-full items-start gap-3 p-3 text-left" onClick={() => setOpen(!open)}>
+      <div className="flex items-start gap-2 p-3">
+      <button type="button" className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => setOpen(!open)}>
         <StatusIcon summary={summary} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
@@ -152,6 +158,26 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
         </div>
         {open ? <ChevronUp className="h-5 w-5 shrink-0 text-muted-foreground" /> : <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground" />}
       </button>
+      {running && canStopRun(running.id) && (
+        <Button size="sm" variant="outline" className="shrink-0" onClick={() => stopRun(running.id)}>
+          <Square className="mr-1 h-3.5 w-3.5" />
+          {t("activityPage.stop")}
+        </Button>
+      )}
+      {onRunNow && !running && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={onRunNow}
+          disabled={runNowDisabled}
+          title={runNowDisabled && runNowHintKey ? t(runNowHintKey) : undefined}
+        >
+          <Play className="mr-1 h-3.5 w-3.5" />
+          {t(runNowLabelKey ?? "activityPage.runNow")}
+        </Button>
+      )}
+      </div>
       {open && (
         <div className="space-y-3 border-t p-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -168,18 +194,7 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
               </>
             )}
             <span className="flex-1" />
-            {running && canStopRun(running.id) && (
-              <Button size="sm" variant="outline" onClick={() => stopRun(running.id)}>
-                <Square className="mr-1 h-3.5 w-3.5" />
-                {t("activityPage.stop")}
-              </Button>
-            )}
-            {onRunNow && !running && (
-              <Button size="sm" onClick={onRunNow} disabled={runNowDisabled}>
-                <Play className="mr-1 h-3.5 w-3.5" />
-                {t("activityPage.runNow")}
-              </Button>
-            )}
+            {runNowDisabled && runNowHintKey && <span className="text-muted-foreground">{t(runNowHintKey)}</span>}
             {onOpenSettings && (
               <Button size="sm" variant="ghost" onClick={onOpenSettings}>
                 {t(openLabelKey ?? "activityPage.settings")}
@@ -210,6 +225,7 @@ export function ActivityView() {
   const project = useWikiStore((s) => s.project)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
+  const llmConfig = useWikiStore((s) => s.llmConfig)
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
 
@@ -230,15 +246,36 @@ export function ActivityView() {
       .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path))
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
+  const checkSources = () => {
+    import("@/lib/project-file-sync")
+      .then(({ checkSourcesNow }) => checkSourcesNow(project))
+      .catch((err: unknown) => console.error("[Activity] Source check failed:", err))
+  }
+  const scanDuplicates = () => {
+    import("@/lib/dedup-scan")
+      .then(({ startDuplicateScan }) => startDuplicateScan(project.path, llmConfig))
+      .catch((err: unknown) => console.error("[Activity] Duplicate scan failed:", err))
+  }
   const actions: CardActions = {
-    ingest: { onOpenSettings: () => setActiveView("sources"), openLabelKey: "activityPage.openSources" },
+    ingest: {
+      onRunNow: checkSources,
+      runNowLabelKey: "activityPage.checkNow",
+      onOpenSettings: () => setActiveView("sources"),
+      openLabelKey: "activityPage.openSources",
+    },
     "scheduled-import": {
       onRunNow: scanWatchedFolder,
-      runNowDisabled: !scheduledImportConfig.enabled || !scheduledImportConfig.path,
+      runNowDisabled: !scheduledImportConfig.path,
+      runNowHintKey: "activityPage.needsFolder",
       onOpenSettings: openSettings,
     },
     lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint"), openLabelKey: "activityPage.openFindings" },
-    "duplicate-scan": { onOpenSettings: openSettings },
+    "duplicate-scan": {
+      onRunNow: scanDuplicates,
+      runNowDisabled: !hasUsableLlm(llmConfig),
+      runNowHintKey: "activityPage.needsModel",
+      onOpenSettings: openSettings,
+    },
   }
   return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} />
 }

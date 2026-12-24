@@ -29,6 +29,7 @@ import {
 import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { getRecentProjects, loadSourceWatchConfig } from "@/lib/project-store"
+import { runs } from "@/ports"
 
 let unlistenQueue: UnlistenFn | null = null
 let unlistenChanged: UnlistenFn | null = null
@@ -183,20 +184,49 @@ async function scanInactiveProjects(activeProject: WikiProject, runId: number): 
 export async function rescanProjectFileSync(
   project: WikiProject,
   sourceWatchConfig?: SourceWatchConfig,
-): Promise<void> {
+): Promise<string[]> {
   const config = normalizeSourceWatchConfig(sourceWatchConfig ?? useWikiStore.getState().sourceWatchConfig)
   activeSourceWatchConfig = config
 
   const result = await rescanProjectFiles(project.id, normalizePath(project.path), config)
-  if (useWikiStore.getState().project?.id !== project.id) return
+  if (useWikiStore.getState().project?.id !== project.id) return []
   useFileSyncStore.getState().setTasks(result.queue.tasks)
 
-  if (useWikiStore.getState().project?.id !== project.id) return
+  if (useWikiStore.getState().project?.id !== project.id) return []
+  const paths = [...new Set(result.changedTasks.map((task) => task.path))]
   if (result.changedTasks.length > 0) {
-    const paths = [...new Set(result.changedTasks.map((task) => task.path))]
     await processFileChangeBatch(project, paths, result.changedTasks)
   } else {
     await refreshAfterFileChanges(project, [])
+  }
+  return paths
+}
+
+/** "Check now" on the Activity page: a rescan of the project's files, recorded as a run. */
+export async function checkSourcesNow(project: WikiProject): Promise<void> {
+  const run = runs().start({
+    activity: "ingest",
+    projectPath: normalizePath(project.path),
+    trigger: "manual check",
+    step: "Checking the project's files for new or changed sources",
+  })
+  try {
+    const changed = await rescanProjectFileSync(project)
+    if (changed.length > 0) {
+      runs().log(run, `New, changed or removed files: ${changed.length}`, {
+        refs: changed.slice(0, 100).map((path) => ({ kind: "source" as const, path })),
+      })
+    }
+    runs().update(run, { stats: { changed: changed.length } })
+    runs().finish(run, {
+      state: "done",
+      step: changed.length === 0
+        ? "No new or changed files"
+        : `${changed.length} new, changed or removed file(s); new and changed sources are queued`,
+    })
+  } catch (err) {
+    runs().finish(run, { state: "failed", step: "Check failed", error: err instanceof Error ? err.message : String(err) })
+    throw err
   }
 }
 

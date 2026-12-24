@@ -19,7 +19,6 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { useWikiStore } from "@/stores/wiki-store"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
-import { runDuplicateDetection, type DuplicateDetectionProgress } from "@/lib/dedup-runner"
 import { addNotDuplicate } from "@/lib/dedup-storage"
 import {
   enqueueMerge,
@@ -31,7 +30,6 @@ import {
   groupKey,
   type DedupTask,
 } from "@/lib/dedup-queue"
-import type { DuplicateGroup } from "@/lib/dedup"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import {
   clearFileHistory,
@@ -44,14 +42,10 @@ import {
 } from "@/commands/fs"
 import { addToRecentProjects } from "@/lib/project-store"
 import { BackgroundWorkerCard } from "./background-worker-card"
+import { useDedupScanStore, type GroupUiEntry } from "@/stores/dedup-scan-store"
+import { startDuplicateScan } from "@/lib/dedup-scan"
 
-interface GroupUiEntry {
-  group: DuplicateGroup
-  canonicalSlug: string
-  /** Becomes true when the user marks the group as "not duplicates"
-   *  in this session — the card transitions to skipped state. */
-  skipped: boolean
-}
+const NO_GROUPS: GroupUiEntry[] = []
 
 /** Match a card to its task in the queue (if any) by slug-set. */
 function findTaskForGroup(
@@ -68,11 +62,14 @@ export function MaintenanceSection() {
   const llmConfig = useWikiStore((s) => s.llmConfig)
   const project = useWikiStore((s) => s.project)
 
-  const [scanning, setScanning] = useState(false)
-  const [scanError, setScanError] = useState<string | null>(null)
-  const [groups, setGroups] = useState<GroupUiEntry[]>([])
-  const [scanCompleted, setScanCompleted] = useState(false)
-  const [scanProgress, setScanProgress] = useState<DuplicateDetectionProgress | null>(null)
+  const scan = useDedupScanStore()
+  const ownScan = !!project && scan.projectPath === project.path
+  const scanning = scan.scanning
+  const scanError = ownScan ? scan.error : null
+  const groups = ownScan ? scan.groups : NO_GROUPS
+  const scanCompleted = ownScan && scan.completed
+  const scanProgress = ownScan ? scan.progress : null
+  const setGroups = useDedupScanStore((s) => s.setGroups)
   const visibleScanProgress =
     scanProgress && scanProgress.stage !== "loading" && scanProgress.total > 0
       ? { ...scanProgress, percent: Math.round((scanProgress.completed / scanProgress.total) * 100) }
@@ -256,29 +253,7 @@ export function MaintenanceSection() {
 
   const handleScan = useCallback(async () => {
     if (!project) return
-    setScanning(true)
-    setScanError(null)
-    setGroups([])
-    setScanCompleted(false)
-    setScanProgress({ stage: "loading", completed: 0, total: 1 })
-    try {
-      const detected = await runDuplicateDetection(project.path, llmConfig, {
-        onProgress: setScanProgress,
-      })
-      setGroups(
-        detected.map((g) => ({
-          group: g,
-          canonicalSlug: g.slugs[0],
-          skipped: false,
-        })),
-      )
-      setScanCompleted(true)
-    } catch (err) {
-      setScanError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setScanning(false)
-      setScanProgress(null)
-    }
+    await startDuplicateScan(project.path, llmConfig)
   }, [project, llmConfig])
 
   const handleCanonicalChange = useCallback(
@@ -287,7 +262,7 @@ export function MaintenanceSection() {
         prev.map((g, i) => (i === idx ? { ...g, canonicalSlug: slug } : g)),
       )
     },
-    [],
+    [setGroups],
   )
 
   const handleEnqueue = useCallback(
@@ -338,7 +313,7 @@ export function MaintenanceSection() {
         console.error("[Maintenance] addNotDuplicate failed:", err)
       }
     },
-    [project, groups],
+    [project, groups, setGroups],
   )
 
   // Drive each card's status from the queue.

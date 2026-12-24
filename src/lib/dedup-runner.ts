@@ -189,6 +189,8 @@ export interface DuplicateDetectionProgress {
 export interface DuplicateDetectionOptions {
   signal?: AbortSignal
   onProgress?: (progress: DuplicateDetectionProgress) => void
+  /** Called with the id of the run that records this scan. */
+  onRun?: (runId: string) => void
 }
 
 type ScanOptions = DuplicateDetectionOptions & { notDuplicates?: string[][] }
@@ -210,6 +212,7 @@ export async function runDuplicateDetection(
   options: DuplicateDetectionOptions = {},
 ): Promise<DuplicateGroup[]> {
   const run = runs().start({ activity: "duplicate-scan", projectPath: normalizePath(projectPath), trigger: "manual", step: STAGE_TEXT.loading })
+  options.onRun?.(run)
   try {
     const groups = await detectDuplicates(projectPath, llmConfig, {
       ...options,

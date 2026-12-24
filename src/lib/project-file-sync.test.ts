@@ -461,6 +461,29 @@ describe("project file sync", () => {
     expect(mocks.enqueueBatch).not.toHaveBeenCalled()
   })
 
+  it("records a manual source check as a run, also when nothing changed", async () => {
+    const { checkSourcesNow } = await import("@/lib/project-file-sync")
+    const { useWikiStore } = await import("@/stores/wiki-store")
+    const { useRunStore } = await import("@/stores/run-store")
+
+    const project = { id: "A", name: "A", path: "/tmp/a" }
+    useWikiStore.getState().setProject(project)
+    useRunStore.setState({ runs: [] })
+    mocks.rescanProjectFiles.mockImplementation(async () => ({ queue: { version: 1, tasks: [] }, changedTasks: [] }))
+
+    await checkSourcesNow(project)
+
+    expect(useRunStore.getState().runs).toEqual([
+      expect.objectContaining({
+        activity: "ingest",
+        trigger: "manual check",
+        state: "done",
+        step: "No new or changed files",
+        stats: { changed: 0 },
+      }),
+    ])
+  })
+
   it("manual rescan uses the same source ingest flow when the watcher is stopped", async () => {
     const { rescanProjectFileSync } = await import("@/lib/project-file-sync")
     const { useWikiStore } = await import("@/stores/wiki-store")
