@@ -1,0 +1,208 @@
+/**
+ * End to end, without Tauri: builds the worker bundle, starts it as a child process, plays the
+ * Rust core over its stdin/stdout with a file system in a temp folder, and lets it ingest a
+ * source against a local fake model server.
+ */
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { createHash } from "node:crypto"
+import fs from "node:fs/promises"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createLineSplitter } from "@/rpc/lines"
+import { PROTOCOL_VERSION, RpcPeer } from "@/rpc/peer"
+import { createTempProject, realFs } from "@/test-helpers/fs-temp"
+import { ingestScenarios } from "@/test-helpers/scenarios/ingest-scenarios"
+import { useWikiStore } from "@/stores/wiki-store"
+import type { WorkflowSettings } from "@/ports"
+
+const ROOT = path.resolve(__dirname, "../..")
+const scenario = ingestScenarios.find((s) => s.name === "basic-new-source")!
+
+interface WorkerEvent {
+  topic: string
+  payload: unknown
+}
+
+let bundle = ""
+let buildDir = ""
+
+beforeAll(async () => {
+  buildDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-worker-build-"))
+  execFileSync(process.execPath, [path.join(ROOT, "scripts/build-worker.mjs"), "--out", buildDir], { cwd: ROOT, stdio: "pipe" })
+  bundle = path.join(buildDir, "worker.mjs")
+}, 60_000)
+
+afterAll(async () => {
+  await fs.rm(buildDir, { recursive: true, force: true })
+})
+
+/** The Rust commands ingest uses, implemented on node:fs like the Rust core does it. */
+async function fakeCommand(
+  command: string,
+  args: Record<string, unknown>,
+  unsupported: string[],
+  store: Record<string, unknown>,
+): Promise<unknown> {
+  const p = typeof args.path === "string" ? args.path : ""
+  switch (command) {
+    case "read_file":
+    case "preprocess_file":
+      if (!(await realFs.fileExists(p))) throw new Error(`File does not exist: '${p}'`)
+      return realFs.readFile(p)
+    case "write_file":
+      return realFs.writeFile(p, String(args.contents))
+    case "write_file_atomic":
+      return realFs.writeFileAtomic(p, String(args.contents))
+    case "list_directory":
+      return realFs.listDirectory(p)
+    case "file_exists":
+      return realFs.fileExists(p)
+    case "create_directory":
+      return realFs.createDirectory(p)
+    case "delete_file":
+      return realFs.deleteFile(p)
+    case "copy_file":
+      return realFs.copyFile(String(args.source), String(args.destination))
+    case "get_file_modified_time":
+      return realFs.getFileModifiedTime(p)
+    case "get_file_size":
+      return realFs.getFileSize(p)
+    case "get_file_md5":
+      return createHash("md5").update(await fs.readFile(p)).digest("hex")
+    case "find_related_wiki_pages":
+      return []
+    case "store_get":
+      return store[String(args.key)] ?? null
+    default:
+      unsupported.push(command)
+      throw new Error(`Fake Rust core: unsupported command ${command}`)
+  }
+}
+
+function startFakeModel(responses: string[]) {
+  const requests: string[] = []
+  const server = http.createServer((req, res) => {
+    let body = ""
+    req.on("data", (chunk: Buffer) => (body += chunk.toString()))
+    req.on("end", () => {
+      requests.push(`${req.method} ${req.url}`)
+      const content = responses.shift() ?? ""
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
+      res.end("data: [DONE]\n\n")
+    })
+  })
+  return new Promise<{ url: string; requests: string[]; close: () => void }>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo
+      resolve({ url: `http://127.0.0.1:${port}/v1`, requests, close: () => server.close() })
+    })
+  })
+}
+
+function startWorker() {
+  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bundle], { stdio: ["pipe", "pipe", "pipe"] })
+  const peer = new RpcPeer({ send: (line) => child.stdin.write(`${line}\n`) })
+  child.stdout.setEncoding("utf8")
+  child.stdout.on("data", createLineSplitter((line) => peer.receive(line)))
+  let stderr = ""
+  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+  const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)))
+  return { child, peer, exited, stderr: () => stderr }
+}
+
+function waitFor(events: WorkerEvent[], match: (e: WorkerEvent) => boolean, timeoutMs: number, describeLast: () => string) {
+  return new Promise<WorkerEvent>((resolve, reject) => {
+    const started = Date.now()
+    const poll = () => {
+      const hit = events.find(match)
+      if (hit) return resolve(hit)
+      if (Date.now() - started > timeoutMs) return reject(new Error(`Timed out waiting for an event. ${describeLast()}`))
+      setTimeout(poll, 25)
+    }
+    poll()
+  })
+}
+
+describe("background worker (built bundle, child process)", () => {
+  it("answers initialize and refuses another protocol version", async () => {
+    const worker = startWorker()
+    await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
+      protocolVersion: PROTOCOL_VERSION,
+      services: ["ingest"],
+    })
+    await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
+    worker.child.stdin.end()
+    await expect(worker.exited).resolves.toBe(0)
+  }, 20_000)
+
+  it("ingests a source through the Rust core's commands and reports progress as events", async () => {
+    const project = await createTempProject("worker-e2e")
+    const model = await startFakeModel([scenario.analysisResponse, scenario.generationResponse])
+    const worker = startWorker()
+    const events: WorkerEvent[] = []
+    const unsupported: string[] = []
+    try {
+      for (const [rel, content] of Object.entries(scenario.initialWiki)) {
+        await realFs.writeFile(`${project.path}/${rel}`, content)
+      }
+      await realFs.writeFile(`${project.path}/${scenario.source.path}`, scenario.source.content)
+
+      const store = {
+        projectRegistry: { "project-1": { id: "project-1", path: project.path, name: "E2E", lastOpened: 0 } },
+      }
+      worker.peer.onNotification("event", (params) => events.push(params as WorkerEvent))
+      worker.peer.handle("host.invoke", (params) => {
+        const { command, args } = params as { command: string; args: Record<string, unknown> }
+        return fakeCommand(command, args, unsupported, store)
+      })
+      await worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })
+
+      const base = useWikiStore.getState()
+      const settings: WorkflowSettings = {
+        project: { id: "project-1", name: "E2E", path: project.path } as WorkflowSettings["project"],
+        llmConfig: { ...base.llmConfig, provider: "custom", customEndpoint: model.url, model: "fake-model", apiKey: "" },
+        providerConfigs: base.providerConfigs,
+        taskModelRouting: base.taskModelRouting,
+        projectLlmOverride: base.projectLlmOverride,
+        customLlmPresets: base.customLlmPresets,
+        embeddingConfig: { ...base.embeddingConfig, enabled: false },
+        multimodalConfig: { ...base.multimodalConfig, enabled: false },
+        mineruConfig: base.mineruConfig,
+        outputLanguage: base.outputLanguage,
+        sourceWatchConfig: base.sourceWatchConfig,
+        proxyConfig: base.proxyConfig,
+      }
+      worker.peer.notify("settings.update", { settings })
+
+      await worker.peer.request("ingest.restoreQueue", { args: ["project-1", project.path] })
+      await worker.peer.request("ingest.enqueueIngest", { args: ["project-1", scenario.source.path] })
+
+      const describeState = () =>
+        `Model requests: ${model.requests.length}. Unsupported commands: ${unsupported.join(", ") || "none"}. ` +
+        `Last events: ${events.slice(-3).map((e) => e.topic).join(", ")}. ` +
+        `Last queue: ${JSON.stringify([...events].reverse().find((e) => e.topic === "ingest.queue")?.payload).slice(0, 800)}. ` +
+        `Worker log: ${worker.stderr().slice(-1500)}`
+      await waitFor(events, (e) => e.topic === "ingest.drained", 30_000, describeState)
+
+      for (const written of scenario.expected.writtenPaths) {
+        await expect(realFs.fileExists(`${project.path}/${written}`), `${written} was not written`).resolves.toBe(true)
+      }
+      expect(model.requests.length).toBeGreaterThanOrEqual(2)
+      expect(events.some((e) => e.topic === "activity.upsert" && (e.payload as { item: { status: string } }).item.status === "done")).toBe(true)
+      expect(events.some((e) => e.topic === "files.changed")).toBe(true)
+      const queueEvent = await waitFor(events, (e) => e.topic === "ingest.queue", 5_000, describeState)
+      expect(queueEvent.payload).toMatchObject({ projectId: "project-1" })
+
+      await worker.peer.request("shutdown")
+      await expect(worker.exited).resolves.toBe(0)
+    } finally {
+      worker.child.kill()
+      model.close()
+      await project.cleanup()
+    }
+  }, 60_000)
+})

@@ -10,8 +10,8 @@ import { describe, expect, it } from "vitest"
 
 const ROOT = path.resolve(__dirname, "../..")
 
-/** Entry points of the worker. Becomes worker/main.ts once the worker exists. */
-const WORKER_ENTRIES = ["src/lib/ingest-queue.ts", "src/lib/embedding.ts", "src/lib/image-caption-pipeline.ts"]
+/** Entry point of the background worker bundle. */
+const WORKER_ENTRIES = ["src/worker/main.ts"]
 
 const FORBIDDEN_PACKAGES = [/^react($|\/)/, /^react-dom($|\/)/, /^react-i18next$/, /^i18next$/, /^zustand($|\/)/, /^@tauri-apps\//]
 const FORBIDDEN_FOLDERS = ["src/stores/", "src/i18n/", "src/components/", "src/hooks/"]

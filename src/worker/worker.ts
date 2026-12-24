@@ -1,0 +1,64 @@
+import { setHost } from "@/commands/host"
+import { installWorkflowPorts, type WorkflowSettings } from "@/ports"
+import { pauseQueue } from "@/lib/ingest-queue"
+import { createLineSplitter } from "@/rpc/lines"
+import { recordParam } from "@/rpc/params"
+import { PROTOCOL_VERSION, RpcError, RpcErrorCode, RpcPeer } from "@/rpc/peer"
+import { registerIngestService } from "./ingest-service"
+import { createWorkerPorts } from "./ports"
+import { createRpcHost } from "./rpc-host"
+
+export interface WorkerIo {
+  /** Text chunks received from the Rust core. */
+  onInput(listener: (chunk: string) => void): void
+  onInputEnd(listener: () => void): void
+  /** Writes one line (without the newline) to the Rust core. */
+  writeLine(line: string): void
+  log(level: "info" | "warn" | "error", message: string): void
+  exit(code: number): void
+}
+
+/** Wires the worker to its channel: platform host, workflow ports and services. */
+export function runWorker(io: WorkerIo): RpcPeer {
+  const peer = new RpcPeer({
+    send: (line) => io.writeLine(line),
+    onProtocolError: (message) => io.log("warn", message),
+  })
+  setHost(createRpcHost(peer))
+  const publish = (topic: string, payload: unknown) => peer.notify("event", { topic, payload })
+  const worker = createWorkerPorts(publish)
+  installWorkflowPorts(worker.ports)
+
+  peer.handle("initialize", (params) => {
+    const { protocolVersion } = (params ?? {}) as { protocolVersion?: number }
+    if (protocolVersion !== PROTOCOL_VERSION) {
+      throw new RpcError(
+        RpcErrorCode.InvalidRequest,
+        `Protocol version mismatch: the app speaks ${String(protocolVersion)}, this worker speaks ${PROTOCOL_VERSION}`,
+      )
+    }
+    return { protocolVersion: PROTOCOL_VERSION, workerVersion: __APP_VERSION__, services: ["ingest"] }
+  })
+  peer.onNotification("settings.update", (params) => {
+    // Trusted: the snapshot comes from the app window's own stores, relayed by the Rust core.
+    worker.setSettings(recordParam(params, "settings") as WorkflowSettings)
+  })
+  peer.handle("activity.list", () => worker.activityItems())
+  peer.handle("shutdown", async () => {
+    try {
+      await pauseQueue()
+    } finally {
+      setTimeout(() => io.exit(0), 0)
+    }
+  })
+  registerIngestService(peer, publish)
+
+  io.onInput(createLineSplitter((line) => peer.receive(line), {
+    onOversize: (length) => io.log("error", `Dropped a message of ${length} characters: longer than the limit`),
+  }))
+  io.onInputEnd(() => {
+    peer.close("the app closed the channel")
+    io.exit(0)
+  })
+  return peer
+}

@@ -4,6 +4,9 @@ node_modules/
 # Build outputs
 dist/
 dist-ssr/
+# Background worker bundle (npm run build:worker) and the Node runtime shipped with it
+dist-worker/
+src-tauri/node/
 # RC artifacts pulled from CI for local Windows / Intel Mac verification.
 # These are pre-release binaries downloaded via `gh run download`, never
 # meant for the repo.

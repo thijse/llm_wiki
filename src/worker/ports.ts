@@ -1,0 +1,68 @@
+import type { ActivityItem } from "@/stores/activity-store"
+import type { WorkflowPorts, WorkflowSettings } from "@/ports"
+
+export type Publish = (topic: string, payload: unknown) => void
+
+/** Finished activity items kept for a window that reloads and asks for the list. */
+const MAX_FINISHED_ITEMS = 100
+
+/**
+ * Workflow ports for the worker. Settings are a snapshot the app window pushes (`settings.update`);
+ * everything the screen shows is published as an event that the Rust core relays to the window.
+ */
+export function createWorkerPorts(publish: Publish) {
+  let snapshot: WorkflowSettings | null = null
+  const items = new Map<string, ActivityItem>()
+  let counter = 0
+
+  const upsert = (item: ActivityItem) => {
+    items.set(item.id, item)
+    publish("activity.upsert", { item })
+    const finished = [...items.values()].filter((i) => i.status !== "running")
+    for (const old of finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_ITEMS))) items.delete(old.id)
+  }
+
+  const ports: WorkflowPorts = {
+    settings() {
+      if (!snapshot) throw new Error("The background worker has not received the settings from the app yet")
+      return snapshot
+    },
+    activity: {
+      addItem(item) {
+        const id = `w-activity-${++counter}`
+        upsert({ ...item, id, createdAt: Date.now() })
+        return id
+      },
+      updateItem(id, updates) {
+        const item = items.get(id)
+        if (item) upsert({ ...item, ...updates })
+      },
+      appendDetail(id, text) {
+        const item = items.get(id)
+        if (item) upsert({ ...item, detail: item.detail + text })
+      },
+      getItem: (id) => items.get(id),
+    },
+    reviews: {
+      addItems: (added) => publish("reviews.added", { projectPath: snapshot?.project?.path ?? null, items: added }),
+      replaced: (projectPath, replaced) => publish("reviews.replaced", { projectPath, items: replaced }),
+    },
+    workspace: {
+      async filesChanged(projectPath, options) {
+        publish("files.changed", { projectPath, bumpDataVersion: options?.bumpDataVersion ?? false })
+      },
+      async queueDrained(projectPath, signal) {
+        if (!signal.aborted) publish("ingest.drained", { projectPath })
+      },
+    },
+  }
+
+  return {
+    ports,
+    setSettings(next: WorkflowSettings) {
+      snapshot = next
+    },
+    hasSettings: () => snapshot !== null,
+    activityItems: () => [...items.values()],
+  }
+}
