@@ -1,5 +1,4 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, listen, type Unlisten as UnlistenFn } from "@/commands/host"
 import {
   getQueue,
   getQueueProjectId,
