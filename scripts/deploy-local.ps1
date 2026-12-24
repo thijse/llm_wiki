@@ -70,7 +70,11 @@ if (-not (Test-Path $exe)) { throw "No $buildProfile build at $exe" }
 Stop-App
 New-Item -ItemType Directory -Force "$InstallDir\mcp-server" | Out-Null
 if (Test-Path "$InstallDir\llm-wiki.exe") { Copy-Item "$InstallDir\llm-wiki.exe" "$InstallDir\llm-wiki.exe.bak" -Force }
-Copy-Item $exe "$InstallDir\llm-wiki.exe" -Force
+# Windows can keep the exe locked for a moment after the app has exited.
+for ($try = 1; ; $try++) {
+    try { Copy-Item $exe "$InstallDir\llm-wiki.exe" -Force -ErrorAction Stop; break }
+    catch { if ($try -ge 10) { throw }; Start-Sleep -Seconds 1 }
+}
 Copy-Item "$repo\mcp-server\package.json" "$InstallDir\mcp-server\package.json" -Force
 foreach ($dir in 'dist', 'node_modules') {
     robocopy "$repo\mcp-server\$dir" "$InstallDir\mcp-server\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
