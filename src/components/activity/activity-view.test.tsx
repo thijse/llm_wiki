@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import "@/i18n"
-import { ActivityPageContent } from "@/components/activity/activity-view"
+import { ActivityPageContent, RunLog } from "@/components/activity/activity-view"
 
 describe("ActivityPageContent", () => {
   it("shows one card per activity, a working run with its progress, and runs of other projects", () => {
@@ -18,5 +18,28 @@ describe("ActivityPageContent", () => {
     expect(html).toContain("animate-spin")
     expect(html).toContain("Model not reachable")
     expect(html).toContain("Other Wiki")
+  })
+
+  it("shows the run header and lays out a log line's files in a grid that fills the width", () => {
+    const runs = [
+      {
+        id: "a",
+        activity: "lint",
+        projectPath: "C:/Wiki/P",
+        state: "done" as const,
+        startedAt: 1,
+        endedAt: 2,
+        trigger: "manual",
+        log: [{ at: 2, text: "Broken links: 2", refs: [{ kind: "page" as const, path: "wiki/a.md" }, { kind: "page" as const, path: "wiki/b.md" }] }],
+      },
+    ]
+    const html = renderToStaticMarkup(<ActivityPageContent projectPath="C:/Wiki/P" runs={runs} />)
+    expect(html).not.toContain("max-w-")
+    const log = renderToStaticMarkup(<RunLog run={runs[0]} />)
+    expect(log).toContain("Run (manual)")
+    expect(log).toContain("Broken links: 2")
+    expect(log).toContain("grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]")
+    expect(log).toContain(">a.md<")
+    expect(log).toContain(">b.md<")
   })
 })

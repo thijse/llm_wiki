@@ -1102,6 +1102,8 @@
     "never": "never",
     "noRuns": "Has not run yet.",
     "noLog": "No details were recorded for this run.",
+    "runHeader": "Run ({{trigger}})",
+    "runHeaderPlain": "Run",
     "lastRun": "Last run {{date}}",
     "workingSince": "Working since {{time}}",
     "progress": "{{done}} of {{total}}",

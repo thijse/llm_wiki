@@ -1102,6 +1102,8 @@
     "never": "никогда",
     "noRuns": "Ещё не запускалось.",
     "noLog": "Для этого запуска подробности не записаны.",
+    "runHeader": "Запуск ({{trigger}})",
+    "runHeaderPlain": "Запуск",
     "lastRun": "Последний запуск {{date}}",
     "workingSince": "Работает с {{time}}",
     "progress": "{{done}} из {{total}}",

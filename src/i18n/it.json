@@ -1102,6 +1102,8 @@
     "never": "mai",
     "noRuns": "Non è ancora stato eseguito.",
     "noLog": "Per questa esecuzione non sono stati registrati dettagli.",
+    "runHeader": "Esecuzione ({{trigger}})",
+    "runHeaderPlain": "Esecuzione",
     "lastRun": "Ultima esecuzione {{date}}",
     "workingSince": "In corso dalle {{time}}",
     "progress": "{{done}} di {{total}}",

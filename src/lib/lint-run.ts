@@ -62,7 +62,7 @@ export async function runLintPass(projectPath: string, options: LintPassOptions 
       if (found.length === 0) continue
       runs().log(run, `${name}: ${found.length}`, {
         level: found.some((r) => r.severity === "warning") ? "warn" : "info",
-        refs: found.slice(0, 20).map((r) => ({
+        refs: found.slice(0, 100).map((r) => ({
           kind: "page" as const,
           path: `wiki/${r.page.endsWith(".md") ? r.page : `${r.page}.md`}`,
         })),

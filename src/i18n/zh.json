@@ -1102,6 +1102,8 @@
     "never": "从未",
     "noRuns": "尚未运行。",
     "noLog": "本次运行没有记录详细信息。",
+    "runHeader": "运行（{{trigger}}）",
+    "runHeaderPlain": "运行",
     "lastRun": "上次运行 {{date}}",
     "workingSince": "自 {{time}} 起运行中",
     "progress": "{{done}} / {{total}}",

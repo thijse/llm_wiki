@@ -68,7 +68,7 @@ function RefLink({ projectPath, refItem }: { projectPath: string; refItem: RunRe
   return (
     <button
       type="button"
-      className="text-primary underline-offset-2 hover:underline"
+      className="min-w-0 truncate text-left text-primary underline-offset-2 hover:underline"
       title={refItem.path}
       onClick={() => openPathInPreview(resolveRefPath(projectPath, refItem.path))}
     >
@@ -77,25 +77,36 @@ function RefLink({ projectPath, refItem }: { projectPath: string; refItem: RunRe
   )
 }
 
-function RunLog({ run }: { run: RunRecord }) {
+export function RunLog({ run }: { run: RunRecord }) {
   const { t } = useTranslation()
-  if (run.log.length === 0) return <p className="text-xs text-muted-foreground">{t("activityPage.noLog")}</p>
   return (
-    <ul className="space-y-1 text-xs">
-      {run.log.map((line, index) => (
-        <li key={`${line.at}-${index}`} className={line.level === "warn" ? "text-amber-600 dark:text-amber-400" : line.level === "error" ? "text-red-600" : ""}>
-          <span className="mr-2 text-muted-foreground">{new Date(line.at).toLocaleTimeString()}</span>
-          {line.text}
-          {line.refs && line.refs.length > 0 && (
-            <span className="ml-1 inline-flex flex-wrap gap-x-2">
-              {line.refs.map((refItem) => (
-                <RefLink key={refItem.path} projectPath={run.projectPath} refItem={refItem} />
-              ))}
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="text-xs">
+      <p className="font-medium">
+        <span className="mr-2 font-normal text-muted-foreground">{new Date(run.startedAt).toLocaleTimeString()}</span>
+        {run.trigger ? t("activityPage.runHeader", { trigger: run.trigger }) : t("activityPage.runHeaderPlain")}
+      </p>
+      {run.log.length === 0 ? (
+        <p className="ml-4 mt-1 text-muted-foreground">{t("activityPage.noLog")}</p>
+      ) : (
+        <ul className="ml-4 mt-1 space-y-1.5 border-l pl-3">
+          {run.log.map((line, index) => (
+            <li key={`${line.at}-${index}`}>
+              <p className={line.level === "warn" ? "text-amber-600 dark:text-amber-400" : line.level === "error" ? "text-red-600" : ""}>
+                <span className="mr-2 text-muted-foreground">{new Date(line.at).toLocaleTimeString()}</span>
+                {line.text}
+              </p>
+              {line.refs && line.refs.length > 0 && (
+                <div className="mt-0.5 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-0.5 pl-4">
+                  {line.refs.map((refItem) => (
+                    <RefLink key={refItem.path} projectPath={run.projectPath} refItem={refItem} />
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -251,7 +262,7 @@ export function ActivityPageContent({
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="mx-auto max-w-3xl space-y-3">
+      <div className="w-full space-y-3">
         <div>
           <h2 className="text-lg font-semibold">{t("activityPage.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("activityPage.subtitle")}</p>
