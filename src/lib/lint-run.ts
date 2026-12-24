@@ -71,7 +71,7 @@ export async function runLintPass(projectPath: string, options: LintPassOptions 
     runs().update(run, { stats: { warnings, info: all.length - warnings } })
     runs().finish(run, {
       state: "done",
-      step: all.length === 0 ? "No problems found" : `${warnings} warning(s), ${all.length - warnings} note(s); see the Lint page`,
+      step: all.length === 0 ? "No problems found" : `${warnings} warning(s), ${all.length - warnings} note(s); see Review, Lint findings`,
     })
     return all
   } catch (err) {

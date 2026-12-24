@@ -443,6 +443,7 @@
     "issues_plural": "{{count}} 个问题"
   },
   "review": {
+    "tabs": { "items": "待审阅 ({{count}})", "lint": "检查结果 ({{count}})" },
     "title": "待审阅",
     "clearResolved": "清除已解决",
     "refresh": "刷新",
@@ -1109,6 +1110,8 @@
     "runNow": "立即运行",
     "stop": "停止",
     "settings": "设置",
+    "openSources": "打开来源",
+    "openFindings": "打开结果",
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
     "state": {
@@ -1138,7 +1141,7 @@
       },
       "lint": {
         "name": "检查",
-        "description": "查找失效链接和没有任何页面链接到的页面。结果在检查页面中。"
+        "description": "查找失效链接和没有任何页面链接到的页面。结果在待审阅页面的“检查结果”标签中。"
       },
       "duplicate-scan": {
         "name": "重复项扫描",

@@ -105,9 +105,11 @@ interface CardProps {
   onRunNow?: () => void
   runNowDisabled?: boolean
   onOpenSettings?: () => void
+  /** The label of the link button; defaults to "Settings". */
+  openLabelKey?: string
 }
 
-function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings }: CardProps) {
+function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings, openLabelKey }: CardProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const { latest, running } = summary
@@ -169,7 +171,7 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
             )}
             {onOpenSettings && (
               <Button size="sm" variant="ghost" onClick={onOpenSettings}>
-                {t("activityPage.settings")}
+                {t(openLabelKey ?? "activityPage.settings")}
               </Button>
             )}
           </div>
@@ -218,13 +220,13 @@ export function ActivityView() {
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
   const actions: CardActions = {
-    ingest: { onOpenSettings: () => setActiveView("sources") },
+    ingest: { onOpenSettings: () => setActiveView("sources"), openLabelKey: "activityPage.openSources" },
     "scheduled-import": {
       onRunNow: scanWatchedFolder,
       runNowDisabled: !scheduledImportConfig.enabled || !scheduledImportConfig.path,
       onOpenSettings: openSettings,
     },
-    lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint") },
+    lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint"), openLabelKey: "activityPage.openFindings" },
     "duplicate-scan": { onOpenSettings: openSettings },
   }
   return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} />

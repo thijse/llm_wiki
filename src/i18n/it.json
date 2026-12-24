@@ -443,6 +443,7 @@
     "issues_plural": "{{count}} problemi"
   },
   "review": {
+    "tabs": { "items": "Da revisionare ({{count}})", "lint": "Risultati del lint ({{count}})" },
     "title": "Revisione",
     "clearResolved": "Rimuovi i risolti",
     "refresh": "Aggiorna",
@@ -1109,6 +1110,8 @@
     "runNow": "Esegui ora",
     "stop": "Ferma",
     "settings": "Impostazioni",
+    "openSources": "Apri le fonti",
+    "openFindings": "Apri i risultati",
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
     "state": {
@@ -1138,7 +1141,7 @@
       },
       "lint": {
         "name": "Lint",
-        "description": "Cerca collegamenti interrotti e pagine a cui nulla rimanda. I risultati sono nella pagina Lint."
+        "description": "Cerca collegamenti interrotti e pagine a cui nulla rimanda. I risultati sono nella pagina Revisione, sotto Risultati del lint."
       },
       "duplicate-scan": {
         "name": "Ricerca duplicati",

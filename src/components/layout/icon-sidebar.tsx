@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react"
 import {
-  FileText, FolderOpen, Search, Network, ClipboardCheck, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles, Activity,
+  FileText, FolderOpen, Search, Network, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles, Activity,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -26,7 +26,6 @@ const NAV_ITEMS: { view: NavView; icon: typeof FileText; labelKey: string }[] = 
   { view: "search", icon: Search, labelKey: "nav.search" },
   { view: "graph", icon: Network, labelKey: "nav.graph" },
   { view: "activity", icon: Activity, labelKey: "nav.activity" },
-  { view: "lint", icon: ClipboardCheck, labelKey: "nav.lint" },
   { view: "review", icon: ClipboardList, labelKey: "nav.review" },
 ]
 
@@ -95,7 +94,7 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
               <TooltipTrigger
                 onClick={() => setActiveView(view)}
                 className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
-                  activeView === view
+                  activeView === view || (view === "review" && activeView === "lint")
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
                 }`}

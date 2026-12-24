@@ -443,6 +443,7 @@
     "issues_plural": "{{count}} issues"
   },
   "review": {
+    "tabs": { "items": "To review ({{count}})", "lint": "Lint findings ({{count}})" },
     "title": "Review",
     "clearResolved": "Clear resolved",
     "refresh": "Refresh",
@@ -1109,6 +1110,8 @@
     "runNow": "Run now",
     "stop": "Stop",
     "settings": "Settings",
+    "openSources": "Open sources",
+    "openFindings": "Open findings",
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
     "state": {
@@ -1138,7 +1141,7 @@
       },
       "lint": {
         "name": "Lint",
-        "description": "Looks for broken links and pages that nothing links to. The findings are on the Lint page."
+        "description": "Looks for broken links and pages that nothing links to. The findings are on the Review page, under Lint findings."
       },
       "duplicate-scan": {
         "name": "Duplicate scan",
