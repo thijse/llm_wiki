@@ -47,7 +47,7 @@ vi.mock("@/lib/dedup_embedding", () => ({
   candidatePairs: mockCandidatePairs,
   clusterByPairs: mockClusterByPairs,
   DuplicatePrefilterCancelledError: class DuplicatePrefilterCancelledError extends Error {
-    name = "AbortError"
+    override name = "AbortError"
   },
 }))
 

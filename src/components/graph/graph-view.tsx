@@ -888,6 +888,7 @@ export function GraphView() {
       }, 100)
       return () => clearTimeout(timer)
     }
+    return undefined
   }, [layoutKey])
 
   // 2. Detect panel drag resize via data-panel-resizing attribute on body

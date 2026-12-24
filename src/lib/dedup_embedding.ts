@@ -40,7 +40,7 @@ export interface CandidateOptions {
 export type CandidatePair = readonly [string, string]
 
 export class DuplicatePrefilterCancelledError extends Error {
-  name = "AbortError"
+  override name = "AbortError"
 }
 
 function throwIfAborted(signal?: AbortSignal) {
