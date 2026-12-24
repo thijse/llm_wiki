@@ -4,10 +4,11 @@ version = "0.6.13"
 description = "LLM Wiki - A personal knowledge base for LLM concepts"
 authors = []
 edition = "2021"
-# AnyDoc and its archive/spreadsheet dependencies require Rust 1.88. Declaring
-# the floor here gives contributors an immediate toolchain error instead of a
-# late, platform-dependent dependency compilation failure.
-rust-version = "1.88"
+# Tauri 2.13 needs gtk 0.19, which only tauri-plugin-dialog 2.9 (rfd 0.18)
+# supports, and that plugin requires Rust 1.94. Declaring the floor here gives
+# contributors an immediate toolchain error instead of a late,
+# platform-dependent dependency compilation failure.
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -20,19 +21,19 @@ name = "llm-wiki"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-opener = "2"
-tauri-plugin-autostart = "2.5.1"
+tauri = { version = "2.13", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-opener = "2.7"
+tauri-plugin-autostart = "2.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["clock"] }
-tauri-plugin-dialog = "2.7.1"
+tauri-plugin-dialog = "2.9"
 pdfium-render = "0.9"
-tauri-plugin-store = "2.4.2"
-tauri-plugin-http = { version = "2", features = ["unsafe-headers"] }
+tauri-plugin-store = "2.5"
+tauri-plugin-http = { version = "2.10", features = ["unsafe-headers"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 tiny_http = "0.12"
 zip = "2"
