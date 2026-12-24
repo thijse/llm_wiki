@@ -3,9 +3,9 @@
 
 /**
  * @typedef {{ under: string, style: "rust-module" | "path" }} ChangedArgs
- * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, description?: string }} Step
+ * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, lane?: string, description?: string }} Step
  * @typedef {{ path: string, why: string }} FullTrigger
- * @typedef {{ levels: string[], steps: Step[], fullLevel?: string, fullWhen?: FullTrigger[], fullSince?: string }} Checks
+ * @typedef {{ levels: string[], steps: Step[], fullLevel?: string, fullWhen?: FullTrigger[], fullSince?: string, cargoJobs?: "auto" | number }} Checks
  * @typedef {{ level: string, plan: boolean, keepGoing: boolean, since: string | null, help: boolean, verifyFull: boolean }} CheckOptions
  * @typedef {{ step: Step, run: boolean, why: string, args: string[] }} PlannedStep
  * @typedef {{ name: string, status: "ok" | "fail" | "skip" | "not-run", minutes?: number, detail?: string }} StepResult
@@ -67,7 +67,10 @@ export function validateChecks(checks) {
     if (!Array.isArray(step?.levels) || step.levels.length === 0) problems.push(`${label}: needs "levels"`)
     const ca = step?.changedArgs
     if (ca && (typeof ca.under !== "string" || !["rust-module", "path"].includes(ca.style))) problems.push(`${label}: "changedArgs" needs "under" and a style (rust-module, path)`)
+    if (step?.lane !== undefined && (typeof step.lane !== "string" || !step.lane)) problems.push(`${label}: "lane" must be a name`)
   }
+  const jobs = checks.cargoJobs
+  if (jobs !== undefined && jobs !== "auto" && !(Number.isInteger(jobs) && jobs > 0)) problems.push('cargoJobs: use "auto" or a whole number above 0')
   if (checks.fullLevel && !checks.levels.includes(checks.fullLevel)) problems.push(`fullLevel: unknown level "${checks.fullLevel}"`)
   return problems
 }
@@ -79,6 +82,33 @@ export function validateChecks(checks) {
  */
 export function matchesAny(path, patterns) {
   return patterns.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p))
+}
+
+/**
+ * Steps grouped by lane, in config order. Lanes run side by side; steps inside a lane run one after another.
+ * @param {PlannedStep[]} planned
+ * @returns {{ lane: string, indexes: number[] }[]}
+ */
+export function laneGroups(planned) {
+  /** @type {Map<string, number[]>} */
+  const lanes = new Map()
+  planned.forEach((p, i) => {
+    const lane = p.step.lane ?? "main"
+    lanes.set(lane, [...(lanes.get(lane) ?? []), i])
+  })
+  return [...lanes.entries()].map(([lane, indexes]) => ({ lane, indexes }))
+}
+
+/**
+ * Number of parallel compile jobs for cargo. "auto" leaves a quarter of the cores free, so the machine stays usable.
+ * @param {"auto" | number | undefined} setting
+ * @param {number} cpuCount
+ * @returns {number | null} null: leave cargo's own default
+ */
+export function cargoJobs(setting, cpuCount) {
+  if (setting === undefined) return null
+  if (setting === "auto") return Math.max(1, Math.floor(cpuCount * 0.75))
+  return setting
 }
 
 /**
@@ -139,13 +169,13 @@ export function fullAdvice(checks, changedSinceFull) {
 }
 
 /**
- * @param {{ level: string, results: StepResult[], advice: FullTrigger[], base: string, checks: Checks, cli: string, plan: boolean }} input
+ * @param {{ level: string, results: StepResult[], advice: FullTrigger[], base: string, checks: Checks, cli: string, plan: boolean, wallMinutes?: number }} input
  */
-export function formatCheckReport({ level, results, advice, base, checks, cli, plan }) {
+export function formatCheckReport({ level, results, advice, base, checks, cli, plan, wallMinutes }) {
   const ran = results.filter((r) => r.status === "ok" || r.status === "fail")
   const failed = results.filter((r) => r.status === "fail")
   const skipped = results.filter((r) => r.status === "skip")
-  const minutes = ran.reduce((sum, r) => sum + (r.minutes ?? 0), 0)
+  const minutes = wallMinutes ?? ran.reduce((sum, r) => sum + (r.minutes ?? 0), 0)
   const state = plan ? "PLAN" : failed.length > 0 ? "FAIL" : "PASS"
   const lines = [`check ${level}: ${state} ${plan ? results.length - skipped.length : ran.length} steps, ${skipped.length} skipped${plan ? "" : `, ${minutes.toFixed(1)} min`} (changes since ${base})`]
   for (const r of results) {

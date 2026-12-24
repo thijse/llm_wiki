@@ -3,9 +3,10 @@
 // Check-level CLI: runs the steps of a level from quality/config.json ("checks"). See scripts/quality/README.md.
 import { spawn, spawnSync } from "node:child_process"
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { availableParallelism } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { CHECK_EXIT, checkHelpText, formatCheckReport, fullAdvice, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
+import { CHECK_EXIT, cargoJobs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
 import { recordRun } from "./report.mjs"
 
 /** @typedef {import("./checks.mjs").StepResult} StepResult */
@@ -67,6 +68,8 @@ const baseLabel = base === lastFull ? `last full pass ${base.slice(0, 8)}` : bas
 
 const planned = planSteps(checks, options.level, changed)
 const advice = fullAdvice(checks, changed)
+const jobs = process.env.CARGO_BUILD_JOBS ? null : cargoJobs(checks.cargoJobs, availableParallelism())
+const childEnv = jobs === null ? process.env : { ...process.env, CARGO_BUILD_JOBS: String(jobs) }
 
 /**
  * @param {string[]} argv
@@ -80,7 +83,7 @@ function runLogged(argv, logPath) {
   const quote = (/** @type {string} */ a) => (windows && /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)
   return new Promise((done) => {
     const log = createWriteStream(logPath)
-    const child = spawn(windows ? quote(program) : program, windows ? args.map(quote) : args, { cwd: root, shell: windows })
+    const child = spawn(windows ? quote(program) : program, windows ? args.map(quote) : args, { cwd: root, shell: windows, env: childEnv })
     child.stdout.pipe(log, { end: false })
     child.stderr.pipe(log, { end: false })
     child.on("error", (err) => {
@@ -98,31 +101,42 @@ function tail(logPath) {
 }
 
 /** @type {StepResult[]} */
-const results = []
+const results = new Array(planned.length)
 let failed = false
 const logDir = join(gitDir ?? join(root, ".git"), "quality-logs")
 mkdirSync(logDir, { recursive: true })
-for (const p of planned) {
-  if (!p.run) {
-    results.push({ name: p.step.name, status: "skip", detail: p.why })
-    continue
-  }
-  if (options.plan || (failed && !options.keepGoing)) {
-    results.push({ name: p.step.name, status: "not-run", detail: options.plan ? p.why : undefined })
-    continue
-  }
-  const logPath = join(logDir, `${p.step.name}.log`)
-  const command = [...p.step.command, ...p.args]
-  console.log(`check: ${p.step.name}: ${command.join(" ")}`)
-  const started = Date.now()
-  const code = await runLogged(command, logPath)
-  const minutes = (Date.now() - started) / 60000
-  if (code === 0) results.push({ name: p.step.name, status: "ok", minutes })
-  else {
-    failed = true
-    results.push({ name: p.step.name, status: "fail", minutes, detail: `exit ${code}, log ${logPath}\n${tail(logPath)}` })
+const lanes = laneGroups(planned)
+if (!options.plan && lanes.length > 1) console.log(`check: lanes running side by side: ${lanes.map((l) => l.lane).join(", ")}${jobs ? ` (cargo jobs: ${jobs})` : ""}`)
+const levelStarted = Date.now()
+
+/** @param {number[]} indexes */
+async function runLane(indexes) {
+  for (const i of indexes) {
+    const p = planned[i]
+    if (!p.run) {
+      results[i] = { name: p.step.name, status: "skip", detail: p.why }
+      continue
+    }
+    if (options.plan || (failed && !options.keepGoing)) {
+      results[i] = { name: p.step.name, status: "not-run", detail: options.plan ? p.why : undefined }
+      continue
+    }
+    const logPath = join(logDir, `${p.step.name}.log`)
+    const command = [...p.step.command, ...p.args]
+    console.log(`check: ${p.step.name}: ${command.join(" ")}`)
+    const started = Date.now()
+    const code = await runLogged(command, logPath)
+    const minutes = (Date.now() - started) / 60000
+    if (code === 0) results[i] = { name: p.step.name, status: "ok", minutes }
+    else {
+      failed = true
+      results[i] = { name: p.step.name, status: "fail", minutes, detail: `exit ${code}, log ${logPath}\n${tail(logPath)}` }
+    }
   }
 }
+
+await Promise.all(lanes.map((l) => runLane(l.indexes)))
+const wallMinutes = (Date.now() - levelStarted) / 60000
 
 if (!options.plan && !failed && options.level === checks.fullLevel && markerPath) {
   const head = git(["rev-parse", "HEAD"])
@@ -130,7 +144,7 @@ if (!options.plan && !failed && options.level === checks.fullLevel && markerPath
   if (head && !isDirty()) writeFileSync(markerPath, `${head}\n`)
 }
 
-console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan }))
+console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan, wallMinutes: options.plan ? undefined : wallMinutes }))
 if (!options.plan) {
   const reportPath = recordRun({
     kind: "check",

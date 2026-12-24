@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { changedArgs, checkHelpText, formatCheckReport, fullAdvice, matchesAny, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
+import { cargoJobs, changedArgs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, matchesAny, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
 import type { Checks } from "./checks.mjs"
 
 const checks: Checks = {
@@ -97,6 +97,40 @@ describe("changedArgs", () => {
   })
 })
 
+describe("laneGroups", () => {
+  it("groups steps by lane in config order; steps without a lane share one", () => {
+    const laned: Checks = {
+      levels: ["standard"],
+      steps: [
+        { name: "typecheck", levels: ["standard"], lane: "ts", command: ["x"] },
+        { name: "clippy", levels: ["standard"], lane: "rust", command: ["x"] },
+        { name: "tests", levels: ["standard"], lane: "ts", command: ["x"] },
+        { name: "rust-tests", levels: ["standard"], lane: "rust", command: ["x"] },
+        { name: "other", levels: ["standard"], command: ["x"] },
+      ],
+    }
+    expect(laneGroups(planSteps(laned, "standard", null))).toEqual([
+      { lane: "ts", indexes: [0, 2] },
+      { lane: "rust", indexes: [1, 3] },
+      { lane: "main", indexes: [4] },
+    ])
+  })
+})
+
+describe("cargoJobs", () => {
+  it("leaves a quarter of the cores free on auto, and at least one job", () => {
+    expect(cargoJobs("auto", 28)).toBe(21)
+    expect(cargoJobs("auto", 1)).toBe(1)
+    expect(cargoJobs(8, 28)).toBe(8)
+    expect(cargoJobs(undefined, 28)).toBeNull()
+  })
+
+  it("rejects a bad setting", () => {
+    expect(validateChecks({ ...checks, cargoJobs: 0 })).toEqual(['cargoJobs: use "auto" or a whole number above 0'])
+    expect(validateChecks({ ...checks, steps: [{ name: "a", levels: ["quick"], lane: "", command: ["x"] }] })).toEqual(['step "a": "lane" must be a name'])
+  })
+})
+
 describe("verifyFullPass", () => {
   const head = "a".repeat(40)
 
@@ -184,6 +218,23 @@ describe("formatCheckReport", () => {
       "full advised: src-tauri/build.rs changed (build script changed)",
       `next: run the full level before pushing or deploying: ${cli} --level=full`,
     ])
+  })
+
+  it("reports wall-clock time when lanes ran side by side", () => {
+    const text = formatCheckReport({
+      level: "standard",
+      results: [
+        { name: "tests", status: "ok", minutes: 2 },
+        { name: "rust-tests", status: "ok", minutes: 3 },
+      ],
+      advice: [],
+      base: "HEAD",
+      checks,
+      cli,
+      plan: false,
+      wallMinutes: 3.1,
+    })
+    expect(text.split("\n")[0]).toBe("check standard: PASS 2 steps, 0 skipped, 3.1 min (changes since HEAD)")
   })
 
   it("does not advise the full level on the full level itself", () => {

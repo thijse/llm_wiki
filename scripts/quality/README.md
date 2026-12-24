@@ -64,6 +64,12 @@ next: run the full level before pushing or deploying: node scripts/quality/check
 
 Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. Exit codes: 0 means passed, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
 
+### Steps side by side
+
+Each step has a `lane`. Steps in the same lane run one after another; different lanes run at the same time. Here the TypeScript steps are in lane `ts` and the Rust steps in lane `rust`, so the TypeScript checks finish while Clippy and the Rust tests are still compiling. The time on the first line is the actual waiting time. Measured: a standard run took 4.7 minutes instead of 6.6. Keep steps that share a build folder (Clippy, the Rust tests, the release build) in one lane: two cargo commands on the same folder only wait for each other.
+
+`"cargoJobs": "auto"` limits cargo to three quarters of the processor cores (21 of 28 here), so the computer stays usable during a long build. A number sets the limit directly; an existing `CARGO_BUILD_JOBS` environment variable always wins.
+
 ### Running the checks automatically
 
 `npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.
