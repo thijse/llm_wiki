@@ -1,0 +1,4 @@
+#!/bin/sh
+# Standard checks before sharing commits. Opt in once with: npm run hooks:install
+# The output says "full advised" when a release-sensitive file changed; then run npm run quality:full.
+exec node scripts/quality/check.mjs --level=standard

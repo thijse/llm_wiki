@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ADAPTERS } from "./adapters.mjs"
+import { recordRun } from "./report.mjs"
 import { EXIT, decide, formatText, githubAnnotations, helpText, listTools, parseArgs, rebasePath, serializeBaseline, toJson, validateConfig } from "./runner.mjs"
 
 /** @typedef {import("./findings.mjs").Finding} Finding */
@@ -112,6 +113,19 @@ const decision = decide({
 })
 
 if (decision.write) writeFileSync(baselinePath, serializeBaseline(decision.write))
+const report = toJson(decision, failures, options, { cli: CLI, durationsMs })
+recordRun({
+  kind: "lint",
+  tools: options.tools,
+  changed: options.changed,
+  mode: options.mode,
+  status: report.status,
+  counts: report.counts,
+  block: report.block.slice(0, 40),
+  review: report.review.slice(0, 40),
+  failures,
+  durationsMs,
+})
 if (options.githubAnnotations) console.log(githubAnnotations(decision, failures).join("\n"))
-console.log(options.json ? JSON.stringify(toJson(decision, failures, options, { cli: CLI, durationsMs }), null, 2) : formatText(decision, failures, options, CLI))
+console.log(options.json ? JSON.stringify(report, null, 2) : formatText(decision, failures, options, CLI))
 process.exit(decision.exitCode)

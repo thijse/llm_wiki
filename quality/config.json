@@ -48,5 +48,36 @@
       "korsai:single-instantiation-generic",
       "korsai:long-file"
     ]
+  },
+  "checks": {
+    "levels": ["quick", "standard", "full"],
+    "fullLevel": "full",
+    "fullSince": "origin/main",
+    "fullWhen": [
+      { "path": "src-tauri/Cargo.toml", "why": "dependencies or build profiles changed; LTO can change what links" },
+      { "path": "src-tauri/Cargo.lock", "why": "dependency versions changed" },
+      { "path": "src-tauri/build.rs", "why": "build script changed: manifest and resources" },
+      { "path": "src-tauri/windows-app-manifest.xml", "why": "Windows manifest changed" },
+      { "path": "src-tauri/tauri.conf.json", "why": "Tauri configuration changed" },
+      { "path": "src-tauri/tauri.windows.conf.json", "why": "Tauri configuration changed" },
+      { "path": "src-tauri/tauri.macos.conf.json", "why": "Tauri configuration changed" },
+      { "path": "src-tauri/tauri.linux.conf.json", "why": "Tauri configuration changed" },
+      { "path": "src-tauri/capabilities/", "why": "permissions changed" }
+    ],
+    "steps": [
+      { "name": "typecheck", "levels": ["quick", "standard", "full"], "when": ["src/", "scripts/", "tests/", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json", "vite.config.ts"], "command": ["npm", "run", "typecheck"] },
+      { "name": "lint-changed", "levels": ["quick"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", "quality/"], "command": ["node", "scripts/quality/run.mjs", "--changed"] },
+      { "name": "tests-changed", "levels": ["quick"], "when": ["src/", "scripts/", "tests/"], "command": ["npm", "run", "test:mocks", "--", "--changed", "--passWithNoTests", "--testTimeout=15000"] },
+      { "name": "clippy-changed", "levels": ["quick"], "when": ["src-tauri/"], "command": ["node", "scripts/quality/run.mjs", "--tools=clippy", "--changed"] },
+      { "name": "rust-tests-changed", "levels": ["quick"], "when": ["src-tauri/src/"], "changedArgs": { "under": "src-tauri/src/", "style": "rust-module" }, "command": ["cargo", "test", "--profile", "fast", "--lib", "--manifest-path", "src-tauri/Cargo.toml", "--"] },
+      { "name": "lint", "levels": ["standard", "full"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", "quality/", "package.json", "tsconfig.json", "tsconfig.app.json"], "command": ["npm", "run", "lint"] },
+      { "name": "tests", "levels": ["standard", "full"], "when": ["src/", "scripts/", "tests/", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.app.json", "vite.config.ts"], "command": ["npm", "run", "test:mocks", "--", "--testTimeout=15000"] },
+      { "name": "mcp-typecheck", "levels": ["standard", "full"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "run", "typecheck"] },
+      { "name": "mcp-tests", "levels": ["standard", "full"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "test"] },
+      { "name": "clippy", "levels": ["standard", "full"], "when": ["src-tauri/"], "command": ["npm", "run", "lint:rust"] },
+      { "name": "rust-tests", "levels": ["standard"], "when": ["src-tauri/"], "command": ["npm", "run", "test:rust"] },
+      { "name": "rust-tests-release", "levels": ["full"], "command": ["npm", "run", "test:rust:release"] },
+      { "name": "release-build", "levels": ["full"], "command": ["npm", "run", "build:release"] }
+    ]
   }
 }

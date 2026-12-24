@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// @ts-check
+// Check-level CLI: runs the steps of a level from quality/config.json ("checks"). See scripts/quality/README.md.
+import { spawn, spawnSync } from "node:child_process"
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { CHECK_EXIT, checkHelpText, formatCheckReport, fullAdvice, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
+import { recordRun } from "./report.mjs"
+
+/** @typedef {import("./checks.mjs").StepResult} StepResult */
+
+const CLI = "node scripts/quality/check.mjs"
+const root = resolve(fileURLToPath(import.meta.url), "..", "..", "..")
+
+/** @param {string} message */
+function usageError(message) {
+  console.error(`check: ${message}`)
+  process.exit(CHECK_EXIT.usage)
+}
+
+/** @param {string[]} args */
+function git(args) {
+  const res = spawnSync("git", args, { cwd: root, encoding: "utf8" })
+  return res.status === 0 ? res.stdout.trim() : null
+}
+
+const configPath = join(root, "quality", "config.json")
+if (!existsSync(configPath)) usageError("missing quality/config.json")
+/** @type {import("./checks.mjs").Checks} */
+const checks = JSON.parse(readFileSync(configPath, "utf8")).checks
+const problems = validateChecks(checks)
+if (problems.length > 0) usageError(`invalid "checks" in quality/config.json:\n  ${problems.join("\n  ")}`)
+
+const parsed = parseCheckArgs(process.argv.slice(2), checks)
+if ("error" in parsed) usageError(parsed.error)
+const { options } = /** @type {{ options: import("./checks.mjs").CheckOptions }} */ (parsed)
+if (options.help) {
+  console.log(checkHelpText(checks, CLI))
+  process.exit(CHECK_EXIT.pass)
+}
+
+// Inside .git: local state, never committed.
+const gitDir = git(["rev-parse", "--absolute-git-dir"])
+const markerPath = gitDir ? join(gitDir, "quality-last-full") : null
+const lastFull = markerPath && existsSync(markerPath) ? readFileSync(markerPath, "utf8").trim() : null
+if (options.verifyFull) {
+  const gate = verifyFullPass({ lastFull, head: git(["rev-parse", "HEAD"]), dirty: git(["status", "--porcelain", "--untracked-files=no"]) !== "" })
+  console.log(`check: ${gate.ok ? "PASS" : "FAIL"} ${gate.message}`)
+  process.exit(gate.ok ? CHECK_EXIT.pass : CHECK_EXIT.failed)
+}
+const base =
+  options.since ??
+  (lastFull && git(["cat-file", "-e", `${lastFull}^{commit}`]) !== null ? lastFull : null) ??
+  (checks.fullSince ? git(["merge-base", "HEAD", checks.fullSince]) : null) ??
+  "HEAD"
+const diff = git(["diff", "--name-only", base])
+const untracked = git(["ls-files", "--others", "--exclude-standard"])
+if (diff === null) usageError(`git diff against ${base} failed`)
+const changed = new Set(`${diff}\n${untracked ?? ""}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))
+const baseLabel = base === lastFull ? `last full pass ${base.slice(0, 8)}` : base.length === 40 ? base.slice(0, 8) : base
+
+const planned = planSteps(checks, options.level, changed)
+const advice = fullAdvice(checks, changed)
+
+/**
+ * @param {string[]} argv
+ * @param {string} logPath
+ * @returns {Promise<number>}
+ */
+function runLogged(argv, logPath) {
+  const [cmd, ...args] = argv
+  const program = cmd === "node" ? process.execPath : cmd
+  const windows = process.platform === "win32"
+  const quote = (/** @type {string} */ a) => (windows && /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)
+  return new Promise((done) => {
+    const log = createWriteStream(logPath)
+    const child = spawn(windows ? quote(program) : program, windows ? args.map(quote) : args, { cwd: root, shell: windows })
+    child.stdout.pipe(log, { end: false })
+    child.stderr.pipe(log, { end: false })
+    child.on("error", (err) => {
+      log.end(`\ncould not start ${cmd}: ${err.message}\n`)
+      done(-1)
+    })
+    child.on("close", (code) => log.end(() => done(code ?? -1)))
+  })
+}
+
+/** @param {string} logPath */
+function tail(logPath) {
+  const lines = readFileSync(logPath, "utf8").split(/\r?\n/).filter((l) => l.trim())
+  return lines.slice(-8).map((l) => `      ${l.slice(0, 300)}`).join("\n")
+}
+
+/** @type {StepResult[]} */
+const results = []
+let failed = false
+const logDir = join(gitDir ?? join(root, ".git"), "quality-logs")
+mkdirSync(logDir, { recursive: true })
+for (const p of planned) {
+  if (!p.run) {
+    results.push({ name: p.step.name, status: "skip", detail: p.why })
+    continue
+  }
+  if (options.plan || (failed && !options.keepGoing)) {
+    results.push({ name: p.step.name, status: "not-run", detail: options.plan ? p.why : undefined })
+    continue
+  }
+  const logPath = join(logDir, `${p.step.name}.log`)
+  const command = [...p.step.command, ...p.args]
+  console.log(`check: ${p.step.name}: ${command.join(" ")}`)
+  const started = Date.now()
+  const code = await runLogged(command, logPath)
+  const minutes = (Date.now() - started) / 60000
+  if (code === 0) results.push({ name: p.step.name, status: "ok", minutes })
+  else {
+    failed = true
+    results.push({ name: p.step.name, status: "fail", minutes, detail: `exit ${code}, log ${logPath}\n${tail(logPath)}` })
+  }
+}
+
+if (!options.plan && !failed && options.level === checks.fullLevel && markerPath) {
+  const head = git(["rev-parse", "HEAD"])
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"])
+  // Only a clean tree proves the commit passed.
+  if (head && dirty === "") writeFileSync(markerPath, `${head}\n`)
+}
+
+console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan }))
+if (!options.plan) {
+  const reportPath = recordRun({
+    kind: "check",
+    level: options.level,
+    status: failed ? "fail" : "pass",
+    steps: results.map((r) => ({ name: r.name, status: r.status, minutes: r.minutes })),
+    advice: options.level === checks.fullLevel ? [] : advice,
+  })
+  if (reportPath) console.log(`report: ${reportPath}`)
+}
+process.exit(failed ? CHECK_EXIT.failed : CHECK_EXIT.pass)

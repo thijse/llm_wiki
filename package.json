@@ -18,7 +18,14 @@
     "lint": "node scripts/quality/run.mjs",
     "lint:rust": "node scripts/quality/run.mjs --tools=clippy",
     "report:structure": "fallow dead-code && fallow dupes && fallow health --hotspots",
-    "quality": "npm run typecheck && npm run lint && npm run test:mocks -- --testTimeout=15000 && npm --prefix mcp-server run typecheck && npm --prefix mcp-server test",
+    "test:rust": "cargo test --profile fast --lib --manifest-path src-tauri/Cargo.toml",
+    "test:rust:release": "cargo test --release --lib --manifest-path src-tauri/Cargo.toml",
+    "build:fast": "tauri build --no-bundle -- --profile fast",
+    "build:release": "tauri build --no-bundle",
+    "check": "node scripts/quality/check.mjs",
+    "quality": "node scripts/quality/check.mjs --level=standard",
+    "quality:full": "node scripts/quality/check.mjs --level=full",
+    "hooks:install": "git config core.hooksPath .githooks",
     "tauri": "tauri"
   },
   "dependencies": {

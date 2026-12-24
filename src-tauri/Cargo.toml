@@ -106,3 +106,15 @@ opt-level = "s"
 # larger binary, but prevents single-file corruption from killing the app.
 panic = "unwind"
 strip = true
+
+# Local iteration build: release behaviour (panic = "unwind", no debug
+# assertions) without LTO, so a change only recompiles this crate. Not for
+# distribution: use the release profile for that.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+
+[profile.fast.package.llm-wiki]
+opt-level = 1

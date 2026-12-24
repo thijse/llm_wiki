@@ -1,20 +1,30 @@
 # Quality runner
 
-A small, dependency-free runner that executes code-quality tools (linters, type checkers, custom checks) in any language, turns their output into one shared finding format, and compares the findings with a committed **baseline**. Old findings are recorded once; only **new** findings fail.
+These scripts run code-quality tools (linters, type checkers and custom checks) for any programming language. They convert what each tool reports into one shared format and compare the result with a **baseline**: a file in the repository that lists the problems that already existed and were accepted. Old problems are recorded once. Only **new** problems make a run fail.
 
-It was written for a codebase that already had hundreds of findings, and for use by coding agents as much as by people. Plain Node.js ESM, no packages needed except `typescript` for the IPC check.
+The scripts were written for a project that already had hundreds of problems on the first day, and they are meant to be used by coding agents as much as by people. They are plain Node.js modules and need no packages, except `typescript` for the command check.
+
+A few words used below:
+
+| Word | Meaning |
+|---|---|
+| Linter | A program that reads code and points out likely mistakes, without running it. Oxlint (TypeScript) and Clippy (Rust) are linters. |
+| Finding | One problem reported by a tool. |
+| Baseline | `quality/baseline.json`: the accepted findings. |
+| Build profile | A named set of compiler settings, such as "release" for the version you ship. |
+| LTO | Link-time optimization: optimizing the whole program at the end of the build. It gives a smaller, faster program but a much slower build. |
 
 ## Quick start
 
 ```sh
-npm run lint                     # default tools (oxlint, ipc); same as: node scripts/quality/run.mjs
-npm run lint:rust                # clippy (slow: compiles the crate)
-node scripts/quality/run.mjs --changed          # only files you changed since HEAD
+npm run lint                     # the default tools (oxlint, ipc); the same as: node scripts/quality/run.mjs
+npm run lint:rust                # clippy (slow: it compiles the Rust code)
+node scripts/quality/run.mjs --changed          # only the files you changed since the last commit
 node scripts/quality/run.mjs --help
 node scripts/quality/run.mjs --list-tools
 ```
 
-Typical output:
+Example output:
 
 ```text
 quality: FAIL 2 blocking, 0 to review, 0 report-only, 569 accepted [oxlint, ipc] (changed files since HEAD)
@@ -23,25 +33,98 @@ BLOCK   src/lib/save.ts:4  ipc:unknown-argument  invoke("file_exists") passes "f
 next: fix the BLOCK findings and rerun. Only if one is intended, accept it with: node scripts/quality/run.mjs --tools=oxlint,ipc --update-baseline --reason="<why>" [--expires=YYYY-MM-DD]
 ```
 
-## Concepts
+The first line gives the result and the counts. Each finding starts with the file and line. The last line says what to do next.
 
-| Term | Meaning |
+## Check levels: what to run when
+
+`check.mjs` runs tests, linters and builds in three levels. The levels are set up in the `checks` section of `quality/config.json`. The script stops at the first step that fails. It writes the output of each step to `.git/quality-logs/<step>.log` and shows only the last lines of a step that failed.
+
+| Level | Command | When | What runs |
+|---|---|---|---|
+| quick | `npm run check` | After each edit | The type check, plus the linter, tests and Clippy for the changed files only |
+| standard | `npm run quality` | Before each commit | The type check, the full linter and all mock tests. The MCP server checks, Clippy and the Rust tests (with the fast profile) only when their folder changed |
+| full | `npm run quality:full` | Before pushing, before deploying a release, or when the tool advises it | Everything, with no path filters. The Rust tests and the app build use the release profile, with LTO |
+
+The tool **advises** a full run (with a `full advised:` line, and in the `next:` line) when a file from the `fullWhen` list changed since the last full run that passed. Those files are the dependency lists, the build profiles, the build script, the Windows manifest, the Tauri settings and the permissions (`capabilities`). For those changes, the release build can behave differently from the fast build: LTO decides which code ends up in the program, and a manifest or permission change only shows in the real app. When a full run passes and there are no unsaved changes, the script stores the commit in `.git/quality-last-full`. Until that file exists, it compares with the point where the branch left `fullSince` (here `origin/main`).
+
+Example output (the times are only an illustration):
+
+```text
+check standard: PASS 5 steps, 2 skipped, 3.1 min (changes since last full pass 8233afd0)
+  ok    typecheck 0.4 min
+  ok    lint 0.8 min
+  ok    tests 0.6 min
+  skip  mcp-typecheck  no changes in mcp-server/
+  skip  mcp-tests  no changes in mcp-server/
+  ok    clippy 0.9 min
+  ok    rust-tests 0.4 min
+full advised: src-tauri/Cargo.lock changed (dependency versions changed)
+next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
+```
+
+Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. Exit codes: 0 means passed, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+
+### Running the checks automatically
+
+`npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.
+
+### Only test what the change touched
+
+Each step can have a `when` list: folders (ending in `/`) or exact file names. The step only runs if a file that changed matches the list. Otherwise it shows as `skip`, with the reason. In this repository:
+
+- A change in TypeScript only skips Clippy and the Rust tests.
+- A change in Rust only skips the TypeScript type check and tests.
+- The linter still runs in both cases, because the IPC check compares the Rust commands with the frontend calls.
+- The full level ignores `when` and runs everything.
+
+Inside one language, the quick level narrows it down further:
+
+- TypeScript: Vitest's `--changed` option runs only the test files that import a changed file, directly or through other files.
+- Rust: `changedArgs` with the style `rust-module` turns each changed file under `src-tauri/src/` into a `cargo test` filter. `agent/session.rs` becomes `agent::session`, and `commands/mod.rs` becomes `commands`. A change to `lib.rs` or `main.rs`, or a change outside the Rust code such as `Cargo.toml`, runs all tests. These filters do not follow the code that uses a module: a change in `session.rs` can break a test in another module. The standard level runs all Rust tests and catches that before the commit.
+- The style `path` passes the changed file names themselves, for tools that accept a list of files.
+
+The Rust `fast` profile in `src-tauri/Cargo.toml` copies the release profile. It behaves the same when the program crashes (`panic = "unwind"`) and has no extra debug checks. But it skips LTO, splits the code into 256 parts that compile in parallel, and only recompiles what changed. So after an edit, only this project's own code is compiled again. `npm run build:fast` builds the app with it, into `src-tauri/target/fast/`, for use on your own machine. Only hand out release builds.
+
+Measured on the developer's Windows machine:
+
+| | Release profile | Fast profile |
+|---|---|---|
+| App build from scratch | about 110 min | 21.5 min |
+| App build after a small change | most of the full time again (LTO) | 3 min |
+| All Rust tests after a small change | about 18 min | 0.9 min |
+
+## HTML report
+
+Every run of `run.mjs` and `check.mjs` (except with `--plan`) adds one line to `.git/quality-logs/runs.jsonl` and then rewrites the page `quality/report.html`. The log stays on your machine, is never committed, and keeps the newest 200 runs. The page is listed in `.gitignore`. To rewrite it by hand, run `node scripts/quality/report.mjs`.
+
+| Section | Where the data comes from | Maximum length |
+|---|---|---|
+| Summary cards | The total of accepted findings per tool, and the last result per check level | one card each |
+| Recent runs | The run log: result, counts, new BLOCK and REVIEW findings and tool failures (folded away) | newest 20 runs, 40 findings per run |
+| Baseline changes | The git history of `quality/baseline.json`, plus changes not yet committed. Per commit: entries removed (problems fixed or cleaned up) and entries added (problems accepted, with their reason) | newest 25 commits, 15 entries per change |
+| Accepted findings by rule | The current baseline: count, reasons, expiry dates and files | 25 files per rule (folded away) |
+
+The list of fixes comes from git. So apart from the run log, the report stores nothing of its own, and anyone who clones the repository can rebuild it. All text that comes from tools is escaped, so it cannot add HTML to the page. The page stays about the same size (about 50 KB here) no matter how many runs pile up.
+
+## How it works
+
+| Word | Meaning |
 |---|---|
-| Tool | A command in `quality/config.json` plus the output format it prints. |
-| Finding | `{ tool, rule, path, message, severity, line? }`. `path` is repository-relative with `/`. |
+| Tool | A command in `quality/config.json`, plus the format of the output it prints. |
+| Finding | `{ tool, rule, path, message, severity, line? }`. The `path` is relative to the repository root and uses `/`. |
 | Baseline | `quality/baseline.json`: accepted findings with a `count`, and optionally a `reason` and an `expires` date. |
-| Match | Same tool, rule, path and **first line** of the message. Line numbers are ignored, so moving code keeps the match. `count` says how many such findings the file may have; one more is new. |
-| Outcome | Every new finding gets one: **BLOCK** (fails the run), **REVIEW** (shown, does not fail) or **report-only** (counted only). |
+| Match | A finding matches a baseline entry when the tool, rule, path and the **first line** of the message are the same. Line numbers are ignored, so moving code does not create new findings. The `count` says how many such findings the file may have; one more counts as new. |
+| Outcome | Every new finding gets one: **BLOCK** (the run fails), **REVIEW** (shown, but the run does not fail) or **report-only** (only counted). |
 
-How the outcome is chosen, per new finding:
+How the outcome of a new finding is chosen:
 
-1. The rule is in `policy.report` → report-only.
-2. The rule is in `policy.block` → BLOCK.
-3. Otherwise the tool's own severity decides: `error` → BLOCK, anything else → REVIEW.
+1. If the rule is in the `policy.report` list, it is report-only.
+2. If the rule is in the `policy.block` list, it is BLOCK.
+3. Otherwise the tool's own severity decides: an `error` is BLOCK, anything else is REVIEW.
 
-Policy entries are a rule name (`clippy::todo`) or `tool:rule` (`oxlint:eslint(no-empty)`).
+A policy entry is either a rule name (`clippy::todo`) or `tool:rule` (`oxlint:eslint(no-empty)`).
 
-A tool that fails (cannot start, unexpected exit code, output that cannot be parsed, a compile error, a broken config such as an invalid tsconfig) is a **TOOL FAILURE**: the run fails with exit code 3 and the baseline is never written, because the findings are incomplete. "No output" is never treated as "clean".
+A tool that fails is a **TOOL FAILURE**. That happens when it cannot start, ends with an unexpected exit code, prints output that cannot be read, hits a compile error, or has a broken setting such as an invalid tsconfig. The run then fails with exit code 3, and the baseline is never written, because the list of findings is incomplete. Getting no output never counts as a clean result.
 
 ## Command line
 
@@ -49,33 +132,33 @@ A tool that fails (cannot start, unexpected exit code, output that cannot be par
 node scripts/quality/run.mjs [--tools=a,b] [options]
 ```
 
-| Option | Effect |
+| Option | What it does |
 |---|---|
-| `--tools=a,b` | Tools to run (default: `defaultTools` in the config). |
-| `--changed[=REF]` | Report and fail only on findings in files changed since `REF` (default `HEAD`, includes uncommitted and untracked files). Tools still run on everything, so a change that breaks another file is not hidden in a full run; CI runs without this flag. |
-| `--no-baseline` | Count every finding once, ignoring the baseline. |
-| `--max=N` | List at most N findings in text output (default 30); the rest is summarized. |
-| `--json` | Machine-readable report, schema `quality-report/1` (below). |
-| `--github-annotations` | Also print GitHub Actions annotations, so new findings appear on the pull request diff. |
-| `--verbose` | Also count accepted findings by rule. |
-| `--update-baseline` | Accept all current findings of the selected tools. Entries of other tools are kept. |
-| `--reason="..."` | With `--update-baseline`: reason stored on newly accepted entries. |
-| `--expires=YYYY-MM-DD` | With `--update-baseline`: from this date the entries stop suppressing and the findings count again. |
-| `--prune` | Remove entries that no longer occur. Never accepts new findings. |
-| `--list-tools`, `--help` | Show the configured tools / usage. |
+| `--tools=a,b` | The tools to run. Without it, the `defaultTools` from the settings run. |
+| `--changed[=REF]` | Only report and fail on findings in files changed since `REF`. Without a value, `REF` is `HEAD`, the last commit, and unsaved and new files count too. The tools still check everything, so a change that breaks another file is still caught in a normal run. CI runs without this option. |
+| `--no-baseline` | Count every finding, as if the baseline were empty. |
+| `--max=N` | Show at most N findings in the text output (default 30). The rest is summarized. |
+| `--json` | Output for programs, in the format `quality-report/1` (see below). |
+| `--github-annotations` | Also print GitHub Actions annotations, so new findings show up next to the code in a pull request. |
+| `--verbose` | Also count the accepted findings per rule. |
+| `--update-baseline` | Accept all current findings of the selected tools. Entries of other tools stay as they are. |
+| `--reason="..."` | With `--update-baseline`: the reason stored with the newly accepted entries. |
+| `--expires=YYYY-MM-DD` | With `--update-baseline`: from this date on, the entries no longer hide their findings, and the findings count again. |
+| `--prune` | Remove entries whose findings no longer occur. It never accepts new findings. |
+| `--list-tools`, `--help` | Show the configured tools, or the help text. |
 
 Exit codes:
 
 | Code | Meaning | What to do |
 |---|---|---|
-| 0 | Pass | Nothing. |
-| 1 | New blocking findings | Fix the code (or accept deliberately, with a reason). |
-| 2 | Usage or config error | Fix the command line or `quality/config.json`. |
-| 3 | A tool failed | Fix the environment or tool config; findings are incomplete. |
+| 0 | Passed | Nothing. |
+| 1 | New blocking findings | Fix the code, or accept the finding on purpose, with a reason. |
+| 2 | Wrong options or settings | Fix the command or `quality/config.json`. |
+| 3 | A tool failed | Fix the tool or its settings. The list of findings is incomplete. |
 
-`--update-baseline` and `--prune` need a full run, so they cannot be combined with `--changed` or `--no-baseline`.
+`--update-baseline` and `--prune` need a complete run, so they cannot be combined with `--changed` or `--no-baseline`.
 
-### JSON report
+### JSON output
 
 ```json
 {
@@ -96,16 +179,16 @@ Exit codes:
 }
 ```
 
-New findings are listed in full; accepted ones only as a count. The schema name changes when a field changes meaning.
+New findings are listed in full; accepted ones only as a count. The format name changes when the meaning of a field changes.
 
-## Baseline workflow
+## Working with the baseline
 
-- **Start:** `--update-baseline --reason="initial baseline"` on a clean working tree. Review the diff of `quality/baseline.json` before committing.
-- **Accept one deliberate finding:** run `--update-baseline` with a `--reason` (and an `--expires` date if the decision is temporary). Existing entries keep their reason; only new entries get the new one. An entry whose date has passed counts again until it is fixed or accepted anew.
-- **After fixing things:** `--prune` drops entries that no longer occur, so the fixed problems cannot quietly return.
-- The file has one finding per line, sorted, with no line numbers or absolute paths, so it diffs and merges like source code.
+- **To start:** run `--update-baseline --reason="initial baseline"` with no unsaved changes in your working folder. Review the change to `quality/baseline.json` before you commit it.
+- **To accept one deliberate finding:** run `--update-baseline` with a `--reason`, and with an `--expires` date if the decision is temporary. Existing entries keep their own reason; only new entries get the new one. An entry whose date has passed counts again until it is fixed or accepted again.
+- **After fixing problems:** `--prune` removes the entries that no longer occur, so the fixed problems cannot quietly come back.
+- The file has one finding per line, always in the same sorted order, without line numbers or full paths. So it shows changes and merges like normal source code.
 
-## Configuration: `quality/config.json`
+## Settings: `quality/config.json`
 
 ```json
 {
@@ -121,55 +204,60 @@ New findings are listed in full; accepted ones only as a count. The schema name 
 
 | Field | Meaning |
 |---|---|
-| `command` | Program and arguments (no shell syntax). `node` means the running Node. |
-| `cwd` | Working directory relative to the repository root (default `.`). Paths the tool prints relative to it are rebased to the root. |
-| `format` | One of the adapters below. |
-| `okExitCodes` | Exit codes that mean "ran fine" (many linters exit 1 when they find something). Other codes are a tool failure. Omit it when the adapter can detect failures itself (as `cargo-json` does). |
+| `command` | The program and its arguments, as a list. No shell syntax such as pipes. `node` means the Node.js that runs the runner. |
+| `cwd` | The folder to run the tool in, relative to the repository root (default: the root itself). Paths the tool prints relative to that folder are converted to paths relative to the root. |
+| `format` | One of the formats listed below. |
+| `okExitCodes` | The exit codes that mean "the tool worked". Many linters end with exit code 1 when they find something. Any other code counts as a tool failure. Leave it out when the format can detect failures by itself, as `cargo-json` can. |
 
-The tool's name is recorded as `finding.tool`, so baseline entries and policy entries use the same names as `--tools`.
+The tool's name is stored as `finding.tool`, so the baseline, the policy and the `--tools` option all use the same names.
 
 ### Supported formats
 
-| Format | Use for |
+| Format | Use it for |
 |---|---|
-| `sarif` | Any tool that writes SARIF 2.1.0: Ruff (`--output-format sarif`), Semgrep (`--sarif`), golangci-lint, ESLint (SARIF formatter), Fallow, Korsai (`--format sarif`), and many more. **The default choice for new languages.** |
-| `oxlint-json` | `oxlint -f json`. A tsconfig error inside the output is reported as a tool failure, because it silently disables all type-aware rules. |
-| `cargo-json` | `cargo check/clippy --message-format=json`. Drops the duplicate report of the test build; a compile error is a tool failure. |
-| `findings-json` | Your own scripts: print a JSON array of `{ rule, path, message, severity?, line? }`. |
+| `sarif` | Any tool that writes SARIF 2.1.0, a standard format for findings: Ruff (`--output-format sarif`), Semgrep (`--sarif`), golangci-lint, ESLint (with its SARIF formatter), Fallow, Korsai (`--format sarif`) and many more. **The first choice for a new language.** |
+| `oxlint-json` | `oxlint -f json`. A tsconfig error inside the output counts as a tool failure, because it silently turns off all rules that use type information. |
+| `cargo-json` | `cargo check` or `cargo clippy` with `--message-format=json`. It skips the second report of the same warning from the test build. A compile error (an error without a rule name, or one of the compiler's own codes such as `E0308` or `E0514`) counts as a tool failure. |
+| `findings-json` | Your own scripts: print a JSON list of `{ rule, path, message, severity?, line? }`. |
 
 ### Adding a language or tool
 
-1. Prefer the tool's SARIF output. Add an entry with `"format": "sarif"` and the right `okExitCodes`. Example for Python:
+1. Use the tool's SARIF output when it has one. Add an entry with `"format": "sarif"` and the right `okExitCodes`. An example for Python:
 
    ```json
    "ruff": { "description": "Python lint", "command": ["ruff", "check", "--output-format", "sarif", "."], "format": "sarif", "okExitCodes": [0, 1] }
    ```
 
-2. Run it once with `--tools=ruff --no-baseline` and check the findings look right (paths, rules, severities).
-3. Seed one known defect and confirm it is reported as BLOCK or REVIEW as intended.
+2. Run it once with `--tools=ruff --no-baseline`, and check that the findings look right: the paths, the rules and the severities.
+3. Put one known mistake in the code on purpose, and check that it shows up as BLOCK or REVIEW, as intended.
 4. Record its baseline: `--tools=ruff --update-baseline --reason="initial baseline"`.
-5. Add rules to `policy.block` / `policy.report` where the tool's own severity does not match your intent.
+5. Add rules to `policy.block` or `policy.report` where the tool's own severity does not match what you want.
 
-Only when a tool has no SARIF or JSON output: add an adapter function in `adapters.mjs` (text in, `{ findings, failures }` out), register it in `ADAPTERS`, and add tests for a normal run, an empty run and a broken run.
+Only for a tool that has no SARIF or JSON output: add a converter function to `adapters.mjs` (it takes the text and returns `{ findings, failures }`), add it to `ADAPTERS`, and write tests for a normal run, an empty run and a broken run.
 
 ## For coding agents
 
-- Run `node scripts/quality/run.mjs --changed` after editing; it reports only what you touched. Run it without `--changed` before finishing.
-- Read the first line (status and counts) and the `next:` line. Use `--json` when you need to process findings.
-- Exit 3 means the tool did not work; do not conclude the code is clean.
-- Never run `--update-baseline` to make a run pass. Fix the finding. Accept only with a concrete `--reason`, and tell the user which entries you added.
+- Run `npm run check` (the quick level) after editing, and `npm run quality` (the standard level) before committing. When the output says `full advised`, tell the user, and run `npm run quality:full` before pushing or deploying. It takes much longer.
+- Run `node scripts/quality/run.mjs --changed` after editing; it only reports on what you touched. Run it without `--changed` before you finish.
+- Read the first line (the result and the counts) and the `next:` line. Use `--json` when you need to process the findings in a program.
+- Exit code 3 means a tool did not work. Do not conclude that the code is clean.
+- Never run `--update-baseline` just to make a run pass. Fix the finding. Accept one only with a concrete `--reason`, and tell the user which entries you added.
 
 ## Files and tests
 
-| File | Role |
+| File | What it does |
 |---|---|
-| `run.mjs` | CLI: reads the config, starts the tools, writes the baseline. The only file with I/O. |
-| `runner.mjs` | Pure logic: arguments, config validation, path rebasing, decisions, text/JSON/annotation output, help. |
-| `findings.mjs` | Pure core: matching, outcomes, expiry, building and pruning baselines. |
-| `adapters.mjs` | Tool output → findings, per format; detects tool failures. |
-| `check-ipc.mjs`, `ipc-contract.mjs` | A custom check (Tauri command names and arguments) in `findings-json` format. |
-| `*.test.ts` | Vitest tests for every pure module (`npx vitest run scripts/quality`). |
+| `run.mjs` | The command-line program for linters: reads the settings, starts the tools, writes the baseline. The only linter file that reads and writes files. |
+| `runner.mjs` | Logic only: reading the options, checking the settings, converting paths, the decisions, and the text, JSON and annotation output, and the help text. |
+| `findings.mjs` | The core logic: matching, outcomes, expiry dates, building and cleaning up baselines. |
+| `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
+| `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
+| `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |
+| `checks.mjs` | Logic only for the check levels: options, checking the settings, choosing steps (`when`, `changedArgs`), advising a full run, the text output. |
+| `report.mjs` | Writes `quality/report.html` and adds runs to the run log. `run.mjs` and `check.mjs` use it. |
+| `html-report.mjs` | Logic only for the report: comparing baselines, trimming the run log, and building the HTML with escaping and maximum lengths. |
+| `*.test.ts` | Vitest tests for every logic module (`npx vitest run scripts/quality`). |
 
 ## Relation to hk
 
-[hk](https://hk.jdx.dev/) is a full git-hook manager with a similar baseline (`hk check --update-baseline`). This runner copies hk's baseline rules: the same matching key, counts per file, a failing tool never passes or updates the baseline, and runs only rewrite entries of the tools they ran. It adds what hk's baseline file cannot store: a reason and an expiry date per entry, and the BLOCK/REVIEW/report policy. It leaves out what this repository does not need yet: git hooks, stashing, auto-fixing, caching, parallel steps and the Pkl configuration language. If those become necessary, hk can take over running the tools; the finding format and baseline concepts stay the same.
+[hk](https://hk.jdx.dev/) is a complete manager for git hooks (scripts that git runs before a commit or push), with a similar baseline (`hk check --update-baseline`). This runner copies hk's baseline rules: the same way of matching findings, a count per file, a failing tool never passes and never updates the baseline, and a run only rewrites the entries of the tools it ran. It adds two things hk's baseline file cannot store: a reason and an expiry date per entry, and the BLOCK, REVIEW and report-only policy. It leaves out what this repository does not need yet: git hooks, putting unsaved changes aside before a run, automatic fixing, caching, running steps in parallel, and hk's own settings language (Pkl). If those become necessary, hk can take over running the tools; the finding format and the baseline stay the same.

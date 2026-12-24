@@ -1,0 +1,4 @@
+#!/bin/sh
+# Quick checks on what changed, before each commit. Opt in once with: npm run hooks:install
+# People can skip it once with `git commit --no-verify`; coding agents must not.
+exec node scripts/quality/check.mjs --level=quick
