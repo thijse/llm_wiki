@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react"
 import {
-  FileText, FolderOpen, Search, Network, ClipboardCheck, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles,
+  FileText, FolderOpen, Search, Network, ClipboardCheck, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles, Activity,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
+import { useRunStore } from "@/stores/run-store"
+import { attentionCount } from "@/lib/activities"
 import { useResearchStore } from "@/stores/research-store"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
 import { useTranslation } from "react-i18next"
@@ -23,6 +25,7 @@ const NAV_ITEMS: { view: NavView; icon: typeof FileText; labelKey: string }[] = 
   { view: "sources", icon: FolderOpen, labelKey: "nav.sources" },
   { view: "search", icon: Search, labelKey: "nav.search" },
   { view: "graph", icon: Network, labelKey: "nav.graph" },
+  { view: "activity", icon: Activity, labelKey: "nav.activity" },
   { view: "lint", icon: ClipboardCheck, labelKey: "nav.lint" },
   { view: "review", icon: ClipboardList, labelKey: "nav.review" },
 ]
@@ -36,6 +39,9 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
   const activeView = useWikiStore((s) => s.activeView)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const pendingCount = useReviewStore((s) => s.items.filter((i) => !i.resolved).length)
+  const projectPath = useWikiStore((s) => s.project?.path)
+  const activityAttention = useRunStore((s) => (projectPath ? attentionCount(s.runs, projectPath, s.seenAt) : 0))
+  const activityRunning = useRunStore((s) => s.runs.some((r) => r.state === "running"))
   const researchPanelOpen = useResearchStore((s) => s.panelOpen)
   const researchActiveCount = useResearchStore((s) => s.tasks.filter((t) => t.status !== "done" && t.status !== "error").length)
   const toggleResearchPanel = useResearchStore((s) => s.setPanelOpen)
@@ -99,6 +105,14 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
                   <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
                     {pendingCount > 99 ? "99+" : pendingCount}
                   </span>
+                )}
+                {view === "activity" && activityAttention > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
+                    {activityAttention}
+                  </span>
+                )}
+                {view === "activity" && activityAttention === 0 && activityRunning && (
+                  <span className="absolute right-1 top-1 h-2 w-2 animate-pulse rounded-full bg-blue-500" />
                 )}
               </TooltipTrigger>
               <TooltipContent side="right">

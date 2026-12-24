@@ -22,6 +22,7 @@
     "sources": "原始资料",
     "search": "搜索",
     "graph": "关系图",
+    "activity": "活动",
     "lint": "检查",
     "review": "待审阅",
     "skills": "Skills",
@@ -1092,6 +1093,58 @@
     "pdfLoading": "正在加载 PDF...",
     "pdfLoadError": "无法渲染此 PDF。你可以重试或使用系统应用打开。",
     "pdfTooLarge": "此 PDF 文件过大，无法在应用内预览。请使用系统应用打开。"
+  },
+  "activityPage": {
+    "title": "活动",
+    "subtitle": "应用在后台做的工作：现在在做什么，以及之前做了什么。",
+    "noProject": "打开一个项目以查看其活动。",
+    "never": "从未",
+    "noRuns": "尚未运行。",
+    "noLog": "本次运行没有记录详细信息。",
+    "lastRun": "上次运行 {{date}}",
+    "workingSince": "自 {{time}} 起运行中",
+    "progress": "{{done}} / {{total}}",
+    "duration": "用时 {{duration}}",
+    "trigger": "启动方式：{{trigger}}",
+    "runNow": "立即运行",
+    "stop": "停止",
+    "settings": "设置",
+    "earlierRuns": "更早的运行",
+    "otherProjects": "其他项目中的工作",
+    "state": {
+      "running": "运行中",
+      "done": "已完成",
+      "failed": "失败",
+      "stopped": "已停止",
+      "interrupted": "已中断（运行期间应用或后台程序停止了）"
+    },
+    "stats": {
+      "pages": "写入的页面",
+      "files": "检查的文件",
+      "queued": "排队等待处理",
+      "kept": "已保留，等待你确认",
+      "warnings": "警告",
+      "info": "提示",
+      "groups": "找到的组"
+    },
+    "activities": {
+      "ingest": {
+        "name": "处理来源",
+        "description": "读取新的和修改过的来源，并据此编写或更新 wiki 页面。"
+      },
+      "scheduled-import": {
+        "name": "监视文件夹",
+        "description": "定时检查 wiki 之外的一个文件夹，并把新的或修改过的文件复制进来作为来源。"
+      },
+      "lint": {
+        "name": "检查",
+        "description": "查找失效链接和没有任何页面链接到的页面。结果在检查页面中。"
+      },
+      "duplicate-scan": {
+        "name": "重复项扫描",
+        "description": "查找用不同名称描述同一事物的页面。请在设置的维护部分启动。"
+      }
+    }
   },
   "activity": {
     "processing": "处理中：{{title}}",

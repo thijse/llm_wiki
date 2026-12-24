@@ -22,6 +22,7 @@
     "sources": "Sources",
     "search": "Search",
     "graph": "Graph",
+    "activity": "Activity",
     "lint": "Lint",
     "review": "Review",
     "skills": "Skills",
@@ -1092,6 +1093,58 @@
     "pdfLoading": "Loading PDF...",
     "pdfLoadError": "The PDF could not be rendered. You can retry or open it with the system app.",
     "pdfTooLarge": "This PDF is too large for the in-app preview. Open it with the system app."
+  },
+  "activityPage": {
+    "title": "Activity",
+    "subtitle": "Work the app does in the background, what it is doing now, and what it did before.",
+    "noProject": "Open a project to see its activity.",
+    "never": "never",
+    "noRuns": "Has not run yet.",
+    "noLog": "No details were recorded for this run.",
+    "lastRun": "Last run {{date}}",
+    "workingSince": "Working since {{time}}",
+    "progress": "{{done}} of {{total}}",
+    "duration": "Took {{duration}}",
+    "trigger": "Started by: {{trigger}}",
+    "runNow": "Run now",
+    "stop": "Stop",
+    "settings": "Settings",
+    "earlierRuns": "Earlier runs",
+    "otherProjects": "Working in other projects",
+    "state": {
+      "running": "Working",
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped",
+      "interrupted": "Interrupted (the app or the background program stopped during the run)"
+    },
+    "stats": {
+      "pages": "Pages written",
+      "files": "Files checked",
+      "queued": "Queued for processing",
+      "kept": "Kept, waiting for you",
+      "warnings": "Warnings",
+      "info": "Notes",
+      "groups": "Groups found"
+    },
+    "activities": {
+      "ingest": {
+        "name": "Processing sources",
+        "description": "Reads new and changed sources and writes or updates wiki pages from them."
+      },
+      "scheduled-import": {
+        "name": "Watched folder",
+        "description": "Checks a folder outside the wiki on a timer and copies new or changed files in as sources."
+      },
+      "lint": {
+        "name": "Lint",
+        "description": "Looks for broken links and pages that nothing links to. The findings are on the Lint page."
+      },
+      "duplicate-scan": {
+        "name": "Duplicate scan",
+        "description": "Looks for pages about the same thing under different names. Start it in Settings, Maintenance."
+      }
+    }
   },
   "activity": {
     "processing": "Processing: {{title}}",

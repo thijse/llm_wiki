@@ -22,6 +22,7 @@
     "sources": "Fonti",
     "search": "Ricerca",
     "graph": "Grafo",
+    "activity": "Attività",
     "lint": "Lint",
     "review": "Revisione",
     "skills": "Skill",
@@ -1092,6 +1093,58 @@
     "pdfLoading": "Caricamento del PDF...",
     "pdfLoadError": "Impossibile visualizzare il PDF. Puoi riprovare oppure aprirlo con l'app di sistema.",
     "pdfTooLarge": "Questo PDF è troppo grande per l'anteprima integrata. Aprilo con l'app di sistema."
+  },
+  "activityPage": {
+    "title": "Attività",
+    "subtitle": "Il lavoro che l'app svolge in background, cosa sta facendo ora e cosa ha fatto prima.",
+    "noProject": "Apri un progetto per vederne l'attività.",
+    "never": "mai",
+    "noRuns": "Non è ancora stato eseguito.",
+    "noLog": "Per questa esecuzione non sono stati registrati dettagli.",
+    "lastRun": "Ultima esecuzione {{date}}",
+    "workingSince": "In corso dalle {{time}}",
+    "progress": "{{done}} di {{total}}",
+    "duration": "Durata {{duration}}",
+    "trigger": "Avviato da: {{trigger}}",
+    "runNow": "Esegui ora",
+    "stop": "Ferma",
+    "settings": "Impostazioni",
+    "earlierRuns": "Esecuzioni precedenti",
+    "otherProjects": "In corso in altri progetti",
+    "state": {
+      "running": "In corso",
+      "done": "Completato",
+      "failed": "Non riuscito",
+      "stopped": "Fermato",
+      "interrupted": "Interrotto (l'app o il programma in background si è fermato durante l'esecuzione)"
+    },
+    "stats": {
+      "pages": "Pagine scritte",
+      "files": "File controllati",
+      "queued": "In coda per l'elaborazione",
+      "kept": "Conservati, in attesa di te",
+      "warnings": "Avvisi",
+      "info": "Note",
+      "groups": "Gruppi trovati"
+    },
+    "activities": {
+      "ingest": {
+        "name": "Elaborazione delle fonti",
+        "description": "Legge le fonti nuove e modificate e da esse scrive o aggiorna le pagine wiki."
+      },
+      "scheduled-import": {
+        "name": "Cartella monitorata",
+        "description": "Controlla a intervalli una cartella fuori dalla wiki e copia i file nuovi o modificati come fonti."
+      },
+      "lint": {
+        "name": "Lint",
+        "description": "Cerca collegamenti interrotti e pagine a cui nulla rimanda. I risultati sono nella pagina Lint."
+      },
+      "duplicate-scan": {
+        "name": "Ricerca duplicati",
+        "description": "Cerca pagine sullo stesso argomento con nomi diversi. Avviala in Impostazioni, Manutenzione."
+      }
+    }
   },
   "activity": {
     "processing": "Elaborazione: {{title}}",

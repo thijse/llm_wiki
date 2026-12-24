@@ -1,0 +1,280 @@
+import { useEffect, useState } from "react"
+import { useTranslation } from "react-i18next"
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CircleDashed,
+  CircleSlash,
+  Loader2,
+  Play,
+  Square,
+  XCircle,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  ACTIVITY_IDS,
+  durationMs,
+  formatDuration,
+  otherProjectRuns,
+  progressShare,
+  projectLabel,
+  resolveRefPath,
+  summarizeActivity,
+  type ActivityId,
+  type ActivitySummary,
+} from "@/lib/activities"
+import type { RunRecord, RunRef } from "@/lib/runs"
+import { canStopRun, stopRun } from "@/lib/window-runs"
+import { useRunStore } from "@/stores/run-store"
+import { useWikiStore } from "@/stores/wiki-store"
+
+function StatusIcon({ summary }: { summary: ActivitySummary }) {
+  const base = "h-5 w-5 shrink-0"
+  if (summary.running) return <Loader2 className={`${base} animate-spin text-blue-500`} />
+  if (summary.attention === "needs-you") return <AlertCircle className={`${base} text-amber-500`} />
+  switch (summary.latest?.state) {
+    case "done":
+      return <CheckCircle2 className={`${base} text-emerald-500`} />
+    case "failed":
+      return <XCircle className={`${base} text-red-500`} />
+    case "interrupted":
+      return <AlertTriangle className={`${base} text-amber-500`} />
+    case "stopped":
+      return <CircleSlash className={`${base} text-muted-foreground`} />
+    default:
+      return <CircleDashed className={`${base} text-muted-foreground`} />
+  }
+}
+
+function ProgressBar({ run }: { run: RunRecord }) {
+  const share = progressShare(run.progress)
+  return (
+    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      {share === null ? (
+        <div className="h-full w-1/3 animate-pulse rounded-full bg-blue-500/60" />
+      ) : (
+        <div className="h-full rounded-full bg-blue-500 transition-all" style={{ width: `${Math.round(share * 100)}%` }} />
+      )}
+    </div>
+  )
+}
+
+function RefLink({ projectPath, refItem }: { projectPath: string; refItem: RunRef }) {
+  const openPathInPreview = useWikiStore((s) => s.openPathInPreview)
+  const name = refItem.label ?? refItem.path.split("/").pop() ?? refItem.path
+  return (
+    <button
+      type="button"
+      className="text-primary underline-offset-2 hover:underline"
+      title={refItem.path}
+      onClick={() => openPathInPreview(resolveRefPath(projectPath, refItem.path))}
+    >
+      {name}
+    </button>
+  )
+}
+
+function RunLog({ run }: { run: RunRecord }) {
+  const { t } = useTranslation()
+  if (run.log.length === 0) return <p className="text-xs text-muted-foreground">{t("activityPage.noLog")}</p>
+  return (
+    <ul className="space-y-1 text-xs">
+      {run.log.map((line, index) => (
+        <li key={`${line.at}-${index}`} className={line.level === "warn" ? "text-amber-600 dark:text-amber-400" : line.level === "error" ? "text-red-600" : ""}>
+          <span className="mr-2 text-muted-foreground">{new Date(line.at).toLocaleTimeString()}</span>
+          {line.text}
+          {line.refs && line.refs.length > 0 && (
+            <span className="ml-1 inline-flex flex-wrap gap-x-2">
+              {line.refs.map((refItem) => (
+                <RefLink key={refItem.path} projectPath={run.projectPath} refItem={refItem} />
+              ))}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+interface CardProps {
+  activity: ActivityId
+  summary: ActivitySummary
+  onRunNow?: () => void
+  runNowDisabled?: boolean
+  onOpenSettings?: () => void
+}
+
+function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings }: CardProps) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const { latest, running } = summary
+  const lastRun = latest ? new Date(latest.endedAt ?? latest.startedAt).toLocaleString() : t("activityPage.never")
+  const statusLine = running
+    ? [running.step, running.progress?.total ? t("activityPage.progress", { done: running.progress.done, total: running.progress.total }) : undefined]
+        .filter(Boolean)
+        .join(" · ")
+    : latest
+      ? latest.step ?? t(`activityPage.state.${latest.state}`)
+      : t("activityPage.noRuns")
+
+  return (
+    <div className="rounded-lg border bg-card">
+      <button type="button" className="flex w-full items-start gap-3 p-3 text-left" onClick={() => setOpen(!open)}>
+        <StatusIcon summary={summary} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-medium">{t(`activityPage.activities.${activity}.name`)}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {running ? t("activityPage.workingSince", { time: new Date(running.startedAt).toLocaleTimeString() }) : t("activityPage.lastRun", { date: lastRun })}
+            </span>
+          </div>
+          <p className="text-sm text-muted-foreground">{t(`activityPage.activities.${activity}.description`)}</p>
+          <p className="mt-1 truncate text-sm">{statusLine}</p>
+          {running && <ProgressBar run={running} />}
+          {!running && latest?.needsAttention && <p className="mt-1 text-sm text-amber-600 dark:text-amber-400">{latest.needsAttention}</p>}
+          {!running && latest?.error && <p className="mt-1 truncate text-sm text-red-600" title={latest.error}>{latest.error}</p>}
+        </div>
+        {open ? <ChevronUp className="h-5 w-5 shrink-0 text-muted-foreground" /> : <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground" />}
+      </button>
+      {open && (
+        <div className="space-y-3 border-t p-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {latest && (
+              <>
+                <span className="rounded bg-muted px-2 py-0.5">{t(`activityPage.state.${latest.state}`)}</span>
+                <span className="rounded bg-muted px-2 py-0.5">{t("activityPage.duration", { duration: formatDuration(durationMs(latest)) })}</span>
+                {latest.trigger && <span className="rounded bg-muted px-2 py-0.5">{t("activityPage.trigger", { trigger: latest.trigger })}</span>}
+                {Object.entries(latest.stats ?? {}).map(([name, value]) => (
+                  <span key={name} className="rounded bg-muted px-2 py-0.5">
+                    {t(`activityPage.stats.${name}`, { defaultValue: name })}: {value}
+                  </span>
+                ))}
+              </>
+            )}
+            <span className="flex-1" />
+            {running && canStopRun(running.id) && (
+              <Button size="sm" variant="outline" onClick={() => stopRun(running.id)}>
+                <Square className="mr-1 h-3.5 w-3.5" />
+                {t("activityPage.stop")}
+              </Button>
+            )}
+            {onRunNow && !running && (
+              <Button size="sm" onClick={onRunNow} disabled={runNowDisabled}>
+                <Play className="mr-1 h-3.5 w-3.5" />
+                {t("activityPage.runNow")}
+              </Button>
+            )}
+            {onOpenSettings && (
+              <Button size="sm" variant="ghost" onClick={onOpenSettings}>
+                {t("activityPage.settings")}
+              </Button>
+            )}
+          </div>
+          {latest && <RunLog run={latest} />}
+          {summary.earlier.length > 0 && (
+            <div>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">{t("activityPage.earlierRuns")}</p>
+              <ul className="space-y-0.5 text-xs text-muted-foreground">
+                {summary.earlier.slice(0, 10).map((run) => (
+                  <li key={run.id}>
+                    {new Date(run.startedAt).toLocaleString()} · {t(`activityPage.state.${run.state}`)} · {formatDuration(durationMs(run))}
+                    {run.step ? ` · ${run.step}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ActivityView() {
+  const project = useWikiStore((s) => s.project)
+  const setActiveView = useWikiStore((s) => s.setActiveView)
+  const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
+  const runs = useRunStore((s) => s.runs)
+  const markSeen = useRunStore((s) => s.markSeen)
+
+  useEffect(() => {
+    markSeen()
+  }, [markSeen, runs])
+
+  if (!project) return <ActivityPageContent runs={runs} />
+
+  const openSettings = () => setActiveView("settings")
+  const runLint = () => {
+    import("@/lib/lint-run")
+      .then(({ runLintPass }) => runLintPass(project.path))
+      .catch((err: unknown) => console.error("[Activity] Lint failed:", err))
+  }
+  const scanWatchedFolder = () => {
+    import("@/lib/scheduled-import")
+      .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path))
+      .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
+  }
+  const actions: CardActions = {
+    ingest: { onOpenSettings: () => setActiveView("sources") },
+    "scheduled-import": {
+      onRunNow: scanWatchedFolder,
+      runNowDisabled: !scheduledImportConfig.enabled || !scheduledImportConfig.path,
+      onOpenSettings: openSettings,
+    },
+    lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint") },
+    "duplicate-scan": { onOpenSettings: openSettings },
+  }
+  return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} />
+}
+
+type CardActions = Partial<Record<ActivityId, Omit<CardProps, "activity" | "summary">>>
+
+export function ActivityPageContent({
+  projectPath,
+  runs,
+  actions = {},
+}: {
+  projectPath?: string
+  runs: RunRecord[]
+  actions?: CardActions
+}) {
+  const { t } = useTranslation()
+  if (!projectPath) {
+    return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t("activityPage.noProject")}</div>
+  }
+  const elsewhere = otherProjectRuns(runs, projectPath)
+
+  return (
+    <div className="h-full overflow-y-auto px-6 py-5">
+      <div className="mx-auto max-w-3xl space-y-3">
+        <div>
+          <h2 className="text-lg font-semibold">{t("activityPage.title")}</h2>
+          <p className="text-sm text-muted-foreground">{t("activityPage.subtitle")}</p>
+        </div>
+        {ACTIVITY_IDS.map((activity) => (
+          <ActivityCard key={activity} activity={activity} summary={summarizeActivity(runs, activity, projectPath)} {...actions[activity]} />
+        ))}
+        {elsewhere.length > 0 && (
+          <div className="rounded-lg border p-3">
+            <p className="mb-1 text-sm font-medium">{t("activityPage.otherProjects")}</p>
+            <ul className="space-y-1 text-sm">
+              {elsewhere.map((run) => (
+                <li key={run.id} className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                  <span className="font-medium">{projectLabel(run.projectPath)}</span>
+                  <span className="text-muted-foreground">
+                    {t(`activityPage.activities.${run.activity}.name`, { defaultValue: run.activity })}
+                    {run.step ? ` · ${run.step}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

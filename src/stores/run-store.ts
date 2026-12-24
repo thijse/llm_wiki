@@ -4,6 +4,9 @@ import { applyRunOp, sameProject, trimRuns, type RunOp, type RunRecord } from "@
 interface RunStoreState {
   /** The runs the window knows about, for any project. */
   runs: RunRecord[]
+  /** When the Activity page was last looked at; newer problems count on its side bar icon. */
+  seenAt: number
+  markSeen: () => void
   upsert: (run: RunRecord) => void
   apply: (op: RunOp) => void
   /** Replaces the runs of one project, for example after it was opened. */
@@ -12,6 +15,8 @@ interface RunStoreState {
 
 export const useRunStore = create<RunStoreState>((set) => ({
   runs: [],
+  seenAt: 0,
+  markSeen: () => set({ seenAt: Date.now() }),
   upsert: (run) =>
     set((state) => {
       const index = state.runs.findIndex((r) => r.id === run.id)
