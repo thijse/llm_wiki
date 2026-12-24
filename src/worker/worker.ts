@@ -37,7 +37,12 @@ export function runWorker(io: WorkerIo): RpcPeer {
         `Protocol version mismatch: the app speaks ${String(protocolVersion)}, this worker speaks ${PROTOCOL_VERSION}`,
       )
     }
-    return { protocolVersion: PROTOCOL_VERSION, workerVersion: __APP_VERSION__, services: ["ingest"] }
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      workerVersion: __APP_VERSION__,
+      nodeVersion: process.version,
+      services: ["ingest"],
+    }
   })
   peer.onNotification("settings.update", (params) => {
     // Trusted: the snapshot comes from the app window's own stores, relayed by the Rust core.

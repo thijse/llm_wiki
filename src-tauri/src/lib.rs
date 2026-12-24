@@ -8,6 +8,7 @@ mod proxy;
 mod server_bind;
 mod tray;
 mod types;
+mod worker;
 
 use panic_guard::run_guarded;
 use serde::{Deserialize, Serialize};
@@ -648,6 +649,11 @@ macro_rules! app_invoke_handler {
             commands::file_sync::ignore_file_change_task,
             set_proxy_env,
             set_close_behavior,
+            worker::worker_status,
+            worker::worker_call,
+            worker::worker_notify,
+            worker::worker_events_since,
+            worker::worker_restart,
         ]
     };
 }
@@ -707,6 +713,14 @@ pub fn run() {
             app.manage(agent::cancel::AgentCancellationRegistry::default());
             app.manage(CloseBehaviorState(Mutex::new("minimize".to_string())));
             app.manage(TrayAvailabilityState(Mutex::new(false)));
+            let worker_enabled = app
+                .path()
+                .app_data_dir()
+                .map(|dir| worker::enabled_from_settings(&dir.join("app-state.json")))
+                .unwrap_or(false);
+            let supervisor = worker::WorkerSupervisor::new(worker_enabled);
+            app.manage(supervisor.clone());
+            supervisor.start(app.handle().clone());
             // Start the API before optional desktop integrations so the
             // backend is reachable if tray setup or another integration fails.
             clip_server::start_clip_server(app.handle().clone());
@@ -779,6 +793,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(supervisor) = app.try_state::<worker::WorkerSupervisor>() {
+                    supervisor.shutdown_blocking();
+                }
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
                 has_visible_windows,

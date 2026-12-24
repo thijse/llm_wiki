@@ -72,6 +72,10 @@ epub = "2.1.5"
 mobi = "0.8"
 html2text = { version = "0.17.1", default-features = false, features = ["xml"] }
 
+[target.'cfg(windows)'.dependencies]
+# Job Object for the background worker (already in the lockfile through Tauri).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 tauri = { version = "2", features = ["test"] }

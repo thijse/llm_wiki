@@ -2,6 +2,14 @@
 import "./console-to-stderr"
 import { runWorker } from "./worker"
 
+// fetch with --use-system-ca and --use-env-proxy, and node:sqlite later, need Node 22.
+const MIN_NODE_MAJOR = 22
+const major = Number(process.versions.node.split(".")[0])
+if (major < MIN_NODE_MAJOR) {
+  console.error(`[worker] Node ${process.version} is too old; the background worker needs Node ${MIN_NODE_MAJOR} or newer`)
+  process.exit(3)
+}
+
 process.stdin.setEncoding("utf8")
 process.on("unhandledRejection", (reason) => {
   console.error("[worker] unhandled rejection:", reason)

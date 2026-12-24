@@ -3129,14 +3129,40 @@ fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
     Some(err(status, message))
 }
 
-/// The ingest queue lives in the desktop UI, so the request is forwarded as a
-/// Tauri event and answered through the `ingest_api_response` command.
+/// With the background worker turned on, the worker owns the ingest queue and answers directly.
+/// Otherwise the queue lives in the desktop UI, so the request is forwarded as a Tauri event and
+/// answered through the `ingest_api_response` command.
 fn handle_ingest_control(app: &AppHandle, project_id: &str, action: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
+    if let Some(supervisor) = app.try_state::<crate::worker::WorkerSupervisor>() {
+        if supervisor.status().enabled {
+            if !supervisor.is_ready() {
+                return err(503, "The background worker is not ready; try again shortly");
+            }
+            let params = json!({ "action": action, "projectId": project.id });
+            let call = supervisor.request("ingest.control", params, INGEST_API_TIMEOUT);
+            return match tauri::async_runtime::block_on(call) {
+                Ok(result) => match ingest_api_error(&result) {
+                    Some(error) => error,
+                    None => ok(
+                        json!({ "ok": true, "action": action, "projectId": project.id, "result": result }),
+                    ),
+                },
+                Err(message) => err(504, message),
+            };
+        }
+    }
+    handle_ingest_control_in_ui(app, &project, action)
+}
 
+fn handle_ingest_control_in_ui(
+    app: &AppHandle,
+    project: &ProjectEntry,
+    action: &str,
+) -> ApiResponse {
     let request_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel::<Value>();
     match ingest_api_pending().lock() {
