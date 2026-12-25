@@ -108,6 +108,14 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/clip-watcher.ts"])).toEqual([])
   })
 
+  it("keeps the review sweep ready to run in the worker", () => {
+    expect(findViolations(["src/lib/sweep-reviews.ts"])).toEqual([])
+  })
+
+  it("keeps the mail import ready to run in the worker", () => {
+    expect(findViolations(["src/lib/mail/mail-import.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })
