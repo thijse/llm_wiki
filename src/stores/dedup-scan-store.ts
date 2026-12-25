@@ -20,7 +20,7 @@ interface DedupScanState {
   setGroups: (update: (groups: GroupUiEntry[]) => GroupUiEntry[]) => void
 }
 
-/** The latest duplicate scan, shared by Settings, Maintenance and the Activity page. */
+/** The latest duplicate scan, shared by the Review page's Duplicates tab and the Activity page. */
 export const useDedupScanStore = create<DedupScanState>((set) => ({
   projectPath: null,
   scanning: false,

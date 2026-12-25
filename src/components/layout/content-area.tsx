@@ -57,6 +57,7 @@ function ActiveContent({
       return null
     case "review":
     case "lint":
+    case "duplicates":
       return <ReviewPage />
     case "activity":
       return <ActivityView />

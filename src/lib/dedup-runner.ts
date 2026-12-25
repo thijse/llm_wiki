@@ -224,7 +224,7 @@ export async function runDuplicateDetection(
     runs().update(run, { stats: { groups: groups.length } })
     runs().finish(run, {
       state: "done",
-      step: groups.length === 0 ? "No duplicates found" : `${groups.length} group(s) of possible duplicates; see Settings, Maintenance`,
+      step: groups.length === 0 ? "No duplicates found" : `${groups.length} group(s) of possible duplicates; see Review, Duplicates`,
     })
     return groups
   } catch (err) {

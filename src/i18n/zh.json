@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} 个问题"
   },
   "review": {
-    "tabs": { "items": "待审阅 ({{count}})", "lint": "检查结果 ({{count}})" },
+    "tabs": { "items": "待审阅 ({{count}})", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
     "title": "待审阅",
     "clearResolved": "清除已解决",
     "refresh": "刷新",
@@ -976,6 +976,8 @@
           "confirm": "确定清空此项目的全部回滚快照吗？当前项目文件不会被删除。"
         },
         "dedup": {
+          "movedToReview": "查找和合并重复页面现在在待审阅页面的“重复项”标签中。",
+          "openReview": "打开重复项",
           "title": "检测重复实体 / 概念",
           "description": "让 LLM 扫描全部 entity / concept 页面，把可能指向同一主题但用了不同名字的页面分组（中英对照、单复数、缩写与全称等）。每一组都需要你确认后才会合并。合并任务会进入串行队列依次执行，避免交叉引用被并发改写覆盖。",
           "scanButton": "扫描重复项",
@@ -1151,7 +1153,7 @@
       },
       "duplicate-scan": {
         "name": "重复项扫描",
-        "description": "查找用不同名称描述同一事物的页面。找到的组以及合并操作在设置的维护部分。"
+        "description": "查找用不同名称描述同一事物的页面。找到的组以及合并操作在待审阅页面的“重复项”标签中。"
       }
     }
   },

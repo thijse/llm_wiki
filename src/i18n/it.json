@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} problemi"
   },
   "review": {
-    "tabs": { "items": "Da revisionare ({{count}})", "lint": "Risultati del lint ({{count}})" },
+    "tabs": { "items": "Da revisionare ({{count}})", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
     "title": "Revisione",
     "clearResolved": "Rimuovi i risolti",
     "refresh": "Aggiorna",
@@ -976,6 +976,8 @@
           "confirm": "Cancellare tutti gli snapshot di rollback di questo progetto? I file attuali del progetto non verranno eliminati."
         },
         "dedup": {
+          "movedToReview": "La ricerca e l'unione delle pagine duplicate ora si trovano nella pagina Revisione, nella scheda Duplicati.",
+          "openReview": "Apri Duplicati",
           "title": "Individua entità / concetti duplicati",
           "description": "Chiede all'LLM di analizzare tutte le pagine di entità / concetti e di raggruppare quelle che probabilmente si riferiscono allo stesso argomento con nomi diversi (lingue diverse, plurale o singolare, sigla o forma estesa). Confermi ogni gruppo prima dell'unione. Le unioni vengono messe in coda ed eseguite una alla volta, così i riferimenti incrociati restano coerenti.",
           "scanButton": "Cerca duplicati",
@@ -1151,7 +1153,7 @@
       },
       "duplicate-scan": {
         "name": "Ricerca duplicati",
-        "description": "Cerca pagine sullo stesso argomento con nomi diversi. I gruppi trovati e la loro unione sono in Impostazioni, Manutenzione."
+        "description": "Cerca pagine sullo stesso argomento con nomi diversi. I gruppi trovati e la loro unione sono nella pagina Revisione, nella scheda Duplicati."
       }
     }
   },

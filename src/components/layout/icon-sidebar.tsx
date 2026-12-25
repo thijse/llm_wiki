@@ -94,7 +94,7 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
               <TooltipTrigger
                 onClick={() => setActiveView(view)}
                 className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
-                  activeView === view || (view === "review" && activeView === "lint")
+                  activeView === view || (view === "review" && (activeView === "lint" || activeView === "duplicates"))
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
                 }`}

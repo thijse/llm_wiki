@@ -274,7 +274,8 @@ export function ActivityView() {
       onRunNow: scanDuplicates,
       runNowDisabled: !hasUsableLlm(llmConfig),
       runNowHintKey: "activityPage.needsModel",
-      onOpenSettings: openSettings,
+      onOpenSettings: () => setActiveView("duplicates"),
+      openLabelKey: "activityPage.openFindings",
     },
   }
   return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} />
