@@ -111,6 +111,17 @@ describe("applyWorkerEvent", () => {
     expect(getQueue()).toEqual([task])
   })
 
+  it("leaves the review sweep to the worker when the worker's queue drains", async () => {
+    useWikiStore.setState({ project: { id: "p1", name: "P", path: "C:/Wiki/P" } })
+    const review = { id: "x", type: "missing-page", title: "Missing page: Foo", description: "", options: [], resolved: false, createdAt: 1 }
+    useReviewStore.setState({ items: [review] as never })
+    fsMocks.listDirectory.mockResolvedValue([{ name: "foo.md", path: "C:/Wiki/P/wiki/foo.md", is_dir: false }] as never)
+    applyWorkerEvent({ id: 12, topic: "ingest.drained", payload: { projectPath: "C:/Wiki/P" } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fsMocks.listDirectory).not.toHaveBeenCalled()
+    expect(useReviewStore.getState().items[0].resolved).toBe(false)
+  })
+
   it("shows the worker's file watcher status in the window", () => {
     const change = { id: "c1", projectId: "p1", path: "raw/sources/a.md", kind: "created" }
     applyWorkerEvent({ id: 7, topic: "fileSync.state", payload: { running: true, lastError: null } })

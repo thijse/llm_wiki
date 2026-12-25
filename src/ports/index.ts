@@ -6,7 +6,7 @@
 import type { ActivityItem } from "@/stores/activity-store"
 import type { ChatState } from "@/stores/chat-store"
 import type { WikiState } from "@/stores/wiki-store"
-import type { ReviewOp } from "@/lib/review-items"
+import type { ReviewItem, ReviewOp } from "@/lib/review-items"
 import type { RunFinish, RunLogLine, RunStart, RunUpdate } from "@/lib/runs"
 import type { FileChangeTask } from "@/commands/file-sync"
 
@@ -41,6 +41,8 @@ export type { NewReviewItem } from "@/lib/review-items"
 export interface ReviewsPort {
   /** Changes the review list of `projectPath`, whether or not it is the open project. */
   apply(projectPath: string, ops: ReviewOp[]): Promise<void>
+  /** The current review list of `projectPath`. */
+  list(projectPath: string): Promise<ReviewItem[]>
 }
 
 /** What change detection tells the window about the open project's file watcher. */

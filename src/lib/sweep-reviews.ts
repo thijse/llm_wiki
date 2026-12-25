@@ -11,9 +11,8 @@
  */
 
 import { listDirectory, readFile } from "@/commands/fs"
-import { useReviewStore, type ReviewItem } from "@/stores/review-store"
-import { useActivityStore } from "@/stores/activity-store"
-import { useWikiStore } from "@/stores/wiki-store"
+import type { ReviewItem } from "@/lib/review-items"
+import { activity, reviews, settings } from "@/ports"
 import { streamChat } from "@/lib/llm-client"
 import type { FileNode } from "@/types/wiki"
 import { normalizePath } from "@/lib/path-utils"
@@ -325,7 +324,7 @@ async function llmJudgeReviews(
  * the new project's reviews if we kept going.
  */
 function matchesCurrentProject(projectPath: string): boolean {
-  const current = useWikiStore.getState().project?.path
+  const current = settings().project?.path
   if (!current) return false
   return normalizePath(current) === normalizePath(projectPath)
 }
@@ -346,8 +345,7 @@ export async function sweepResolvedReviews(
   if (signal?.aborted) return 0
   if (!matchesCurrentProject(projectPath)) return 0
 
-  const store = useReviewStore.getState()
-  const pending = store.items.filter((i) => !i.resolved)
+  const pending = (await reviews().list(projectPath)).filter((i) => !i.resolved)
 
   if (pending.length === 0) return 0
 
@@ -357,22 +355,23 @@ export async function sweepResolvedReviews(
   // were reading the wiki directory.
   if (signal?.aborted || !matchesCurrentProject(projectPath)) return 0
 
-  let ruleResolved = 0
+  const resolve = (ids: string[], action: string) =>
+    ids.length > 0 ? reviews().apply(projectPath, [{ kind: "resolve", ids, action }]) : Promise.resolve()
+  const ruleResolvedIds: string[] = []
   const stillPending: ReviewItem[] = []
 
   // Stage 1: rule-based matching
   for (const item of pending) {
     // Bail mid-loop on project switch / abort — applying rules to new
     // project's reviews with old project's wiki index would corrupt state.
-    if (signal?.aborted || !matchesCurrentProject(projectPath)) return ruleResolved
+    if (signal?.aborted || !matchesCurrentProject(projectPath)) return 0
 
     let resolvedByRule = false
 
     if (item.type === "missing-page") {
       const names = extractCandidateNames(item)
       if (names.length > 0 && names.some((n) => pageExists(n, index))) {
-        store.resolveItem(item.id, "auto-resolved")
-        ruleResolved++
+        ruleResolvedIds.push(item.id)
         resolvedByRule = true
       }
     } else if (item.type === "duplicate") {
@@ -385,8 +384,7 @@ export async function sweepResolvedReviews(
           return base ? index.byId.has(base) : false
         })
         if (!allStillExist) {
-          store.resolveItem(item.id, "auto-resolved")
-          ruleResolved++
+          ruleResolvedIds.push(item.id)
           resolvedByRule = true
         }
       }
@@ -396,16 +394,17 @@ export async function sweepResolvedReviews(
       stillPending.push(item)
     }
   }
+  await resolve(ruleResolvedIds, "auto-resolved")
+  const ruleResolved = ruleResolvedIds.length
 
   // Stage 2: LLM semantic judgment on what's left
   let llmResolved = 0
-  const activity = useActivityStore.getState()
   let activityId: string | null = null
 
   if (stillPending.length > 0 && !signal?.aborted && matchesCurrentProject(projectPath)) {
     // Surface a running indicator so a multi-second LLM judgment doesn't
     // feel like the app froze.
-    activityId = activity.addItem({
+    activityId = activity().addItem({
       type: "query",
       title: "Review cleanup",
       status: "running",
@@ -418,13 +417,11 @@ export async function sweepResolvedReviews(
       // Final guard: do not write results if the user switched projects
       // or aborted between the LLM call starting and finishing.
       if (!signal?.aborted && matchesCurrentProject(projectPath)) {
-        for (const id of resolvedIds) {
-          store.resolveItem(id, "llm-judged")
-          llmResolved++
-        }
+        await resolve([...resolvedIds], "llm-judged")
+        llmResolved = resolvedIds.size
       }
     } catch (err) {
-      activity.updateItem(activityId, {
+      activity().updateItem(activityId, {
         status: "error",
         detail: `Review cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
       })
@@ -441,13 +438,13 @@ export async function sweepResolvedReviews(
     : "No stale review items to clean up"
 
   if (activityId !== null) {
-    activity.updateItem(activityId, {
+    activity().updateItem(activityId, {
       status: signal?.aborted ? "error" : "done",
       detail: signal?.aborted ? "Review cleanup cancelled" : detail,
     })
   } else if (total > 0) {
     // Rule-only path: no in-progress indicator was shown, add a done item.
-    activity.addItem({
+    activity().addItem({
       type: "query",
       title: "Review cleanup",
       status: "done",

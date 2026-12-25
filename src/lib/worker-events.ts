@@ -82,11 +82,7 @@ export function applyWorkerEvent(event: WorkerEvent): void {
       }
       break
     case "ingest.drained":
-      if (isCurrentProject(payload.projectPath)) {
-        workspace()
-          .queueDrained(payload.projectPath, new AbortController().signal)
-          .catch((err: unknown) => console.warn("[Worker] Review sweep failed:", err))
-      }
+      // The worker cleans up the review list itself; nothing to do here.
       break
     default:
       console.warn(`[Worker] Unknown event topic: ${event.topic}`)

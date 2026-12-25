@@ -63,6 +63,12 @@ export function installScreenPorts(): void {
         const result = applyReviewOps(await loadReviewItems(projectPath), ops)
         if (result.changed) await saveReviewItems(projectPath, result.items)
       },
+      async list(projectPath) {
+        const active = useWikiStore.getState().project
+        if (active && pathKey(active.path) === pathKey(projectPath)) return useReviewStore.getState().items
+        const { loadReviewItems } = await import("@/lib/persist")
+        return loadReviewItems(projectPath)
+      },
     },
     runs: runsPortFrom(applyRunOpInWindow, windowRunStops),
     workspace: {

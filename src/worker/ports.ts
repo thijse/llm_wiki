@@ -2,9 +2,14 @@ import type { ActivityItem } from "@/stores/activity-store"
 import type { WorkflowPorts, WorkflowSettings } from "@/ports"
 import type { ReviewOp } from "@/lib/review-items"
 import { runsPortFrom, type RunOp, type RunStops } from "@/lib/runs"
+import type { ReviewItem } from "@/lib/review-items"
+import { sweepResolvedReviews } from "@/lib/sweep-reviews"
 
 export type Publish = (topic: string, payload: unknown) => void
-export type ApplyReviews = (projectPath: string, ops: ReviewOp[]) => Promise<unknown>
+export interface WorkerReviews {
+  apply(projectPath: string, ops: ReviewOp[]): Promise<unknown>
+  list(projectPath: string): Promise<ReviewItem[]>
+}
 export type ApplyRun = (op: RunOp) => unknown
 
 /** Finished activity items kept for a window that reloads and asks for the list. */
@@ -14,7 +19,7 @@ const MAX_FINISHED_ITEMS = 100
  * Workflow ports for the worker. Settings are a snapshot the app window pushes (`settings.update`);
  * everything the screen shows is published as an event that the Rust core relays to the window.
  */
-export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, applyRun: ApplyRun, runStops?: RunStops) {
+export function createWorkerPorts(publish: Publish, reviews: WorkerReviews, applyRun: ApplyRun, runStops?: RunStops) {
   let snapshot: WorkflowSettings | null = null
   const items = new Map<string, ActivityItem>()
   let counter = 0
@@ -49,8 +54,9 @@ export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, 
     },
     reviews: {
       async apply(projectPath, ops) {
-        await applyReviews(projectPath, ops)
+        await reviews.apply(projectPath, ops)
       },
+      list: (projectPath) => reviews.list(projectPath),
     },
     runs: runsPortFrom(applyRun, runStops),
     workspace: {
@@ -65,7 +71,9 @@ export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, 
         publish("fileSync.state", state)
       },
       async queueDrained(projectPath, signal) {
-        if (!signal.aborted) publish("ingest.drained", { projectPath })
+        if (signal.aborted) return
+        publish("ingest.drained", { projectPath })
+        await sweepResolvedReviews(projectPath, signal)
       },
       async scheduledImportScanned(projectPath, lastScan) {
         publish("scheduledImport.scanned", { projectPath, lastScan })

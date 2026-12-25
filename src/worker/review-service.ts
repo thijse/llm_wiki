@@ -71,7 +71,13 @@ export function createReviewService(publish: Publish) {
     return run
   }
 
-  return { apply }
+  /** Reads the list after the changes already asked for. */
+  async function list(projectPath: string): Promise<ReviewItem[]> {
+    await chains.get(normalizePath(projectPath).toLowerCase())?.catch(() => undefined)
+    return loadReviewItems(projectPath)
+  }
+
+  return { apply, list }
 }
 
 export type ReviewService = ReturnType<typeof createReviewService>

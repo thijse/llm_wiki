@@ -35,7 +35,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   const reviewService = createReviewService(publish)
   const runLedger = createWorkerRunLedger(publish)
   const runStops = createRunStops()
-  const worker = createWorkerPorts(publish, reviewService.apply, (op) => runLedger.apply(op), runStops)
+  const worker = createWorkerPorts(publish, reviewService, (op) => runLedger.apply(op), runStops)
   installWorkflowPorts(worker.ports)
 
   peer.handle("initialize", (params) => {
