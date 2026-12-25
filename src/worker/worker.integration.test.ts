@@ -28,6 +28,7 @@ interface WorkerEvent {
 
 let bundle = ""
 let buildDir = ""
+let clipChecks = 0
 
 beforeAll(async () => {
   buildDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-worker-build-"))
@@ -80,6 +81,9 @@ async function fakeCommand(
       return { queue: { version: 1, tasks: [] }, changedTasks: [] }
     case "stop_project_file_watcher":
       return null
+    case "take_pending_clips":
+      clipChecks += 1
+      return []
     default:
       unsupported.push(command)
       throw new Error(`Fake Rust core: unsupported command ${command}`)
@@ -136,7 +140,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -278,6 +282,11 @@ describe("background worker (built bundle, child process)", () => {
         describeState,
       )
       await worker.peer.request("fileSync.stop")
+
+      // Clip pickup asks the Rust core for waiting clips every few seconds.
+      await worker.peer.request("clips.start")
+      await vi.waitFor(() => expect(clipChecks).toBeGreaterThan(0), { timeout: 5_000 })
+      await worker.peer.request("clips.stop")
       expect(unsupported).toEqual([])
 
       await worker.peer.request("shutdown")

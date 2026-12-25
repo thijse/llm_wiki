@@ -1,55 +1,51 @@
-import { useWikiStore } from "@/stores/wiki-store"
-import { enqueueIngest } from "./ingest-queue"
-import { hasUsableLlm } from "@/lib/has-usable-llm"
-import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
-
-const POLL_INTERVAL = 3000 // Check every 3 seconds
-let intervalId: ReturnType<typeof setInterval> | null = null
-
 /**
- * Start polling the clip server for new web clips.
- * When a clip is detected, triggers auto-ingest and refreshes the file tree.
+ * Picks up web clips the browser extension saved, and queues the open project's clips for import.
+ * Runs in the background worker when it is on, otherwise in the app window (see clip-watcher-client.ts).
  */
-export function startClipWatcher() {
-  if (intervalId) return // Already running
+import { takePendingClips } from "@/commands/clips"
+import { enqueueIngest } from "@/lib/ingest-queue"
+import { hasUsableLlm } from "@/lib/has-usable-llm"
+import { normalizePath } from "@/lib/path-utils"
+import { settings, workspace } from "@/ports"
 
-  intervalId = setInterval(async () => {
-    try {
-      const res = await fetch("http://127.0.0.1:19827/clips/pending", { method: "GET" })
-      const data = await res.json()
+const POLL_INTERVAL = 3000
+let intervalId: ReturnType<typeof setInterval> | null = null
+let checking = false
 
-      if (!data.ok || !data.clips || data.clips.length === 0) return
-
-      const store = useWikiStore.getState()
-      const project = store.project
-
-      for (const clip of data.clips) {
-        const clipProjectPath: string = clip.projectPath
-        const clipFilePath: string = clip.filePath
-
-        // Refresh file tree if clip is for current project
-        if (project && clipProjectPath === project.path) {
-          await refreshProjectFileTree(project.path, { projectId: project.id })
-
-          // Enqueue (not auto-ingest directly) so the task lands in the
-          // persisted queue, shows up in the activity panel, and survives
-          // a UI refresh. Same path used by file imports from sources-view.
-          // Pass the project's stable UUID — the queue looks up the
-          // current filesystem path from the registry at run time.
-          if (hasUsableLlm(store.llmConfig)) {
-            enqueueIngest(project.id, clipFilePath).catch((err) => {
-              console.error("Failed to enqueue web clip:", err)
-            })
-          }
-        }
+/** One check; exported for tests. */
+export async function pickUpClips(): Promise<void> {
+  if (checking) return
+  checking = true
+  try {
+    const clips = await takePendingClips()
+    if (clips.length === 0) return
+    const { project, llmConfig } = settings()
+    if (!project) return
+    for (const clip of clips) {
+      if (normalizePath(clip.projectPath) !== normalizePath(project.path)) continue
+      await workspace().filesChanged(project.path)
+      // The queue keeps the task across restarts and shows it on the Activity page.
+      if (hasUsableLlm(llmConfig)) {
+        await enqueueIngest(project.id, clip.filePath).catch((err: unknown) => {
+          console.error("Failed to enqueue web clip:", err)
+        })
       }
-    } catch {
-      // Server not running or network error — silently ignore
     }
+  } catch {
+    // The settings or the Rust core are not ready yet; the next check tries again.
+  } finally {
+    checking = false
+  }
+}
+
+export function startClipWatcher(): void {
+  if (intervalId) return
+  intervalId = setInterval(() => {
+    pickUpClips().catch((err: unknown) => console.error("Clip pickup failed:", err))
   }, POLL_INTERVAL)
 }
 
-export function stopClipWatcher() {
+export function stopClipWatcher(): void {
   if (intervalId) {
     clearInterval(intervalId)
     intervalId = null

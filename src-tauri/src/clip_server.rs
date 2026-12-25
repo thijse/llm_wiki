@@ -14,6 +14,27 @@ static PENDING_CLIPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()); // 
 /// Daemon status: 0=starting, 1=running, 2=port_conflict, 3=error
 static DAEMON_STATUS: AtomicU8 = AtomicU8::new(0);
 
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingClip {
+    pub project_path: String,
+    pub file_path: String,
+}
+
+/// Hands out the clips saved since the last call; each clip once.
+pub fn take_pending_clips() -> Vec<PendingClip> {
+    let Ok(mut pending) = PENDING_CLIPS.lock() else {
+        return Vec::new();
+    };
+    pending
+        .drain(..)
+        .map(|(project_path, file_path)| PendingClip {
+            project_path,
+            file_path,
+        })
+        .collect()
+}
+
 const PORT: u16 = 19827;
 const MAX_BIND_RETRIES: u32 = 3;
 const MAX_RESTART_RETRIES: u32 = 10;
@@ -380,6 +401,25 @@ fn request_is_authorized(app: &AppHandle, request: &tiny_http::Request) -> bool 
         })
         .collect::<Vec<_>>();
     crate::api_server::is_token_authorized(app, "", &headers)
+}
+
+#[cfg(test)]
+mod pending_clip_tests {
+    use super::{take_pending_clips, PendingClip, PENDING_CLIPS};
+
+    #[test]
+    fn hands_out_each_pending_clip_once() {
+        PENDING_CLIPS
+            .lock()
+            .unwrap()
+            .push(("C:/Wiki/P".into(), "raw/sources/clips/page.md".into()));
+        let first = take_pending_clips();
+        assert!(first.contains(&PendingClip {
+            project_path: "C:/Wiki/P".into(),
+            file_path: "raw/sources/clips/page.md".into(),
+        }));
+        assert!(take_pending_clips().is_empty());
+    }
 }
 
 #[cfg(test)]

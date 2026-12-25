@@ -46,6 +46,11 @@ fn clip_server_status() -> String {
 }
 
 #[tauri::command]
+fn take_pending_clips() -> Vec<clip_server::PendingClip> {
+    clip_server::take_pending_clips()
+}
+
+#[tauri::command]
 fn api_server_status() -> String {
     run_guarded("api_server_status", || {
         Ok(api_server::get_api_status().to_string())
@@ -608,6 +613,7 @@ macro_rules! app_invoke_handler {
             commands::external_search::web_search,
             commands::external_search::anytxt_search,
             clip_server_status,
+            take_pending_clips,
             api_server_status,
             api_server_reload_config,
             ingest_api_response,

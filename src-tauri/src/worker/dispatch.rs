@@ -52,6 +52,7 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "stop_project_file_watcher",
     "rescan_project_files",
     "invalidate_project_file_snapshot_paths",
+    "take_pending_clips",
     "store_get",
 ];
 
@@ -269,6 +270,7 @@ pub async fn host_invoke<R: Runtime>(
                     .await,
             )
         }
+        "take_pending_clips" => to_json(Ok(crate::clip_server::take_pending_clips())),
         "store_get" => store_get(app, &arg::<String>(a, "name")?, &arg::<String>(a, "key")?),
         other => Err(format!("No dispatcher for allowed command \"{other}\"")),
     }

@@ -101,6 +101,7 @@ async function resync(): Promise<void> {
 
 /** After the worker (re)started, give it the open project again. */
 async function reopenProjectInWorker(): Promise<void> {
+  await workerCall("clips.start")
   const { project, sourceWatchConfig, sourceWatchAllProjects, scheduledImportConfig } = useWikiStore.getState()
   if (!project) return
   setIngestWorkerLimit(sourceWatchConfig.ingestConcurrency)
