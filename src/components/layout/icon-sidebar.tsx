@@ -6,7 +6,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
 import { useRunStore } from "@/stores/run-store"
-import { attentionCount } from "@/lib/activities"
+import { attentionCount, workerWarning } from "@/lib/activities"
+import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useResearchStore } from "@/stores/research-store"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
 import { useTranslation } from "react-i18next"
@@ -39,7 +40,8 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const pendingCount = useReviewStore((s) => s.items.filter((i) => !i.resolved).length)
   const projectPath = useWikiStore((s) => s.project?.path)
-  const activityAttention = useRunStore((s) => (projectPath ? attentionCount(s.runs, projectPath, s.seenAt) : 0))
+  const activityAttention = useRunStore((s) => (projectPath ? attentionCount(s.runs, projectPath, s.seenAt) : 0)) +
+    useWorkerStatusStore((s) => (workerWarning(s.status, s.downSince) ? 1 : 0))
   const activityRunning = useRunStore((s) => s.runs.some((r) => r.state === "running"))
   const researchPanelOpen = useResearchStore((s) => s.panelOpen)
   const researchActiveCount = useResearchStore((s) => s.tasks.filter((t) => t.status !== "done" && t.status !== "error").length)

@@ -9,6 +9,8 @@ import {
   resolveRefPath,
   summarizeActivity,
   watchedFolderTimer,
+  workerWarning,
+  WORKER_START_GRACE_MS,
 } from "@/lib/activities"
 import type { RunRecord } from "@/lib/runs"
 
@@ -47,6 +49,27 @@ describe("attentionCount", () => {
     const runs = [run("a", 10, { state: "failed" }), run("b", 10, { activity: "ingest", state: "interrupted" })]
     expect(attentionCount(runs, P, 0)).toBe(2)
     expect(attentionCount(runs, P, 100)).toBe(0)
+  })
+})
+
+describe("workerWarning", () => {
+  const base = { enabled: true, generation: 1, lastError: null, workerVersion: null, nodeVersion: null }
+
+  it("stays quiet while the worker runs, is off, or is still starting", () => {
+    expect(workerWarning(null, null)).toBeNull()
+    expect(workerWarning({ ...base, state: "ready" }, null)).toBeNull()
+    expect(workerWarning({ ...base, enabled: false, state: "disabled" }, null)).toBeNull()
+    expect(workerWarning({ ...base, state: "starting" }, 1_000, 1_000 + WORKER_START_GRACE_MS - 1)).toBeNull()
+  })
+
+  it("warns when the worker failed, is restarting, or takes too long to start", () => {
+    expect(workerWarning({ ...base, state: "failed", lastError: "exit code 1", nextRetryAtMs: 99 }, 0)).toEqual({
+      state: "failed",
+      lastError: "exit code 1",
+      nextRetryAtMs: 99,
+    })
+    expect(workerWarning({ ...base, state: "restarting" }, 0)?.state).toBe("restarting")
+    expect(workerWarning({ ...base, state: "starting" }, 1_000, 1_000 + WORKER_START_GRACE_MS)?.state).toBe("starting")
   })
 })
 

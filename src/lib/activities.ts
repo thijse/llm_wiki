@@ -3,6 +3,7 @@
  * card shows. An activity is a kind of work; it often matches one plugin, but not always.
  */
 import { sameProject, type RunProgress, type RunRecord } from "@/lib/runs"
+import type { WorkerStatus } from "@/commands/worker"
 
 export type ActivityId = "ingest" | "scheduled-import" | "lint" | "duplicate-scan"
 
@@ -38,6 +39,26 @@ export function queueControls(q: QueueCounts): QueueControls {
     canResume: paused,
     canRetry: stopped > 0,
   }
+}
+
+/** A start that takes longer than this is shown as a problem. */
+export const WORKER_START_GRACE_MS = 2 * 60_000
+
+export interface WorkerWarning {
+  state: WorkerStatus["state"]
+  lastError: string | null
+  nextRetryAtMs: number | null
+}
+
+/**
+ * The Activity page warns when the background worker is on but not running: work that needs it
+ * waits until it is back.
+ */
+export function workerWarning(status: WorkerStatus | null, downSince: number | null, now = Date.now()): WorkerWarning | null {
+  if (!status?.enabled || status.state === "ready" || status.state === "disabled") return null
+  const startingTooLong = downSince !== null && now - downSince >= WORKER_START_GRACE_MS
+  if (status.state === "starting" && !startingTooLong) return null
+  return { state: status.state, lastError: status.lastError, nextRetryAtMs: status.nextRetryAtMs ?? null }
 }
 
 /** The watched folder's timer as the card shows it. */

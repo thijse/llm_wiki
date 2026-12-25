@@ -1132,6 +1132,12 @@
     "needsModel": "Set up an AI model in Settings first.",
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
+    "workerDown": {
+      "title": "The background program is not running",
+      "explanation": "Processing sources, the watched folder and saving reviews wait until it runs again. Nothing is lost; the app keeps trying to start it.",
+      "nextTry": "Next try at {{time}}.",
+      "restart": "Start it now"
+    },
     "state": {
       "running": "Working",
       "done": "Done",

@@ -1132,6 +1132,12 @@
     "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
+    "workerDown": {
+      "title": "Il programma in background non è in esecuzione",
+      "explanation": "L'elaborazione delle fonti, la cartella monitorata e il salvataggio delle revisioni attendono che riparta. Non si perde nulla; l'app continua a provare ad avviarlo.",
+      "nextTry": "Prossimo tentativo alle {{time}}.",
+      "restart": "Avvialo ora"
+    },
     "state": {
       "running": "In corso",
       "done": "Completato",

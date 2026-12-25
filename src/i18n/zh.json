@@ -1132,6 +1132,12 @@
     "needsModel": "请先在设置中配置 AI 模型。",
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
+    "workerDown": {
+      "title": "后台程序没有运行",
+      "explanation": "处理来源、监视文件夹和保存审阅都会等到它重新运行。不会丢失任何内容；应用会继续尝试启动它。",
+      "nextTry": "下次尝试时间：{{time}}。",
+      "restart": "立即启动"
+    },
     "state": {
       "running": "运行中",
       "done": "已完成",

@@ -23,14 +23,15 @@ import { pushSettingsToWorker, startSettingsSync } from "@/lib/worker-settings"
 import { normalizePath } from "@/lib/path-utils"
 import { isRecord } from "@/rpc/params"
 import { workspace } from "@/ports"
-import { applyReviewOps, type ReviewItem } from "@/lib/review-items"
-import { loadReviewItems, saveReviewItems } from "@/lib/persist"
+import type { ReviewItem, ReviewOp } from "@/lib/review-items"
 import { useActivityStore, type ActivityItem } from "@/stores/activity-store"
 import { setReviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useRunStore } from "@/stores/run-store"
-import { parseRuns, type RunRecord } from "@/lib/runs"
+import { parseRuns, type RunOp, type RunRecord } from "@/lib/runs"
 import { setRunOwner } from "@/lib/window-runs"
 import { useWikiStore } from "@/stores/wiki-store"
+import { createOutbox } from "@/lib/worker-outbox"
+import { useWorkerStatusStore } from "@/stores/worker-status-store"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
@@ -119,23 +120,20 @@ export async function initBackgroundWorker(): Promise<void> {
     return
   }
   setQueueMode("worker", { beforeRestore: pushSettingsToWorker })
+  useWorkerStatusStore.getState().setStatus(status)
+  // The worker is the only writer of runs and reviews; while it is down their changes wait here.
+  const runOutbox = createOutbox(async (ops: RunOp[]) => {
+    await workerCall("runs.apply", { ops })
+  })
+  const reviewOutbox = createOutbox(async ({ projectPath, ops }: { projectPath: string; ops: ReviewOp[] }) => {
+    await workerCall("reviews.apply", { projectPath, ops })
+  })
   setRunOwner({
-    apply: async (ops) => {
-      await workerCall("runs.apply", { ops })
-    },
+    apply: (ops) => runOutbox.push(ops),
     list: (projectPath) => workerCall<RunRecord[]>("runs.list", { projectPath }),
     stop: (runId) => workerCall<boolean>("runs.stop", { id: runId }),
   })
-  setReviewForwarder(async (projectPath, ops) => {
-    try {
-      await workerCall("reviews.apply", { projectPath, ops })
-    } catch (err) {
-      // The worker reads the file before every change, so writing it here loses nothing.
-      console.warn("[Worker] The background worker did not take a review change; saving it directly:", err)
-      const result = applyReviewOps(await loadReviewItems(projectPath), ops)
-      if (result.changed) await saveReviewItems(projectPath, result.items)
-    }
-  })
+  setReviewForwarder((projectPath, ops) => reviewOutbox.push({ projectPath, ops }))
   startSettingsSync()
 
   let lastId = Number(sessionStorage.getItem(LAST_EVENT_KEY) ?? "0") || 0
@@ -149,6 +147,11 @@ export async function initBackgroundWorker(): Promise<void> {
 
   let generation = status.generation
   await onWorkerStatus((next) => {
+    useWorkerStatusStore.getState().setStatus(next)
+    if (next.state === "ready") {
+      const flushed = Promise.all([runOutbox.flush(), reviewOutbox.flush()])
+      flushed.catch((err: unknown) => console.warn("[Worker] Sending waiting changes failed:", err))
+    }
     if (next.state !== "ready" || next.generation === generation) return
     generation = next.generation
     reopenProjectInWorker().catch((err: unknown) => console.error("[Worker] Failed to reopen the project:", err))

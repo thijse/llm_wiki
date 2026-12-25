@@ -27,8 +27,10 @@ import {
   resolveRefPath,
   summarizeActivity,
   watchedFolderTimer,
+  workerWarning,
   type ActivityId,
   type ActivitySummary,
+  type WorkerWarning,
 } from "@/lib/activities"
 import type { RunRecord, RunRef } from "@/lib/runs"
 import { stopRun } from "@/lib/window-runs"
@@ -41,6 +43,8 @@ import {
   subscribeIngestQueue,
 } from "@/lib/ingest-queue-client"
 import { requestSettingsSection } from "@/lib/settings-nav"
+import { workerRestart } from "@/commands/worker"
+import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
@@ -273,6 +277,9 @@ export function ActivityView() {
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
   const [queue, setQueue] = useState(() => getQueueSummary())
+  const workerStatus = useWorkerStatusStore((s) => s.status)
+  const workerDownSince = useWorkerStatusStore((s) => s.downSince)
+  const warning = workerWarning(workerStatus, workerDownSince)
 
   useEffect(() => {
     markSeen()
@@ -362,7 +369,36 @@ export function ActivityView() {
       openLabelKey: "activityPage.openFindings",
     },
   }
-  return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} />
+  return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} workerWarning={warning} onRestartWorker={restartWorker} />
+}
+
+function restartWorker(): void {
+  workerRestart().catch((err: unknown) => console.error("[Activity] Restarting the background worker failed:", err))
+}
+
+function WorkerWarningBanner({ warning, onRestart }: { warning: WorkerWarning; onRestart?: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div role="alert" className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="font-medium">{t("activityPage.workerDown.title")}</p>
+        <p className="text-muted-foreground">{t("activityPage.workerDown.explanation")}</p>
+        {warning.lastError && <p className="truncate text-xs text-muted-foreground" title={warning.lastError}>{warning.lastError}</p>}
+        {warning.nextRetryAtMs && (
+          <p className="text-xs text-muted-foreground">
+            {t("activityPage.workerDown.nextTry", { time: new Date(warning.nextRetryAtMs).toLocaleTimeString() })}
+          </p>
+        )}
+      </div>
+      {onRestart && (
+        <Button size="sm" variant="outline" className="shrink-0" onClick={onRestart}>
+          <RotateCcw className="mr-1 h-3.5 w-3.5" />
+          {t("activityPage.workerDown.restart")}
+        </Button>
+      )}
+    </div>
+  )
 }
 
 type CardActions = Partial<Record<ActivityId, Omit<CardProps, "activity" | "summary">>>
@@ -371,10 +407,14 @@ export function ActivityPageContent({
   projectPath,
   runs,
   actions = {},
+  workerWarning: warning = null,
+  onRestartWorker,
 }: {
   projectPath?: string
   runs: RunRecord[]
   actions?: CardActions
+  workerWarning?: WorkerWarning | null
+  onRestartWorker?: () => void
 }) {
   const { t } = useTranslation()
   if (!projectPath) {
@@ -389,6 +429,7 @@ export function ActivityPageContent({
           <h2 className="text-lg font-semibold">{t("activityPage.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("activityPage.subtitle")}</p>
         </div>
+        {warning && <WorkerWarningBanner warning={warning} onRestart={onRestartWorker} />}
         {ACTIVITY_IDS.map((activity) => (
           <ActivityCard key={activity} activity={activity} summary={summarizeActivity(runs, activity, projectPath)} {...actions[activity]} />
         ))}

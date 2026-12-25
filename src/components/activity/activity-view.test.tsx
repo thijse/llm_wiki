@@ -43,6 +43,21 @@ describe("ActivityPageContent", () => {
     expect(log).toContain(">b.md<")
   })
 
+  it("warns at the top of the page when the background worker is not running", () => {
+    const html = renderToStaticMarkup(
+      <ActivityPageContent
+        projectPath="C:/Wiki/P"
+        runs={[]}
+        workerWarning={{ state: "failed", lastError: "The worker exited (exit code: 1)", nextRetryAtMs: null }}
+        onRestartWorker={() => {}}
+      />,
+    )
+    expect(html).toContain("The background program is not running")
+    expect(html).toContain("The worker exited (exit code: 1)")
+    expect(html).toContain("Start it now")
+    expect(renderToStaticMarkup(<ActivityPageContent projectPath="C:/Wiki/P" runs={[]} />)).not.toContain("is not running")
+  })
+
   it("offers Stop only for a run that can be stopped, and shows a card's notes and extra buttons", () => {
     const running = { id: "a", activity: "ingest", projectPath: "C:/Wiki/P", state: "running" as const, startedAt: 1, log: [] }
     const withoutStop = renderToStaticMarkup(<ActivityPageContent projectPath="C:/Wiki/P" runs={[running]} />)
