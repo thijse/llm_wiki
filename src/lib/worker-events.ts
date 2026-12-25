@@ -22,7 +22,7 @@ import {
 import { pushSettingsToWorker, startSettingsSync } from "@/lib/worker-settings"
 import { normalizePath } from "@/lib/path-utils"
 import { isRecord } from "@/rpc/params"
-import { workspace } from "@/ports"
+import { workspace, type FileSyncState } from "@/ports"
 import type { ReviewItem, ReviewOp } from "@/lib/review-items"
 import { useActivityStore, type ActivityItem } from "@/stores/activity-store"
 import { setReviewForwarder, useReviewStore } from "@/stores/review-store"
@@ -63,10 +63,16 @@ export function applyWorkerEvent(event: WorkerEvent): void {
       break
     case "files.changed":
       if (isCurrentProject(payload.projectPath)) {
+        const paths = Array.isArray(payload.paths)
+          ? payload.paths.filter((path): path is string => typeof path === "string")
+          : undefined
         workspace()
-          .filesChanged(payload.projectPath, { bumpDataVersion: payload.bumpDataVersion === true })
+          .filesChanged(payload.projectPath, { bumpDataVersion: payload.bumpDataVersion === true, paths })
           .catch((err: unknown) => console.warn("[Worker] File tree refresh failed:", err))
       }
+      break
+    case "fileSync.state":
+      workspace().fileSyncState(payload as FileSyncState)
       break
     case "scheduledImport.scanned":
       if (typeof payload.projectPath === "string" && typeof payload.lastScan === "number") {
@@ -95,12 +101,15 @@ async function resync(): Promise<void> {
 
 /** After the worker (re)started, give it the open project again. */
 async function reopenProjectInWorker(): Promise<void> {
-  const { project, sourceWatchConfig, scheduledImportConfig } = useWikiStore.getState()
+  const { project, sourceWatchConfig, sourceWatchAllProjects, scheduledImportConfig } = useWikiStore.getState()
   if (!project) return
   setIngestWorkerLimit(sourceWatchConfig.ingestConcurrency)
   await restoreQueue(project.id, project.path)
   const { startScheduledImport } = await import("@/lib/scheduled-import-client")
   await startScheduledImport(project, scheduledImportConfig)
+  const fileSync = await import("@/lib/project-file-sync-client")
+  if (sourceWatchConfig.enabled) await fileSync.startProjectFileSync(project, sourceWatchConfig)
+  if (sourceWatchAllProjects) await fileSync.startAllProjectFileSync(project)
 }
 
 /**

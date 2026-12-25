@@ -517,7 +517,7 @@ function App() {
         )
       })
       // Start project source watch if enabled
-      import("@/lib/project-file-sync").then(async ({
+      import("@/lib/project-file-sync-client").then(async ({
         startAllProjectFileSync,
         startProjectFileSync,
         stopAllProjectFileSync,
@@ -550,9 +550,9 @@ function App() {
           stopProjectFileSync().catch(() => {})
         }
         if (allProjects) {
-          startAllProjectFileSync(proj)
+          await startAllProjectFileSync(proj)
         } else {
-          stopAllProjectFileSync()
+          await stopAllProjectFileSync()
         }
       }).catch((err) => console.error("Failed to configure project file sync:", err))
       // Notify local clip server of the current project + all recent projects
@@ -628,9 +628,7 @@ function App() {
   }
 
   async function handleSwitchProject() {
-    import("@/lib/project-file-sync").then(({ stopAllProjectFileSync }) => {
-      stopAllProjectFileSync()
-    }).catch(() => {})
+    import("@/lib/project-file-sync-client").then(({ stopAllProjectFileSync }) => stopAllProjectFileSync()).catch(() => {})
     // Stop scheduled import before switching projects
     import("@/lib/scheduled-import-client").then(({ stopScheduledImport }) => stopScheduledImport()).catch(() => {})
 

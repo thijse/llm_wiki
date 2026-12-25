@@ -2,7 +2,7 @@
 //! nothing that opens windows or dialogs. Arguments use the camelCase names Tauri uses, so the
 //! TypeScript calls in src/commands are the same in the app window and in the worker.
 
-use crate::commands::{claude_cli, codex_cli, extract_images, fs, search, vectorstore};
+use crate::commands::{claude_cli, codex_cli, extract_images, file_sync, fs, search, vectorstore};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -48,6 +48,10 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "claude_cli_kill",
     "codex_cli_spawn",
     "codex_cli_kill",
+    "start_project_file_watcher",
+    "stop_project_file_watcher",
+    "rescan_project_files",
+    "invalidate_project_file_snapshot_paths",
     "store_get",
 ];
 
@@ -58,6 +62,17 @@ fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
 
 fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
     result.and_then(|value| serde_json::to_value(value).map_err(|e| e.to_string()))
+}
+
+/// Runs a blocking command (one that reads or hashes many files) off the async threads.
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub async fn host_invoke<R: Runtime>(
@@ -209,6 +224,51 @@ pub async fn host_invoke<R: Runtime>(
             codex_cli::codex_cli_kill(app.state::<codex_cli::CodexCliState>(), arg(a, "streamId")?)
                 .await,
         ),
+        "start_project_file_watcher" => {
+            let (app, id, path, config) = (
+                app.clone(),
+                arg(a, "projectId")?,
+                arg(a, "projectPath")?,
+                arg(a, "sourceWatchConfig")?,
+            );
+            to_json(
+                blocking(move || {
+                    file_sync::start_project_file_watcher(
+                        app.clone(),
+                        app.state::<file_sync::FileSyncState>(),
+                        id,
+                        path,
+                        config,
+                    )
+                })
+                .await,
+            )
+        }
+        "stop_project_file_watcher" => to_json(file_sync::stop_project_file_watcher(
+            app.state::<file_sync::FileSyncState>(),
+        )),
+        "rescan_project_files" => {
+            let (app, id, path, config, roots_only) = (
+                app.clone(),
+                arg(a, "projectId")?,
+                arg(a, "projectPath")?,
+                arg(a, "sourceWatchConfig")?,
+                arg(a, "watchRootsOnly")?,
+            );
+            to_json(
+                blocking(move || {
+                    file_sync::rescan_project_files(app, id, path, config, roots_only)
+                })
+                .await,
+            )
+        }
+        "invalidate_project_file_snapshot_paths" => {
+            let (path, paths) = (arg(a, "projectPath")?, arg(a, "paths")?);
+            to_json(
+                blocking(move || file_sync::invalidate_project_file_snapshot_paths(path, paths))
+                    .await,
+            )
+        }
         "store_get" => store_get(app, &arg::<String>(a, "name")?, &arg::<String>(a, "key")?),
         other => Err(format!("No dispatcher for allowed command \"{other}\"")),
     }

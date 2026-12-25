@@ -100,6 +100,10 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/scheduled-import.ts"])).toEqual([])
   })
 
+  it("keeps change detection ready to run in the worker", () => {
+    expect(findViolations(["src/lib/project-file-sync.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })

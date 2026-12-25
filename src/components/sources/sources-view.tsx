@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
 import { normalizePath } from "@/lib/path-utils"
 import { decideDeleteClick } from "@/lib/sources-tree-delete"
-import { rescanProjectFileSync } from "@/lib/project-file-sync"
+import { rescanProjectFileSync } from "@/lib/project-file-sync-client"
 import { sortFileNodes } from "@/lib/file-tree-order"
 import {
   deleteSourceFile,

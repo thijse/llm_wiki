@@ -304,7 +304,7 @@ export function ActivityView() {
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
   const checkSources = () => {
-    import("@/lib/project-file-sync")
+    import("@/lib/project-file-sync-client")
       .then(({ checkSourcesNow }) => checkSourcesNow(project))
       .catch((err: unknown) => console.error("[Activity] Source check failed:", err))
   }

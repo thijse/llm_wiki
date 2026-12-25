@@ -9,6 +9,7 @@ import { createWorkerPorts } from "./ports"
 import { createReviewService, registerReviewService } from "./review-service"
 import { createWorkerRunLedger, registerRunService } from "./run-service"
 import { registerScheduledImportService } from "./scheduled-import-service"
+import { registerFileSyncService } from "./file-sync-service"
 import { createRunStops } from "@/lib/runs"
 import { createRpcHost } from "./rpc-host"
 
@@ -48,7 +49,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest", "reviews", "runs", "scheduledImport"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -68,6 +69,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerReviewService(peer, reviewService)
   registerRunService(peer, runLedger, runStops)
   registerScheduledImportService(peer)
+  registerFileSyncService(peer)
 
   io.onInput(createLineSplitter((line) => peer.receive(line), {
     onOversize: (length) => io.log("error", `Dropped a message of ${length} characters: longer than the limit`),

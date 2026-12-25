@@ -1,20 +1,11 @@
 import { scanAndImport, startScheduledImport, stopScheduledImport } from "@/lib/scheduled-import"
 import type { RpcPeer } from "@/rpc/peer"
 import { RpcError } from "@/rpc/peer"
-import { isRecord, recordParam, stringParam } from "@/rpc/params"
-import type { WikiProject } from "@/types/wiki"
+import { isRecord, projectParam, recordParam, stringParam } from "@/rpc/params"
 import type { ScheduledImportConfig } from "@/stores/wiki-store"
 
 /** JSON-RPC "invalid params". */
 const INVALID_PARAMS = -32602
-
-function projectParam(params: unknown): WikiProject {
-  const project = recordParam(params, "project")
-  if (typeof project.id !== "string" || typeof project.path !== "string" || typeof project.name !== "string") {
-    throw new RpcError(INVALID_PARAMS, 'Parameter "project" needs id, name and path')
-  }
-  return { id: project.id, name: project.name, path: project.path }
-}
 
 function configParam(params: unknown): ScheduledImportConfig {
   const config = recordParam(params, "config")

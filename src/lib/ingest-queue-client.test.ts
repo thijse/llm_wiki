@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const workerCall = vi.hoisted(() => vi.fn())
+const fsMocks = vi.hoisted(() => ({ readFile: vi.fn(), listDirectory: vi.fn(async () => []) }))
 vi.mock("@/commands/worker", () => ({
   workerCall,
   workerNotify: vi.fn(async () => {}),
 }))
+vi.mock("@/commands/fs", () => fsMocks)
 
 import {
   applyQueueSnapshot,
@@ -21,6 +23,7 @@ import {
 } from "./ingest-queue-client"
 import { applyWorkerEvent } from "./worker-events"
 import { useActivityStore } from "@/stores/activity-store"
+import { useFileSyncStore } from "@/stores/file-sync-store"
 import { useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
@@ -106,5 +109,30 @@ describe("applyWorkerEvent", () => {
   it("feeds queue events to the client's mirror", () => {
     applyWorkerEvent({ id: 6, topic: "ingest.queue", payload: snapshot })
     expect(getQueue()).toEqual([task])
+  })
+
+  it("shows the worker's file watcher status in the window", () => {
+    const change = { id: "c1", projectId: "p1", path: "raw/sources/a.md", kind: "created" }
+    applyWorkerEvent({ id: 7, topic: "fileSync.state", payload: { running: true, lastError: null } })
+    applyWorkerEvent({ id: 8, topic: "fileSync.state", payload: { tasks: [change] } })
+    expect(useFileSyncStore.getState()).toMatchObject({ running: true, tasks: [change] })
+    applyWorkerEvent({ id: 9, topic: "fileSync.state", payload: { clear: true } })
+    expect(useFileSyncStore.getState()).toMatchObject({ running: false, tasks: [], lastError: null })
+  })
+
+  it("reloads the open file when the worker reports that it changed", async () => {
+    useWikiStore.setState({
+      project: { id: "p1", name: "P", path: "C:/Wiki/P" },
+      selectedFile: "C:/Wiki/P/wiki/notes.md",
+      fileContent: "old",
+    })
+    fsMocks.readFile.mockResolvedValue("new")
+    applyWorkerEvent({ id: 10, topic: "files.changed", payload: { projectPath: "C:/Wiki/P", paths: ["wiki/other.md"] } })
+    await vi.waitFor(() => expect(fsMocks.listDirectory).toHaveBeenCalled())
+    expect(fsMocks.readFile).not.toHaveBeenCalled()
+
+    applyWorkerEvent({ id: 11, topic: "files.changed", payload: { projectPath: "C:/Wiki/P", paths: ["wiki/notes.md"] } })
+    await vi.waitFor(() => expect(useWikiStore.getState().fileContent).toBe("new"))
+    expect(fsMocks.readFile).toHaveBeenCalledWith("C:/Wiki/P/wiki/notes.md")
   })
 })

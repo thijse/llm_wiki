@@ -10,7 +10,7 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createLineSplitter } from "@/rpc/lines"
 import { PROTOCOL_VERSION, RpcPeer } from "@/rpc/peer"
 import { createTempProject, realFs } from "@/test-helpers/fs-temp"
@@ -76,6 +76,10 @@ async function fakeCommand(
       return []
     case "store_get":
       return store[String(args.key)] ?? null
+    case "start_project_file_watcher":
+      return { queue: { version: 1, tasks: [] }, changedTasks: [] }
+    case "stop_project_file_watcher":
+      return null
     default:
       unsupported.push(command)
       throw new Error(`Fake Rust core: unsupported command ${command}`)
@@ -132,7 +136,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest", "reviews", "runs", "scheduledImport"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -249,6 +253,32 @@ describe("background worker (built bundle, child process)", () => {
       } finally {
         await inbox.cleanup()
       }
+
+      // Change detection runs in the worker: it asks for the file watcher's events and reacts to them.
+      const listening: string[] = []
+      worker.peer.onNotification("host.listen", (params) => listening.push((params as { event: string }).event))
+      await worker.peer.request("fileSync.start", { project: { id: "project-1", name: "E2E", path: project.path } })
+      await vi.waitFor(() => expect(listening).toEqual(expect.arrayContaining(["file-sync://queue-updated", "file-sync://changed"])))
+      const task = {
+        id: "change-1", projectId: "project-1", path: "wiki/notes.md", kind: "modified", status: "pending",
+        createdAt: 1, updatedAt: 1, retryCount: 0, needsRerun: false,
+      }
+      worker.peer.notify("host.event", { event: "file-sync://queue-updated", payload: { projectId: "project-1", tasks: [task] } })
+      await waitFor(
+        events,
+        (e) => e.topic === "fileSync.state" && ((e.payload as { tasks?: unknown[] }).tasks?.length ?? 0) === 1,
+        5_000,
+        describeState,
+      )
+      worker.peer.notify("host.event", { event: "file-sync://changed", payload: { projectId: "project-1", tasks: [task] } })
+      await waitFor(
+        events,
+        (e) => e.topic === "files.changed" && JSON.stringify((e.payload as { paths?: string[] }).paths) === '["wiki/notes.md"]',
+        5_000,
+        describeState,
+      )
+      await worker.peer.request("fileSync.stop")
+      expect(unsupported).toEqual([])
 
       await worker.peer.request("shutdown")
       await expect(worker.exited).resolves.toBe(0)

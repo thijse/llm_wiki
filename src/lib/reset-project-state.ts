@@ -61,7 +61,7 @@ export async function resetProjectState(): Promise<void> {
     import("@/lib/ingest-queue-client"),
     import("@/lib/dedup-queue"),
     import("@/lib/graph-relevance"),
-    import("@/lib/project-file-sync"),
+    import("@/lib/project-file-sync-client"),
     import("@/lib/scheduled-import-client"),
   ])
 

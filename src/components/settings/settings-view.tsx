@@ -501,7 +501,7 @@ export function SettingsView() {
           startProjectFileSync,
           stopAllProjectFileSync,
           stopProjectFileSync,
-        } = await import("@/lib/project-file-sync")
+        } = await import("@/lib/project-file-sync-client")
         if (newSourceWatch.enabled) {
           await startProjectFileSync(project, newSourceWatch).catch((err) =>
             console.error("Failed to start project file sync:", err)
@@ -510,9 +510,9 @@ export function SettingsView() {
           await stopProjectFileSync()
         }
         if (draft.sourceWatchAllProjects) {
-          startAllProjectFileSync(project)
+          await startAllProjectFileSync(project)
         } else {
-          stopAllProjectFileSync()
+          await stopAllProjectFileSync()
         }
       }
       // Apply the proxy env vars LIVE so the next outbound request

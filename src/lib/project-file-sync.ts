@@ -1,5 +1,9 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event"
-import { readFile } from "@/commands/fs"
+/**
+ * Change detection: reacts to files that were added, changed, moved or removed in a project
+ * (raw sources are queued for import, removed sources are cleaned up). It runs in the background
+ * worker when that is on, otherwise in the app window; see project-file-sync-client.ts.
+ */
+import { listen, type Unlisten } from "@/commands/host"
 import {
   invalidateProjectFileSnapshotPaths,
   rescanProjectFiles,
@@ -7,8 +11,6 @@ import {
   stopProjectFileWatcher,
   type FileSyncPayload,
 } from "@/commands/file-sync"
-import { useFileSyncStore } from "@/stores/file-sync-store"
-import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { wikiPageIdFromPath } from "@/lib/embedding"
 import type { WikiProject } from "@/types/wiki"
@@ -27,12 +29,24 @@ import {
   enqueueInactiveProjectBatch,
 } from "@/lib/ingest-queue-client"
 import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
-import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { getRecentProjects, loadSourceWatchConfig } from "@/lib/project-store"
-import { runs } from "@/ports"
+import { runs, settings, workspace, type FileSyncState } from "@/ports"
 
-let unlistenQueue: UnlistenFn | null = null
-let unlistenChanged: UnlistenFn | null = null
+/** The open project's id; undefined before the worker has the settings. */
+function currentProjectId(): string | undefined {
+  try {
+    return settings().project?.id
+  } catch {
+    return undefined
+  }
+}
+
+function report(state: FileSyncState): void {
+  workspace().fileSyncState(state)
+}
+
+let unlistenQueue: Unlisten | null = null
+let unlistenChanged: Unlisten | null = null
 let startSeq = 0
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let pendingRefreshPaths = new Set<string>()
@@ -52,23 +66,21 @@ export async function startProjectFileSync(
   await stopProjectFileSync()
   const seq = ++startSeq
   activeSourceWatchConfig = normalizeSourceWatchConfig(sourceWatchConfig)
-  useFileSyncStore.getState().setRunning(true)
-  useFileSyncStore.getState().setLastError(null)
+  report({ running: true, lastError: null })
 
   unlistenQueue = await listen<FileSyncPayload>("file-sync://queue-updated", (event) => {
-    if (event.payload.projectId !== useWikiStore.getState().project?.id) return
-    useFileSyncStore.getState().setTasks(event.payload.tasks)
+    if (event.payload.projectId !== currentProjectId()) return
+    report({ tasks: event.payload.tasks })
   })
 
   unlistenChanged = await listen<FileSyncPayload>("file-sync://changed", (event) => {
-    const current = useWikiStore.getState().project
-    if (!current || event.payload.projectId !== current.id) return
+    if (event.payload.projectId !== currentProjectId()) return
     scheduleRefreshAfterFileChanges(event.payload.tasks)
   })
 
   try {
     const result = await startProjectFileWatcher(project.id, normalizePath(project.path), activeSourceWatchConfig)
-    if (seq !== startSeq || project.id !== useWikiStore.getState().project?.id) return
+    if (seq !== startSeq || project.id !== currentProjectId()) return
     const startupChangedTasks = mergeChangeTasks([
       ...result.changedTasks,
       ...pendingChangeTasks.values(),
@@ -80,7 +92,7 @@ export async function startProjectFileSync(
       clearTimeout(refreshTimer)
       refreshTimer = null
     }
-    useFileSyncStore.getState().setTasks(result.queue.tasks)
+    report({ tasks: result.queue.tasks })
     if (startupChangedTasks.length > 0) {
       const paths = [...new Set(startupChangedTasks.map((task) => task.path))]
       await processFileChangeBatch(project, paths, startupChangedTasks)
@@ -90,11 +102,11 @@ export async function startProjectFileSync(
     unlistenChanged?.()
     unlistenQueue = null
     unlistenChanged = null
-    useFileSyncStore.getState().setLastError(String(err))
+    report({ lastError: String(err) })
     throw err
   } finally {
     if (seq === startSeq) {
-      useFileSyncStore.getState().setRunning(false)
+      report({ running: false })
     }
   }
 }
@@ -112,7 +124,7 @@ export async function stopProjectFileSync(): Promise<void> {
   pendingRefreshPaths.clear()
   pendingChangeTasks.clear()
   handledChangeTaskKeys.clear()
-  useFileSyncStore.getState().clear()
+  report({ clear: true })
   try {
     await stopProjectFileWatcher()
   } catch {
@@ -185,14 +197,12 @@ export async function rescanProjectFileSync(
   project: WikiProject,
   sourceWatchConfig?: SourceWatchConfig,
 ): Promise<string[]> {
-  const config = normalizeSourceWatchConfig(sourceWatchConfig ?? useWikiStore.getState().sourceWatchConfig)
+  const config = normalizeSourceWatchConfig(sourceWatchConfig ?? settings().sourceWatchConfig)
   activeSourceWatchConfig = config
 
   const result = await rescanProjectFiles(project.id, normalizePath(project.path), config)
-  if (useWikiStore.getState().project?.id !== project.id) return []
-  useFileSyncStore.getState().setTasks(result.queue.tasks)
-
-  if (useWikiStore.getState().project?.id !== project.id) return []
+  if (currentProjectId() !== project.id) return []
+  report({ tasks: result.queue.tasks })
   const paths = [...new Set(result.changedTasks.map((task) => task.path))]
   if (result.changedTasks.length > 0) {
     await processFileChangeBatch(project, paths, result.changedTasks)
@@ -238,7 +248,7 @@ function scheduleRefreshAfterFileChanges(tasks: FileChangeTask[]): void {
   if (refreshTimer) return
   refreshTimer = setTimeout(() => {
     refreshTimer = null
-    const project = useWikiStore.getState().project
+    const project = settings().project
     if (!project) {
       pendingRefreshPaths.clear()
       pendingChangeTasks.clear()
@@ -333,35 +343,17 @@ async function migrateUnchangedSourceMoves(
       // surface the failure so the user can retry with a manual rescan.
       moved.add(deleted.id)
       moved.add(created.id)
-      useFileSyncStore.getState().setLastError(
-        `Failed to migrate moved source metadata: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      report({
+        lastError: `Failed to migrate moved source metadata: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
   return moved
 }
 
 async function refreshAfterFileChanges(project: WikiProject, relativePaths: string[]): Promise<void> {
-  const pp = normalizePath(project.path)
-  const store = useWikiStore.getState()
-  await refreshProjectFileTree(pp, {
-    projectId: project.id,
-    bumpDataVersion: true,
-  })
-
-  const selected = store.selectedFile ? normalizePath(store.selectedFile) : null
-  if (!selected) return
-
-  const selectedRel = selected.startsWith(`${pp}/`) ? selected.slice(pp.length + 1) : selected
-  if (!relativePaths.includes(selectedRel)) return
-
-  try {
-    const content = await readFile(selected)
-    useWikiStore.getState().setFileContent(content)
-  } catch {
-    useWikiStore.getState().setSelectedFile(null)
-    useWikiStore.getState().setFileContent("")
-  }
+  // The window refreshes its file tree and reloads the open file when it changed.
+  await workspace().filesChanged(normalizePath(project.path), { bumpDataVersion: true, paths: relativePaths })
 }
 
 async function enqueueRawSourceChanges(
@@ -385,7 +377,7 @@ async function enqueueRawSourceChanges(
 
   try {
     if (activeProject) {
-      await enqueueSourceIngest(project, paths, useWikiStore.getState().llmConfig, {
+      await enqueueSourceIngest(project, paths, settings().llmConfig, {
         parsingConcurrency: config.parsingConcurrency,
       })
     } else {

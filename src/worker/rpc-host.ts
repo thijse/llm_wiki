@@ -21,11 +21,14 @@ export function createRpcHost(peer: RpcPeer): Host {
     async listen<T>(event: string, handler: (event: HostEvent<T>) => void): Promise<Unlisten> {
       const set = listeners.get(event) ?? new Set()
       const untyped = handler as (event: HostEvent<unknown>) => void
+      // The Rust core forwards an app event only after it was asked to, once per event name.
+      if (set.size === 0) peer.notify("host.listen", { event })
       set.add(untyped)
       listeners.set(event, set)
       return () => {
-        set.delete(untyped)
-        if (set.size === 0) listeners.delete(event)
+        if (!set.delete(untyped) || set.size > 0) return
+        listeners.delete(event)
+        peer.notify("host.unlisten", { event })
       }
     },
     async loadStore(name: string): Promise<KeyValueStore> {

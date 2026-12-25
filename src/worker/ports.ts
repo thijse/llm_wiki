@@ -55,7 +55,14 @@ export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, 
     runs: runsPortFrom(applyRun, runStops),
     workspace: {
       async filesChanged(projectPath, options) {
-        publish("files.changed", { projectPath, bumpDataVersion: options?.bumpDataVersion ?? false })
+        publish("files.changed", {
+          projectPath,
+          bumpDataVersion: options?.bumpDataVersion ?? false,
+          ...(options?.paths ? { paths: options.paths } : {}),
+        })
+      },
+      fileSyncState(state) {
+        publish("fileSync.state", state)
       },
       async queueDrained(projectPath, signal) {
         if (!signal.aborted) publish("ingest.drained", { projectPath })

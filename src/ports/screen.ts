@@ -1,6 +1,7 @@
 import { installWorkflowPorts } from "@/ports"
 import { useActivityStore } from "@/stores/activity-store"
 import { useChatStore } from "@/stores/chat-store"
+import { useFileSyncStore } from "@/stores/file-sync-store"
 import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
@@ -13,6 +14,25 @@ function pathKey(path: string): string {
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//")
     ? normalized.toLowerCase()
     : normalized
+}
+
+/** Reads the open file again when it is among the changed files, or closes it when it is gone. */
+async function reloadOpenFile(projectPath: string, relativePaths: string[]): Promise<void> {
+  const selectedFile = useWikiStore.getState().selectedFile
+  if (!selectedFile) return
+  const pp = normalizePath(projectPath)
+  const selected = normalizePath(selectedFile)
+  const selectedRel = selected.startsWith(`${pp}/`) ? selected.slice(pp.length + 1) : selected
+  if (!relativePaths.includes(selectedRel)) return
+  // Imported at call time: tests mock the file commands.
+  const { readFile } = await import("@/commands/fs")
+  try {
+    const content = await readFile(selected)
+    useWikiStore.getState().setFileContent(content)
+  } catch {
+    useWikiStore.getState().setSelectedFile(null)
+    useWikiStore.getState().setFileContent("")
+  }
 }
 
 /** Workflow ports backed by the screen's stores: the workflows run in the app window. */
@@ -49,7 +69,15 @@ export function installScreenPorts(): void {
       // Imported at call time so these screen modules stay out of the workflow code's imports.
       async filesChanged(projectPath, options) {
         const { refreshProjectFileTree } = await import("@/lib/project-file-tree-refresh")
-        await refreshProjectFileTree(projectPath, options)
+        await refreshProjectFileTree(projectPath, { bumpDataVersion: options?.bumpDataVersion })
+        if (options?.paths) await reloadOpenFile(projectPath, options.paths)
+      },
+      fileSyncState(state) {
+        const store = useFileSyncStore.getState()
+        if (state.clear) store.clear()
+        if (state.running !== undefined) store.setRunning(state.running)
+        if (state.lastError !== undefined) store.setLastError(state.lastError)
+        if (state.tasks) store.setTasks(state.tasks)
       },
       async queueDrained(projectPath, signal) {
         const { sweepResolvedReviews } = await import("@/lib/sweep-reviews")

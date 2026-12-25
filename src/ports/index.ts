@@ -8,6 +8,7 @@ import type { ChatState } from "@/stores/chat-store"
 import type { WikiState } from "@/stores/wiki-store"
 import type { ReviewOp } from "@/lib/review-items"
 import type { RunFinish, RunLogLine, RunStart, RunUpdate } from "@/lib/runs"
+import type { FileChangeTask } from "@/commands/file-sync"
 
 export type WorkflowSettings = Pick<
   WikiState,
@@ -42,8 +43,20 @@ export interface ReviewsPort {
   apply(projectPath: string, ops: ReviewOp[]): Promise<void>
 }
 
+/** What change detection tells the window about the open project's file watcher. */
+export interface FileSyncState {
+  running?: boolean
+  lastError?: string | null
+  tasks?: FileChangeTask[]
+  /** Forget the list and the error: the watcher stopped. */
+  clear?: boolean
+}
+
 export interface WorkspacePort {
-  filesChanged(projectPath: string, options?: { bumpDataVersion?: boolean }): Promise<void>
+  /** Files of `projectPath` changed; `paths` (relative to the project) lets the window reload the open file. */
+  filesChanged(projectPath: string, options?: { bumpDataVersion?: boolean; paths?: string[] }): Promise<void>
+  /** The file watcher's status for the open project changed. */
+  fileSyncState(state: FileSyncState): void
   /** The ingest queue of `projectPath` became empty after processing work. */
   queueDrained(projectPath: string, signal: AbortSignal): Promise<void>
   /** The watched folder of `projectPath` was scanned; the settings keep the time (only the window writes settings). */
