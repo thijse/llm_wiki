@@ -938,6 +938,7 @@
           "enabled": "Process sources in the background (test version)",
           "enabledHint": "The app adds sources to the wiki in a separate background program, so the work keeps going when this window reloads. The change takes effect after you restart the app.",
           "restartNeeded": "Restart the app to use this change.",
+          "nextTry": "tries again at {{time}}",
           "restart": "Restart the background program",
           "state": {
             "disabled": "Off",

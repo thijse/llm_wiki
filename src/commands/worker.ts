@@ -10,6 +10,8 @@ export interface WorkerStatus {
   lastError: string | null
   workerVersion: string | null
   nodeVersion: string | null
+  /** While the supervisor waits to start the worker again: when (milliseconds since 1970). */
+  nextRetryAtMs?: number | null
 }
 
 export interface WorkerEvent {

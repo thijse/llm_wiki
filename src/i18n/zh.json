@@ -938,6 +938,7 @@
           "enabled": "在后台进程中运行摄入（实验性）",
           "enabledHint": "在单独的后台进程中处理来源，因此刷新此窗口时摄入会继续进行。重启应用后生效。",
           "restartNeeded": "重启应用以应用此更改。",
+          "nextTry": "将于 {{time}} 重试",
           "restart": "重启后台进程",
           "state": {
             "disabled": "已关闭",

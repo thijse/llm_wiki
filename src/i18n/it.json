@@ -938,6 +938,7 @@
           "enabled": "Esegui l'ingest nel processo in background (sperimentale)",
           "enabledHint": "Elabora le fonti in un processo separato, così l'ingest continua quando questa finestra si ricarica. Ha effetto dopo il riavvio dell'app.",
           "restartNeeded": "Riavvia l'app per applicare questa modifica.",
+          "nextTry": "riprova alle {{time}}",
           "restart": "Riavvia il processo",
           "state": {
             "disabled": "Spento",

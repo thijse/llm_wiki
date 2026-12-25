@@ -83,6 +83,9 @@ export function BackgroundWorkerCard() {
             {status.workerVersion ? ` · ${status.workerVersion}` : ""}
             {status.nodeVersion ? ` · Node ${status.nodeVersion}` : ""}
             {status.lastError ? ` · ${status.lastError}` : ""}
+            {status.nextRetryAtMs
+              ? ` · ${t("settings.sections.maintenance.worker.nextTry", { time: new Date(status.nextRetryAtMs).toLocaleTimeString() })}`
+              : ""}
           </span>
           <Button
             variant="outline"

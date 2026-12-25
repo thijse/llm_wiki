@@ -29,6 +29,9 @@ const EVENT_LOG_CAPACITY: usize = 5_000;
 const RESTART_DELAYS_SECS: [u64; 3] = [1, 5, 30];
 const MAX_FAILURES: usize = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(600);
+/// After quick restarts failed (or a start cannot work, like a missing Node), try again after
+/// these pauses, then every hour: the cause may go away (a network drive, an update).
+const HOLD_OFF_SECS: [u64; 4] = [300, 900, 1800, 3600];
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -53,6 +56,8 @@ pub struct WorkerStatus {
     pub last_error: Option<String>,
     pub worker_version: Option<String>,
     pub node_version: Option<String>,
+    /// When the supervisor tries to start the worker again (milliseconds since 1970), while it waits.
+    pub next_retry_at_ms: Option<u64>,
 }
 
 type Reply = oneshot::Sender<Result<Value, String>>;
@@ -65,6 +70,8 @@ struct Inner {
     events: EventLog,
     settings: Option<Value>,
     failures: Vec<Instant>,
+    /// Long pauses taken since the worker last ran; picks the next pause.
+    hold_offs: usize,
     stopping: bool,
     listeners: HashMap<String, EventId>,
     restart_now: Option<oneshot::Sender<()>>,
@@ -97,6 +104,7 @@ impl WorkerSupervisor {
                     last_error: None,
                     worker_version: None,
                     node_version: None,
+                    next_retry_at_ms: None,
                 },
                 writer: None,
                 pending: HashMap::new(),
@@ -104,6 +112,7 @@ impl WorkerSupervisor {
                 events: EventLog::new(EVENT_LOG_CAPACITY),
                 settings: None,
                 failures: Vec::new(),
+                hold_offs: 0,
                 stopping: false,
                 listeners: HashMap::new(),
                 restart_now: None,
@@ -142,6 +151,7 @@ impl WorkerSupervisor {
     pub fn restart(&self) {
         let mut inner = self.lock();
         inner.failures.clear();
+        inner.hold_offs = 0;
         if let Some(writer) = inner.writer.as_ref() {
             if writer
                 .send(request_line(0, "shutdown", &Value::Null))
@@ -225,9 +235,20 @@ impl WorkerSupervisor {
     }
 
     fn set_state<R: Runtime>(&self, app: &AppHandle<R>, state: WorkerState, error: Option<String>) {
+        self.set_state_with_retry(app, state, error, None);
+    }
+
+    fn set_state_with_retry<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        state: WorkerState,
+        error: Option<String>,
+        next_retry_at_ms: Option<u64>,
+    ) {
         let status = {
             let mut inner = self.lock();
             inner.status.state = state;
+            inner.status.next_retry_at_ms = next_retry_at_ms;
             if error.is_some() {
                 inner.status.last_error = error;
             }
@@ -251,30 +272,27 @@ impl WorkerSupervisor {
                 RunEnd::Fatal(message) => (message, true),
             };
             eprintln!("[worker] {message}");
-            let failures = {
+            let (failures, hold_offs) = {
                 let mut inner = self.lock();
                 let now = Instant::now();
                 inner
                     .failures
                     .retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
                 inner.failures.push(now);
-                inner.failures.len()
+                (inner.failures.len(), inner.hold_offs)
             };
-            if fatal || failures >= MAX_FAILURES {
-                self.set_state(&app, WorkerState::Failed, Some(message));
-                let (tx, rx) = oneshot::channel();
-                self.lock().restart_now = Some(tx);
-                if rx.await.is_err() {
-                    return;
-                }
-                continue;
+            let retry = plan_retry(failures, hold_offs, fatal);
+            if retry.hold_off {
+                let mut inner = self.lock();
+                inner.hold_offs += 1;
+                inner.failures.clear();
             }
-            self.set_state(&app, WorkerState::Restarting, Some(message));
-            let delay = RESTART_DELAYS_SECS[(failures - 1).min(RESTART_DELAYS_SECS.len() - 1)];
+            let next_retry_at_ms = now_ms().saturating_add(retry.delay_secs.saturating_mul(1000));
+            self.set_state_with_retry(&app, retry.state, Some(message), Some(next_retry_at_ms));
             let (tx, rx) = oneshot::channel();
             self.lock().restart_now = Some(tx);
-            // Either the delay passed or a restart was requested; both mean: start again.
-            tokio::time::timeout(Duration::from_secs(delay), rx)
+            // Either the pause passed or a restart was requested; both mean: start again.
+            tokio::time::timeout(Duration::from_secs(retry.delay_secs), rx)
                 .await
                 .ok();
         }
@@ -416,6 +434,7 @@ impl WorkerSupervisor {
             let mut inner = self.lock();
             inner.status.generation += 1;
             inner.status.last_error = None;
+            inner.hold_offs = 0;
             inner.status.worker_version = result
                 .get("workerVersion")
                 .and_then(Value::as_str)
@@ -551,6 +570,39 @@ impl WorkerSupervisor {
     }
 }
 
+struct Retry {
+    state: WorkerState,
+    delay_secs: u64,
+    /// A long pause after quick restarts did not help.
+    hold_off: bool,
+}
+
+/// Quick restarts first; after `MAX_FAILURES` in `FAILURE_WINDOW`, or for a start that cannot
+/// work now, growing pauses (shown as Failed with the time of the next try).
+fn plan_retry(recent_failures: usize, hold_offs: usize, fatal: bool) -> Retry {
+    if fatal || recent_failures >= MAX_FAILURES {
+        return Retry {
+            state: WorkerState::Failed,
+            delay_secs: HOLD_OFF_SECS[hold_offs.min(HOLD_OFF_SECS.len() - 1)],
+            hold_off: true,
+        };
+    }
+    Retry {
+        state: WorkerState::Restarting,
+        delay_secs: RESTART_DELAYS_SECS[recent_failures
+            .saturating_sub(1)
+            .min(RESTART_DELAYS_SECS.len() - 1)],
+        hold_off: false,
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
 fn not_ready_message(status: &WorkerStatus) -> String {
     match status.state {
         WorkerState::Disabled => "The background worker is turned off".to_string(),
@@ -666,6 +718,36 @@ pub fn worker_restart(state: tauri::State<'_, WorkerSupervisor>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restarts_quickly_then_keeps_trying_with_growing_pauses() {
+        let quick: Vec<u64> = (1..MAX_FAILURES)
+            .map(|n| {
+                let retry = plan_retry(n, 0, false);
+                assert_eq!(retry.state, WorkerState::Restarting);
+                assert!(!retry.hold_off);
+                retry.delay_secs
+            })
+            .collect();
+        assert_eq!(quick, vec![1, 5, 30, 30]);
+
+        let pauses: Vec<u64> = (0..6)
+            .map(|hold_offs| {
+                let retry = plan_retry(MAX_FAILURES, hold_offs, false);
+                assert_eq!(retry.state, WorkerState::Failed);
+                assert!(retry.hold_off);
+                retry.delay_secs
+            })
+            .collect();
+        assert_eq!(pauses, vec![300, 900, 1800, 3600, 3600, 3600]);
+    }
+
+    #[test]
+    fn a_start_that_cannot_work_now_waits_instead_of_retrying_quickly() {
+        let retry = plan_retry(1, 0, true);
+        assert_eq!(retry.state, WorkerState::Failed);
+        assert_eq!(retry.delay_secs, 300);
+    }
 
     #[test]
     fn builds_json_rpc_lines() {
