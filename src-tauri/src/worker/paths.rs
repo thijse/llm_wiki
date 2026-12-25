@@ -49,7 +49,25 @@ pub fn resolve(places: &SearchPlaces) -> Result<Launch, String> {
         .ok_or_else(|| {
             "Worker script not found: no worker/worker.mjs next to the app and no LLM_WIKI_WORKER; run npm run build:worker".to_string()
         })?;
-    Ok(Launch { node, script })
+    Ok(Launch {
+        node: plain_path(node),
+        script: plain_path(script),
+    })
+}
+
+/// Tauri gives the resource folder as `\\?\C:\...` on Windows. Node cannot load a main script
+/// from such a path (it fails with EISDIR on `C:`), so pass the ordinary form instead.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    path
 }
 
 fn find_on_path(path_env: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
@@ -118,6 +136,26 @@ mod tests {
         assert_eq!(launch.script, repo.join("worker.mjs"));
         std::fs::remove_dir_all(bin).unwrap();
         std::fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn removes_the_windows_long_path_prefix_that_node_cannot_load() {
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\C:\Apps\LLM Wiki\worker\worker.mjs")),
+            PathBuf::from(r"C:\Apps\LLM Wiki\worker\worker.mjs")
+        );
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\UNC\server\share\worker.mjs")),
+            PathBuf::from(r"\\server\share\worker.mjs")
+        );
+        assert_eq!(
+            plain_path(PathBuf::from(r"C:\Apps\worker.mjs")),
+            PathBuf::from(r"C:\Apps\worker.mjs")
+        );
+        assert_eq!(
+            plain_path(PathBuf::from("/opt/llm-wiki/worker.mjs")),
+            PathBuf::from("/opt/llm-wiki/worker.mjs")
+        );
     }
 
     #[test]
