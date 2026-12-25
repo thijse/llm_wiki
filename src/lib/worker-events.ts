@@ -32,12 +32,22 @@ import { setRunOwner } from "@/lib/window-runs"
 import { useWikiStore } from "@/stores/wiki-store"
 import { createOutbox } from "@/lib/worker-outbox"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
+import { useDedupScanStore } from "@/stores/dedup-scan-store"
+import type { DuplicateDetectionProgress } from "@/lib/dedup-runner"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
 function isCurrentProject(projectPath: unknown): projectPath is string {
   const project = useWikiStore.getState().project
   return typeof projectPath === "string" && !!project && normalizePath(project.path) === normalizePath(projectPath)
+}
+
+const DEDUP_STAGES = ["loading", "embedding", "scanning"] as const
+
+function dedupProgress(value: unknown): DuplicateDetectionProgress | null {
+  if (!isRecord(value) || typeof value.completed !== "number" || typeof value.total !== "number") return null
+  const stage = DEDUP_STAGES.find((s) => s === value.stage)
+  return stage ? { stage, completed: value.completed, total: value.total } : null
 }
 
 /** Apply one worker event to the screen. Every handler tolerates seeing an event twice. */
@@ -74,6 +84,14 @@ export function applyWorkerEvent(event: WorkerEvent): void {
     case "fileSync.state":
       workspace().fileSyncState(payload as FileSyncState)
       break
+    case "dedup.progress": {
+      const scan = useDedupScanStore.getState()
+      const progress = dedupProgress(payload.progress)
+      if (scan.scanning && progress && typeof payload.projectPath === "string" && scan.projectPath === payload.projectPath) {
+        useDedupScanStore.setState({ progress })
+      }
+      break
+    }
     case "scheduledImport.scanned":
       if (typeof payload.projectPath === "string" && typeof payload.lastScan === "number") {
         workspace()

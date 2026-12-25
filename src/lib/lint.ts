@@ -2,7 +2,7 @@ import { readFile, listDirectory } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import type { LlmConfig } from "@/stores/wiki-store"
 import type { FileNode } from "@/types/wiki"
-import { useActivityStore } from "@/stores/activity-store"
+import { activity as activityPort } from "@/ports"
 import { getFileName, getRelativePath, normalizePath } from "@/lib/path-utils"
 import { buildLanguageDirective } from "@/lib/output-language"
 import { normalizeReviewTitle } from "@/lib/review-utils"
@@ -208,7 +208,7 @@ export async function runSemanticLint(
   signal?: AbortSignal,
 ): Promise<LintResult[]> {
   const pp = normalizePath(projectPath)
-  const activity = useActivityStore.getState()
+  const activity = activityPort()
   const activityId = activity.addItem({
     type: "lint",
     title: "Semantic wiki lint",

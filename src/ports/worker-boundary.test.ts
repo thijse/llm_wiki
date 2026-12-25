@@ -116,6 +116,10 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/mail/mail-import.ts"])).toEqual([])
   })
 
+  it("keeps lint ready to run in the worker", () => {
+    expect(findViolations(["src/lib/lint-pass.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })

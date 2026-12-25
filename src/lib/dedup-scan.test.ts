@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DuplicateDetectionOptions } from "@/lib/dedup-runner"
 
 const detect = vi.hoisted(() => vi.fn())
+const workerCall = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/dedup-runner", () => ({ runDuplicateDetection: detect }))
+vi.mock("@/commands/worker", () => ({ workerCall, workerNotify: vi.fn(async () => {}) }))
 
 import { startDuplicateScan } from "@/lib/dedup-scan"
+import { setQueueMode } from "@/lib/ingest-queue-client"
+import { applyWorkerEvent } from "@/lib/worker-events"
 import { stopRun, windowRunStops } from "@/lib/window-runs"
 import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { LlmConfig } from "@/stores/wiki-store"
@@ -14,7 +18,34 @@ const group = { slugs: ["cat", "cats"], reason: "plural", confidence: "high" }
 
 beforeEach(() => {
   detect.mockReset()
+  workerCall.mockReset()
+  setQueueMode("local")
   useDedupScanStore.setState({ projectPath: null, scanning: false, progress: null, error: null, completed: false, groups: [] })
+})
+
+describe("startDuplicateScan with the background worker on", () => {
+  it("lets the worker scan, shows its progress, and keeps the groups it returns", async () => {
+    setQueueMode("worker")
+    let answer: (value: unknown) => void = () => {}
+    workerCall.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const scan = startDuplicateScan("C:/Wiki/P", llm)
+    await vi.waitFor(() => expect(workerCall).toHaveBeenCalledWith("dedup.scan", { projectPath: "C:/Wiki/P" }, expect.any(Number)))
+    const progress = { stage: "scanning", completed: 2, total: 5 }
+    applyWorkerEvent({ id: 1, topic: "dedup.progress", payload: { projectPath: "C:/Wiki/Other", progress: { ...progress, completed: 4 } } })
+    applyWorkerEvent({ id: 2, topic: "dedup.progress", payload: { projectPath: "C:/Wiki/P", progress } })
+    expect(useDedupScanStore.getState().progress).toEqual(progress)
+    answer({ groups: [group], cancelled: false })
+    await scan
+    expect(useDedupScanStore.getState()).toMatchObject({ completed: true, groups: [{ canonicalSlug: "cat" }] })
+    expect(detect).not.toHaveBeenCalled()
+  })
+
+  it("shows no error when the worker's scan was stopped", async () => {
+    setQueueMode("worker")
+    workerCall.mockResolvedValue({ groups: [], cancelled: true })
+    await startDuplicateScan("C:/Wiki/P", llm)
+    expect(useDedupScanStore.getState()).toMatchObject({ scanning: false, completed: false, error: null })
+  })
 })
 
 describe("startDuplicateScan", () => {
