@@ -6,7 +6,6 @@ import { runSemanticLint, runStructuralLint, type LintResult } from "@/lib/lint"
 import { loadLintConfig, type LintConfig } from "@/lib/lint-config"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { normalizePath } from "@/lib/path-utils"
-import { registerRunAbort, stopRun } from "@/lib/window-runs"
 import { runs } from "@/ports"
 import { useLintStore } from "@/stores/lint-store"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -18,10 +17,10 @@ export interface LintPassOptions {
   trigger?: string
 }
 
-let activeRunId: string | null = null
+let activeController: AbortController | null = null
 
 export function stopLintPass(): void {
-  if (activeRunId) stopRun(activeRunId)
+  activeController?.abort()
 }
 
 const TYPE_NAMES: Record<LintResult["type"], string> = {
@@ -33,12 +32,12 @@ const TYPE_NAMES: Record<LintResult["type"], string> = {
 
 /** Returns the findings, or null when a pass is already running or this one was stopped. */
 export async function runLintPass(projectPath: string, options: LintPassOptions = {}): Promise<LintResult[] | null> {
-  if (activeRunId) return null
+  if (activeController) return null
   const pp = normalizePath(projectPath)
   const controller = new AbortController()
   const run = runs().start({ activity: "lint", projectPath: pp, trigger: options.trigger ?? "manual", step: "Checking pages" })
-  activeRunId = run
-  const unregister = registerRunAbort(run, controller)
+  activeController = controller
+  runs().onStop(run, () => controller.abort())
   useLintStore.getState().clearItems()
   try {
     const config = options.config ?? (await loadLintConfig(pp))
@@ -82,7 +81,6 @@ export async function runLintPass(projectPath: string, options: LintPassOptions 
     runs().finish(run, { state: "failed", step: "Lint failed", error: err instanceof Error ? err.message : String(err) })
     throw err
   } finally {
-    unregister()
-    activeRunId = null
+    activeController = null
   }
 }

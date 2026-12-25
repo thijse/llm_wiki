@@ -1,7 +1,7 @@
 import type { ActivityItem } from "@/stores/activity-store"
 import type { WorkflowPorts, WorkflowSettings } from "@/ports"
 import type { ReviewOp } from "@/lib/review-items"
-import { runsPortFrom, type RunOp } from "@/lib/runs"
+import { runsPortFrom, type RunOp, type RunStops } from "@/lib/runs"
 
 export type Publish = (topic: string, payload: unknown) => void
 export type ApplyReviews = (projectPath: string, ops: ReviewOp[]) => Promise<unknown>
@@ -14,7 +14,7 @@ const MAX_FINISHED_ITEMS = 100
  * Workflow ports for the worker. Settings are a snapshot the app window pushes (`settings.update`);
  * everything the screen shows is published as an event that the Rust core relays to the window.
  */
-export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, applyRun: ApplyRun) {
+export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, applyRun: ApplyRun, runStops?: RunStops) {
   let snapshot: WorkflowSettings | null = null
   const items = new Map<string, ActivityItem>()
   let counter = 0
@@ -52,7 +52,7 @@ export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, 
         await applyReviews(projectPath, ops)
       },
     },
-    runs: runsPortFrom(applyRun),
+    runs: runsPortFrom(applyRun, runStops),
     workspace: {
       async filesChanged(projectPath, options) {
         publish("files.changed", { projectPath, bumpDataVersion: options?.bumpDataVersion ?? false })

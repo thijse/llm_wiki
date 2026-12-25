@@ -115,6 +115,7 @@ export async function initBackgroundWorker(): Promise<void> {
       await workerCall("runs.apply", { ops })
     },
     list: (projectPath) => workerCall<RunRecord[]>("runs.list", { projectPath }),
+    stop: (runId) => workerCall<boolean>("runs.stop", { id: runId }),
   })
   setReviewForwarder(async (projectPath, ops) => {
     try {

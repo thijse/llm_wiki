@@ -68,6 +68,8 @@ export interface RunsPort {
   start(run: Omit<RunStart, "id" | "at">): string
   update(id: string, update: RunUpdate): void
   log(id: string, text: string, options?: Pick<RunLogLine, "level" | "refs">): void
+  /** Makes the run stoppable from the Activity page; forgotten when the run finishes. */
+  onStop(id: string, stop: () => void): void
   finish(id: string, finish: Omit<RunFinish, "at">): void
 }
 

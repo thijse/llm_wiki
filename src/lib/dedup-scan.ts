@@ -1,5 +1,5 @@
 import { runDuplicateDetection } from "@/lib/dedup-runner"
-import { registerRunAbort } from "@/lib/window-runs"
+import { runs } from "@/ports"
 import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { LlmConfig } from "@/stores/wiki-store"
 
@@ -15,13 +15,10 @@ export async function startDuplicateScan(projectPath: string, llmConfig: LlmConf
     progress: { stage: "loading", completed: 0, total: 1 },
   })
   const controller = new AbortController()
-  let unregister = () => {}
   try {
     const detected = await runDuplicateDetection(projectPath, llmConfig, {
       signal: controller.signal,
-      onRun: (runId) => {
-        unregister = registerRunAbort(runId, controller)
-      },
+      onRun: (runId) => runs().onStop(runId, () => controller.abort()),
       onProgress: (progress) => useDedupScanStore.setState({ progress }),
     })
     useDedupScanStore.setState({
@@ -31,7 +28,6 @@ export async function startDuplicateScan(projectPath: string, llmConfig: LlmConf
   } catch (err) {
     if (!controller.signal.aborted) useDedupScanStore.setState({ error: err instanceof Error ? err.message : String(err) })
   } finally {
-    unregister()
     useDedupScanStore.setState({ scanning: false, progress: null })
   }
 }

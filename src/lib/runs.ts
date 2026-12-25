@@ -41,6 +41,8 @@ export interface RunRecord {
   stats?: Record<string, number>
   /** The run needs the user (for example removals held back for a confirmation). */
   needsAttention?: string
+  /** The process running it can stop it (the Stop button). */
+  stoppable?: boolean
   error?: string
   log: RunLogLine[]
 }
@@ -61,6 +63,7 @@ export interface RunUpdate {
   /** Merged into the existing numbers. */
   stats?: Record<string, number>
   needsAttention?: string
+  stoppable?: boolean
 }
 
 export interface RunFinish {
@@ -83,8 +86,31 @@ export function newRunId(now = Date.now()): string {
   return `run-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** The stop functions of the runs one process is running. */
+export function createRunStops() {
+  const stops = new Map<string, () => void>()
+  return {
+    register(id: string, stop: () => void): void {
+      stops.set(id, stop)
+    },
+    clear(id: string): void {
+      stops.delete(id)
+    },
+    has: (id: string): boolean => stops.has(id),
+    /** Returns false when this process does not run that run. */
+    stop(id: string): boolean {
+      const stop = stops.get(id)
+      if (!stop) return false
+      stop()
+      return true
+    },
+  }
+}
+
+export type RunStops = ReturnType<typeof createRunStops>
+
 /** The runs port on top of a function that applies operations; it adds ids and times. */
-export function runsPortFrom(apply: (op: RunOp) => void) {
+export function runsPortFrom(apply: (op: RunOp) => void, stops: RunStops = createRunStops()) {
   const safely = (op: RunOp) => {
     try {
       apply(op)
@@ -105,7 +131,12 @@ export function runsPortFrom(apply: (op: RunOp) => void) {
     log(id: string, text: string, options: Pick<RunLogLine, "level" | "refs"> = {}): void {
       safely({ kind: "log", id, line: { at: Date.now(), text, ...options } })
     },
+    onStop(id: string, stop: () => void): void {
+      stops.register(id, stop)
+      safely({ kind: "update", id, update: { stoppable: true } })
+    },
     finish(id: string, finish: Omit<RunFinish, "at">): void {
+      stops.clear(id)
       safely({ kind: "finish", id, finish: { ...finish, at: Date.now() } })
     },
   }
@@ -169,6 +200,7 @@ export function applyRunOp(runs: RunRecord[], op: RunOp): { runs: RunRecord[]; c
         endedAt: op.finish.at,
         step: op.finish.step ?? old.step,
         error: op.finish.error,
+        stoppable: undefined,
       }
       break
     }
@@ -180,7 +212,7 @@ export function applyRunOp(runs: RunRecord[], op: RunOp): { runs: RunRecord[]; c
 
 /** Runs saved as running belonged to a process that is gone: they were interrupted. */
 export function markInterrupted(runs: RunRecord[], at: number): RunRecord[] {
-  return runs.map((run) => (run.state === "running" ? { ...run, state: "interrupted", endedAt: at } : run))
+  return runs.map((run) => (run.state === "running" ? { ...run, state: "interrupted", endedAt: at, stoppable: undefined } : run))
 }
 
 function isRunRecord(value: unknown): value is RunRecord {

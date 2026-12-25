@@ -5,8 +5,10 @@ import {
   otherProjectRuns,
   progressShare,
   projectLabel,
+  queueControls,
   resolveRefPath,
   summarizeActivity,
+  watchedFolderTimer,
 } from "@/lib/activities"
 import type { RunRecord } from "@/lib/runs"
 
@@ -45,6 +47,37 @@ describe("attentionCount", () => {
     const runs = [run("a", 10, { state: "failed" }), run("b", 10, { activity: "ingest", state: "interrupted" })]
     expect(attentionCount(runs, P, 0)).toBe(2)
     expect(attentionCount(runs, P, 100)).toBe(0)
+  })
+})
+
+describe("queueControls", () => {
+  const idle = { pending: 0, processing: 0, failed: 0, cancelled: 0, userPaused: false, blockedOnLlmConfig: false }
+
+  it("shows nothing and offers nothing for an empty, running queue", () => {
+    expect(queueControls(idle)).toEqual({ line: null, canPause: false, canResume: false, canRetry: false })
+  })
+
+  it("offers Pause while sources wait or are being processed", () => {
+    expect(queueControls({ ...idle, pending: 3, processing: 1 })).toMatchObject({
+      line: { waiting: 3, working: 1, stopped: 0, paused: false },
+      canPause: true,
+      canResume: false,
+    })
+  })
+
+  it("offers Resume when paused by the user or blocked by a missing model, and Retry for stopped sources", () => {
+    expect(queueControls({ ...idle, pending: 2, userPaused: true })).toMatchObject({ canPause: false, canResume: true })
+    expect(queueControls({ ...idle, blockedOnLlmConfig: true })).toMatchObject({ canResume: true, line: { paused: true } })
+    expect(queueControls({ ...idle, failed: 1, cancelled: 2 })).toMatchObject({ canRetry: true, line: { stopped: 3 } })
+  })
+})
+
+describe("watchedFolderTimer", () => {
+  it("tells a missing folder, a timer that is off, and a running timer apart", () => {
+    expect(watchedFolderTimer({ enabled: true, path: "", interval: 60 })).toBe("no-folder")
+    expect(watchedFolderTimer({ enabled: false, path: "D:/Inbox", interval: 60 })).toBe("off")
+    expect(watchedFolderTimer({ enabled: true, path: "D:/Inbox", interval: 0 })).toBe("off")
+    expect(watchedFolderTimer({ enabled: true, path: "D:/Inbox", interval: 60 })).toBe("on")
   })
 })
 

@@ -619,6 +619,8 @@ export interface AutoIngestOptions {
    * the project mutex; autoIngest always acquires it inside this callback.
    */
   runCommit?: IngestCommitRunner
+  /** Lets the Activity page stop this source (the queue cancels its task). */
+  onStop?: () => void
 }
 
 export async function autoIngest(
@@ -634,6 +636,7 @@ export async function autoIngest(
   const sp = normalizePath(sourcePath)
   const fileName = getFileName(sp)
   const run = runs().start({ activity: "ingest", projectPath: pp, trigger: fileName, step: `Processing ${fileName}` })
+  if (options?.onStop) runs().onStop(run, options.onStop)
   try {
     const written = await withProjectLock(
       `ingest-source\0${pp}\0${sp}`,

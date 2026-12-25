@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import {
   AlertCircle,
@@ -9,7 +9,9 @@ import {
   CircleDashed,
   CircleSlash,
   Loader2,
+  Pause,
   Play,
+  RotateCcw,
   Square,
   XCircle,
 } from "lucide-react"
@@ -21,14 +23,24 @@ import {
   otherProjectRuns,
   progressShare,
   projectLabel,
+  queueControls,
   resolveRefPath,
   summarizeActivity,
+  watchedFolderTimer,
   type ActivityId,
   type ActivitySummary,
 } from "@/lib/activities"
 import type { RunRecord, RunRef } from "@/lib/runs"
-import { canStopRun, stopRun } from "@/lib/window-runs"
+import { stopRun } from "@/lib/window-runs"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
+import {
+  getQueueSummary,
+  pauseProcessing,
+  resumeProcessing,
+  retryAllStoppedTasks,
+  subscribeIngestQueue,
+} from "@/lib/ingest-queue-client"
+import { requestSettingsSection } from "@/lib/settings-nav"
 import { useRunStore } from "@/stores/run-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
@@ -123,9 +135,24 @@ interface CardProps {
   runNowLabelKey?: string
   /** Shown when the start button is disabled. */
   runNowHintKey?: string
+  /** Extra lines under the status line, for example the queue. */
+  notes?: string[]
+  /** Extra buttons next to the start button, for example Pause. */
+  extraButtons?: { key: string; label: string; onClick: () => void; icon?: ReactNode }[]
 }
 
-function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSettings, openLabelKey, runNowLabelKey, runNowHintKey }: CardProps) {
+function ActivityCard({
+  activity,
+  summary,
+  onRunNow,
+  runNowDisabled,
+  onOpenSettings,
+  openLabelKey,
+  runNowLabelKey,
+  runNowHintKey,
+  notes = [],
+  extraButtons = [],
+}: CardProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const { latest, running } = summary
@@ -152,14 +179,30 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
           </div>
           <p className="text-sm text-muted-foreground">{t(`activityPage.activities.${activity}.description`)}</p>
           <p className="mt-1 truncate text-sm">{statusLine}</p>
+          {notes.map((note) => (
+            <p key={note} className="truncate text-sm text-muted-foreground">{note}</p>
+          ))}
           {running && <ProgressBar run={running} />}
           {!running && latest?.needsAttention && <p className="mt-1 text-sm text-amber-600 dark:text-amber-400">{latest.needsAttention}</p>}
           {!running && latest?.error && <p className="mt-1 truncate text-sm text-red-600" title={latest.error}>{latest.error}</p>}
         </div>
         {open ? <ChevronUp className="h-5 w-5 shrink-0 text-muted-foreground" /> : <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground" />}
       </button>
-      {running && canStopRun(running.id) && (
-        <Button size="sm" variant="outline" className="shrink-0" onClick={() => stopRun(running.id)}>
+      {extraButtons.map((button) => (
+        <Button key={button.key} size="sm" variant="outline" className="shrink-0" onClick={button.onClick}>
+          {button.icon}
+          {button.label}
+        </Button>
+      ))}
+      {running?.stoppable && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => {
+            stopRun(running.id).catch((err: unknown) => console.error("[Activity] Stop failed:", err))
+          }}
+        >
           <Square className="mr-1 h-3.5 w-3.5" />
           {t("activityPage.stop")}
         </Button>
@@ -222,20 +265,27 @@ function ActivityCard({ activity, summary, onRunNow, runNowDisabled, onOpenSetti
 }
 
 export function ActivityView() {
+  const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
   const llmConfig = useWikiStore((s) => s.llmConfig)
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
+  const [queue, setQueue] = useState(() => getQueueSummary())
 
   useEffect(() => {
     markSeen()
   }, [markSeen, runs])
 
+  useEffect(() => subscribeIngestQueue(() => setQueue(getQueueSummary())), [])
+
   if (!project) return <ActivityPageContent runs={runs} />
 
-  const openSettings = () => setActiveView("settings")
+  const openSettings = (section: string) => () => {
+    requestSettingsSection(section)
+    setActiveView("settings")
+  }
   const runLint = () => {
     import("@/lib/lint-run")
       .then(({ runLintPass }) => runLintPass(project.path))
@@ -256,18 +306,52 @@ export function ActivityView() {
       .then(({ startDuplicateScan }) => startDuplicateScan(project.path, llmConfig))
       .catch((err: unknown) => console.error("[Activity] Duplicate scan failed:", err))
   }
+  const setWatchedFolderTimer = (enabled: boolean) => () => {
+    import("@/lib/scheduled-import")
+      .then(({ setScheduledImportEnabled }) => setScheduledImportEnabled(project, enabled))
+      .catch((err: unknown) => console.error("[Activity] Changing the watched folder timer failed:", err))
+  }
+  const retryStopped = () => {
+    retryAllStoppedTasks().catch((err: unknown) => console.error("[Activity] Retry failed:", err))
+  }
+
+  const controls = queueControls(queue)
+  const queueNote = controls.line
+    ? [
+        t("activityPage.queueLine", { waiting: controls.line.waiting, working: controls.line.working }),
+        controls.line.stopped > 0 ? t("activityPage.queueStopped", { count: controls.line.stopped }) : null,
+        controls.line.paused ? t("activityPage.paused") : null,
+      ].filter(Boolean).join(" · ")
+    : null
+  const ingestButtons: NonNullable<CardProps["extraButtons"]> = []
+  if (controls.canPause) ingestButtons.push({ key: "pause", label: t("activityPage.pause"), onClick: pauseProcessing, icon: <Pause className="mr-1 h-3.5 w-3.5" /> })
+  if (controls.canResume) ingestButtons.push({ key: "resume", label: t("activityPage.resume"), onClick: resumeProcessing, icon: <Play className="mr-1 h-3.5 w-3.5" /> })
+  if (controls.canRetry) ingestButtons.push({ key: "retry", label: t("activityPage.retry"), onClick: retryStopped, icon: <RotateCcw className="mr-1 h-3.5 w-3.5" /> })
+
+  const timer = watchedFolderTimer(scheduledImportConfig)
+  const watchedButtons: NonNullable<CardProps["extraButtons"]> =
+    timer === "on"
+      ? [{ key: "pause", label: t("activityPage.pauseTimer"), onClick: setWatchedFolderTimer(false), icon: <Pause className="mr-1 h-3.5 w-3.5" /> }]
+      : timer === "off"
+        ? [{ key: "resume", label: t("activityPage.resumeTimer"), onClick: setWatchedFolderTimer(true), icon: <Play className="mr-1 h-3.5 w-3.5" /> }]
+        : []
+
   const actions: CardActions = {
     ingest: {
       onRunNow: checkSources,
       runNowLabelKey: "activityPage.checkNow",
       onOpenSettings: () => setActiveView("sources"),
       openLabelKey: "activityPage.openSources",
+      notes: queueNote ? [queueNote] : [],
+      extraButtons: ingestButtons,
     },
     "scheduled-import": {
       onRunNow: scanWatchedFolder,
-      runNowDisabled: !scheduledImportConfig.path,
+      runNowDisabled: timer === "no-folder",
       runNowHintKey: "activityPage.needsFolder",
-      onOpenSettings: openSettings,
+      onOpenSettings: openSettings("scheduled-import"),
+      notes: [timer === "on" ? t("activityPage.timerOn", { minutes: scheduledImportConfig.interval }) : timer === "off" ? t("activityPage.timerOff") : t("activityPage.needsFolder")],
+      extraButtons: watchedButtons,
     },
     lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint"), openLabelKey: "activityPage.openFindings" },
     "duplicate-scan": {

@@ -4,17 +4,20 @@
  * changes of its own activities and shows the worker's list.
  */
 import { createRunLedger, type RunLedger } from "@/lib/run-ledger"
-import type { RunOp, RunRecord } from "@/lib/runs"
+import { createRunStops, type RunOp, type RunRecord } from "@/lib/runs"
 import { useRunStore } from "@/stores/run-store"
 
 export interface RunOwner {
   apply(ops: RunOp[]): Promise<void>
   list(projectPath: string): Promise<RunRecord[]>
+  /** Stops a run that the owner runs; false when it does not run it. */
+  stop(runId: string): Promise<boolean>
 }
 
 let owner: RunOwner | null = null
 let ledger: RunLedger | null = null
-const aborts = new Map<string, AbortController>()
+/** Stop functions of the runs this window runs (lint, the duplicate scan, ingest with the worker off). */
+export const windowRunStops = createRunStops()
 
 /** Set when the background worker owns the runs. */
 export function setRunOwner(next: RunOwner | null): void {
@@ -46,21 +49,8 @@ export async function loadProjectRuns(projectPath: string): Promise<void> {
   useRunStore.getState().setProjectRuns(projectPath, runs)
 }
 
-/** Lets the Stop button end a run that the window started. */
-export function registerRunAbort(runId: string, controller: AbortController): () => void {
-  aborts.set(runId, controller)
-  return () => {
-    if (aborts.get(runId) === controller) aborts.delete(runId)
-  }
-}
-
-export function canStopRun(runId: string): boolean {
-  return aborts.has(runId)
-}
-
-export function stopRun(runId: string): boolean {
-  const controller = aborts.get(runId)
-  if (!controller) return false
-  controller.abort()
-  return true
+/** The Stop button: stops the run here, or asks the background worker to. */
+export async function stopRun(runId: string): Promise<boolean> {
+  if (windowRunStops.stop(runId)) return true
+  return owner ? owner.stop(runId) : false
 }

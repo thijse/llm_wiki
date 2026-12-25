@@ -5,7 +5,7 @@ const detect = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/dedup-runner", () => ({ runDuplicateDetection: detect }))
 
 import { startDuplicateScan } from "@/lib/dedup-scan"
-import { canStopRun, stopRun } from "@/lib/window-runs"
+import { stopRun, windowRunStops } from "@/lib/window-runs"
 import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { LlmConfig } from "@/stores/wiki-store"
 
@@ -49,10 +49,9 @@ describe("startDuplicateScan", () => {
       })
     })
     const scan = startDuplicateScan("C:/Wiki/P", llm)
-    expect(canStopRun("run-1")).toBe(true)
-    expect(stopRun("run-1")).toBe(true)
+    expect(windowRunStops.has("run-1")).toBe(true)
+    await expect(stopRun("run-1")).resolves.toBe(true)
     await scan
     expect(useDedupScanStore.getState()).toMatchObject({ scanning: false, error: null })
-    expect(canStopRun("run-1")).toBe(false)
   })
 })

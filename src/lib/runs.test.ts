@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { applyRunOp, markInterrupted, MAX_FINISHED_RUNS, MAX_LOG_LINES, parseRuns, type RunRecord } from "@/lib/runs"
+import { applyRunOp, createRunStops, markInterrupted, MAX_FINISHED_RUNS, MAX_LOG_LINES, parseRuns, runsPortFrom, type RunRecord } from "@/lib/runs"
 import { createRunLedger } from "@/lib/run-ledger"
 
 const P = "C:/Wiki/P"
@@ -57,6 +57,30 @@ describe("applyRunOp", () => {
     expect(markInterrupted(runs, 9)[0]).toMatchObject({ state: "interrupted", endedAt: 9 })
     expect(parseRuns([...runs, { id: 1 }, null, "x"])).toHaveLength(1)
     expect(parseRuns({})).toEqual([])
+  })
+})
+
+describe("runsPortFrom and run stops", () => {
+  it("marks a run stoppable, stops it through its process, and forgets the stop when it finishes", () => {
+    let runs: RunRecord[] = []
+    const stops = createRunStops()
+    const port = runsPortFrom((op) => {
+      runs = applyRunOp(runs, op).runs
+    }, stops)
+    const id = port.start({ activity: "ingest", projectPath: P })
+    let stopped = 0
+    port.onStop(id, () => stopped++)
+    expect(runs[0].stoppable).toBe(true)
+    expect(stops.stop(id)).toBe(true)
+    expect(stopped).toBe(1)
+    port.finish(id, { state: "stopped" })
+    expect(runs[0]).toMatchObject({ state: "stopped", stoppable: undefined })
+    expect(stops.stop(id)).toBe(false)
+  })
+
+  it("never marks an interrupted run as stoppable", () => {
+    const runs = [{ id: "a", activity: "lint", projectPath: P, state: "running" as const, startedAt: 1, stoppable: true, log: [] }]
+    expect(markInterrupted(runs, 2)[0].stoppable).toBeUndefined()
   })
 })
 

@@ -9,6 +9,43 @@ export type ActivityId = "ingest" | "scheduled-import" | "lint" | "duplicate-sca
 /** In the order the page shows them. */
 export const ACTIVITY_IDS: ActivityId[] = ["ingest", "scheduled-import", "lint", "duplicate-scan"]
 
+/** The parts of the ingest queue's summary the ingest card uses. */
+export interface QueueCounts {
+  pending: number
+  processing: number
+  failed: number
+  cancelled: number
+  userPaused: boolean
+  blockedOnLlmConfig: boolean
+}
+
+export interface QueueControls {
+  /** Shown under the card's status line; null when the queue is empty and running. */
+  line: { waiting: number; working: number; stopped: number; paused: boolean } | null
+  canPause: boolean
+  canResume: boolean
+  /** Failed or cancelled sources can be tried again. */
+  canRetry: boolean
+}
+
+export function queueControls(q: QueueCounts): QueueControls {
+  const active = q.pending + q.processing
+  const stopped = q.failed + q.cancelled
+  const paused = q.userPaused || q.blockedOnLlmConfig
+  return {
+    line: active > 0 || stopped > 0 || paused ? { waiting: q.pending, working: q.processing, stopped, paused } : null,
+    canPause: active > 0 && !paused,
+    canResume: paused,
+    canRetry: stopped > 0,
+  }
+}
+
+/** The watched folder's timer as the card shows it. */
+export function watchedFolderTimer(config: { enabled: boolean; path: string; interval: number }): "no-folder" | "off" | "on" {
+  if (!config.path) return "no-folder"
+  return config.enabled && config.interval > 0 ? "on" : "off"
+}
+
 export interface ActivitySummary {
   /** The newest run, running or not. */
   latest?: RunRecord

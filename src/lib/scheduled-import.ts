@@ -743,6 +743,19 @@ export async function scanAndImport(
   return { heldRemovals }
 }
 
+/** Pause or resume the watched folder's timer (the Activity page); saved like the settings do. */
+export async function setScheduledImportEnabled(
+  project: WikiProject,
+  enabled: boolean,
+): Promise<ScheduledImportConfig> {
+  const next = { ...useWikiStore.getState().scheduledImportConfig, enabled }
+  await saveScheduledImportConfig(project.path, next)
+  useWikiStore.getState().setScheduledImportConfig(next)
+  // The scheduler also covers other projects, so it keeps running; a disabled config is skipped.
+  startScheduledImport(project, next)
+  return next
+}
+
 export function startScheduledImport(
   project: WikiProject,
   config: ScheduledImportConfig,

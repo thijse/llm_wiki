@@ -510,6 +510,23 @@ describe("ingest-queue — concurrent workers", () => {
     expect(getQueue().find((task) => task.sourcePath === "a.md")?.status).toBe("cancelled")
   })
 
+  it("gives each source a Stop that cancels its own task (the Activity page's Stop)", async () => {
+    const stops = new Map<string, () => void>()
+    mockAutoIngest.mockImplementation((_projectPath, sourcePath, _config, signal, _folder, _onFile, options) => {
+      const deferred = createDeferred<string[]>()
+      if (options?.onStop) stops.set(sourcePath, options.onStop)
+      signal?.addEventListener("abort", () => deferred.reject(new Error("aborted")))
+      return deferred.promise
+    })
+
+    await enqueueBatch(TEST_ID, [{ sourcePath: "a.md", folderContext: "" }])
+    await waitFor(() => stops.size === 1)
+    stops.get(`${TEST_PATH}/a.md`)?.()
+
+    await waitFor(() => getQueue().find((task) => task.sourcePath === "a.md")?.status === "cancelled")
+    expect(getQueueSummary().processing).toBe(0)
+  })
+
   it("does not delete merged pages when cancelling a worker", async () => {
     const finish = createDeferred<string[]>()
     mockAutoIngest.mockImplementation(

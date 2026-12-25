@@ -42,4 +42,25 @@ describe("ActivityPageContent", () => {
     expect(log).toContain(">a.md<")
     expect(log).toContain(">b.md<")
   })
+
+  it("offers Stop only for a run that can be stopped, and shows a card's notes and extra buttons", () => {
+    const running = { id: "a", activity: "ingest", projectPath: "C:/Wiki/P", state: "running" as const, startedAt: 1, log: [] }
+    const withoutStop = renderToStaticMarkup(<ActivityPageContent projectPath="C:/Wiki/P" runs={[running]} />)
+    expect(withoutStop).not.toContain(">Stop<")
+    const html = renderToStaticMarkup(
+      <ActivityPageContent
+        projectPath="C:/Wiki/P"
+        runs={[{ ...running, stoppable: true }]}
+        actions={{
+          ingest: {
+            notes: ["Waiting: 3, working on: 1"],
+            extraButtons: [{ key: "pause", label: "Pause", onClick: () => {} }],
+          },
+        }}
+      />,
+    )
+    expect(html).toContain("Stop")
+    expect(html).toContain("Waiting: 3, working on: 1")
+    expect(html).toContain(">Pause<")
+  })
 })

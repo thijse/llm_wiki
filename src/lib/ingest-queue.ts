@@ -1215,7 +1215,7 @@ async function runTask(
       run.controller.signal,
       task.folderContext,
       trackWrittenFile,
-      { runCommit },
+      { runCommit, onStop: () => { cancelTask(task.id).catch((err: unknown) => console.warn("[Ingest Queue] Stop failed:", err)) } },
     )
     if (currentProjectId !== projectId || run.epoch !== queueEpoch) return
     run.writtenFiles = writtenFiles

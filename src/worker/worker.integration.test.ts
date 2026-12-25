@@ -207,6 +207,7 @@ describe("background worker (built bundle, child process)", () => {
       expect(runEvent.payload).toMatchObject({ run: { activity: "ingest", stats: { pages: expect.any(Number) } } })
       const listed = await worker.peer.request<{ activity: string }[]>("runs.list", { projectPath: project.path })
       expect(listed.map((run) => run.activity)).toContain("ingest")
+      await expect(worker.peer.request("runs.stop", { id: "run-unknown" })).resolves.toBe(false)
 
       // The worker owns review.json: two changes in a row both end up in the file.
       type Applied = { items: { id: string; title: string; resolved: boolean; resolvedAction?: string }[]; notFound: string[] }

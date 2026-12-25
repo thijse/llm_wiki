@@ -60,11 +60,35 @@ import {
   resolveImportPath,
   scheduledImportDestinationForFile,
   scanAndImport,
+  setScheduledImportEnabled,
+  stopScheduledImport,
   isScheduledImportDue,
   shouldSkipScheduledImportConfigFile,
   shouldSkipScheduledImportFile,
 } from "./scheduled-import"
 import { useWikiStore } from "@/stores/wiki-store"
+
+describe("setScheduledImportEnabled", () => {
+  it("saves the timer switch for the project and updates the window's settings", async () => {
+    vi.clearAllMocks()
+    mocks.getRecentProjects.mockResolvedValue([])
+    mocks.saveScheduledImportConfig.mockResolvedValue(undefined)
+    const project = { id: "p", name: "P", path: "/Users/me/wiki-project" }
+    const config = { enabled: true, path: "/Users/me/inbox", interval: 30, lastScan: 5 }
+    useWikiStore.setState({ project, scheduledImportConfig: config })
+    try {
+      await expect(setScheduledImportEnabled(project, false)).resolves.toEqual({ ...config, enabled: false })
+      expect(mocks.saveScheduledImportConfig).toHaveBeenCalledWith(project.path, { ...config, enabled: false })
+      expect(useWikiStore.getState().scheduledImportConfig.enabled).toBe(false)
+
+      await setScheduledImportEnabled(project, true)
+      expect(mocks.saveScheduledImportConfig).toHaveBeenLastCalledWith(project.path, { ...config, enabled: true })
+      expect(useWikiStore.getState().scheduledImportConfig.enabled).toBe(true)
+    } finally {
+      stopScheduledImport()
+    }
+  })
+})
 
 describe("checkScheduledImportRemovals", () => {
   it("allows a few removals, or up to one in ten", () => {

@@ -1,6 +1,6 @@
 import { loadRunsFile, saveRunsFile } from "@/lib/persist"
 import { createRunLedger, type RunLedger } from "@/lib/run-ledger"
-import type { RunOp } from "@/lib/runs"
+import type { RunOp, RunStops } from "@/lib/runs"
 import type { RpcPeer } from "@/rpc/peer"
 import { RpcError } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -31,10 +31,11 @@ function parseRunOps(value: unknown): RunOp[] {
   })
 }
 
-export function registerRunService(peer: RpcPeer, ledger: RunLedger): void {
+export function registerRunService(peer: RpcPeer, ledger: RunLedger, stops: RunStops): void {
   peer.handle("runs.apply", (params) => {
     for (const op of parseRunOps(isRecord(params) ? params.ops : undefined)) ledger.apply(op)
     return { ok: true }
   })
   peer.handle("runs.list", (params) => ledger.list(stringParam(params, "projectPath")))
+  peer.handle("runs.stop", (params) => stops.stop(stringParam(params, "id")))
 }
