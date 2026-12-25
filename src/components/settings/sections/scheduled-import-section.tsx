@@ -11,8 +11,8 @@ import { useAppDialog } from "@/stores/app-dialog-store"
 import {
   isProjectManagedScheduledImportPath,
   resolveImportPath,
-  scanAndImport,
 } from "@/lib/scheduled-import"
+import { scanAndImport } from "@/lib/scheduled-import-client"
 
 interface Props {
   draft: SettingsDraft

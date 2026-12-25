@@ -46,6 +46,8 @@ export interface WorkspacePort {
   filesChanged(projectPath: string, options?: { bumpDataVersion?: boolean }): Promise<void>
   /** The ingest queue of `projectPath` became empty after processing work. */
   queueDrained(projectPath: string, signal: AbortSignal): Promise<void>
+  /** The watched folder of `projectPath` was scanned; the settings keep the time (only the window writes settings). */
+  scheduledImportScanned(projectPath: string, lastScan: number): Promise<void>
 }
 
 /** The part of the chat store used by the chat-driven ingest. Only the screen has one. */

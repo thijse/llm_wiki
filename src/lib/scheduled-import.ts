@@ -10,12 +10,10 @@ import {
 } from "@/commands/fs"
 import type { FileNode, WikiProject } from "@/types/wiki"
 import { isAbsolutePath, normalizePath } from "@/lib/path-utils"
-import { useWikiStore } from "@/stores/wiki-store"
 import type { ScheduledImportConfig, SourceWatchConfig } from "@/stores/wiki-store"
 import {
   loadScheduledImportConfig,
   loadSourceWatchConfig,
-  saveScheduledImportConfig,
   getRecentProjects,
 } from "@/lib/project-store"
 import {
@@ -29,9 +27,7 @@ import {
   isIngestableSourcePath,
 } from "@/lib/source-lifecycle"
 import { discardTasksForSources, enqueueInactiveProjectBatch } from "@/lib/ingest-queue-client"
-import { useActivityStore } from "@/stores/activity-store"
-import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
-import { runs, type RunsPort } from "@/ports"
+import { activity, runs, settings, workspace, type RunsPort } from "@/ports"
 
 interface ImportStat {
   size: number
@@ -201,7 +197,7 @@ function notifyManagedScheduledImportPath(project: WikiProject, importRoot: stri
   const key = `${project.id}:${normalizePath(importRoot)}`
   if (managedPathWarningKeys.has(key)) return
   managedPathWarningKeys.add(key)
-  useActivityStore.getState().addItem({
+  activity().addItem({
     type: "ingest",
     title: "Scheduled import skipped",
     status: "error",
@@ -222,7 +218,7 @@ function notifyHeldScheduledImportRemovals(
   const why = reason === "folder-empty"
     ? "the folder looks empty, which also happens when a network drive or a sync folder is not available"
     : "that is more than one in ten of the imported files at once"
-  useActivityStore.getState().addItem({
+  activity().addItem({
     type: "ingest",
     title: "Scheduled import: sources kept",
     status: "error",
@@ -474,7 +470,7 @@ async function saveImportDb(
 }
 
 function isCurrentProject(projectId: string): boolean {
-  return useWikiStore.getState().project?.id === projectId
+  return settings().project?.id === projectId
 }
 
 function isCurrentRun(
@@ -540,7 +536,7 @@ export async function scanAndImport(
     const sourceWatchConfig = normalizeSourceWatchConfig(
       options.sourceWatchConfig ??
         (isCurrentProject(project.id)
-          ? useWikiStore.getState().sourceWatchConfig
+          ? settings().sourceWatchConfig
           : await loadSourceWatchConfig(project.id)),
     )
     const maxFileSizeBytes = sourceWatchConfig.maxFileSizeMb * 1024 * 1024
@@ -664,7 +660,7 @@ export async function scanAndImport(
           ? await enqueueSourceIngest(
               project,
               destPaths,
-              useWikiStore.getState().llmConfig,
+              settings().llmConfig,
             )
           : await enqueueInactiveProjectBatch(
               project.id,
@@ -689,30 +685,14 @@ export async function scanAndImport(
       isCurrentProject(project.id) &&
       (removedSourcesChanged || changedFiles.some((file) => nextDb.files[file.key]))
     ) {
-      await refreshProjectFileTree(projectPath, {
-        projectId: project.id,
-        bumpDataVersion: true,
-      })
+      await workspace().filesChanged(projectPath, { bumpDataVersion: true })
     }
 
     nextDb.statCache = nextStatCache
 
     await saveImportDb(projectPath, importRoot, nextDb)
 
-    const currentConfig = await loadScheduledImportConfig(projectPath)
-    if (currentConfig) {
-      await saveScheduledImportConfig(projectPath, {
-        ...currentConfig,
-        lastScan: nextDb.lastScan,
-      })
-    }
-
-    if (isCurrentProject(project.id) && currentConfig) {
-      useWikiStore.getState().setScheduledImportConfig({
-        ...currentConfig,
-        lastScan: nextDb.lastScan,
-      })
-    }
+    if (nextDb.lastScan !== null) await workspace().scheduledImportScanned(projectPath, nextDb.lastScan)
 
     const imported = changedFiles.filter((file) => nextDb.files[file.key])
     if (imported.length > 0) {
@@ -741,19 +721,6 @@ export async function scanAndImport(
     if (!runFinished) runs().finish(run, { state: "stopped", step: "Stopped: the open project changed" })
   }
   return { heldRemovals }
-}
-
-/** Pause or resume the watched folder's timer (the Activity page); saved like the settings do. */
-export async function setScheduledImportEnabled(
-  project: WikiProject,
-  enabled: boolean,
-): Promise<ScheduledImportConfig> {
-  const next = { ...useWikiStore.getState().scheduledImportConfig, enabled }
-  await saveScheduledImportConfig(project.path, next)
-  useWikiStore.getState().setScheduledImportConfig(next)
-  // The scheduler also covers other projects, so it keeps running; a disabled config is skipped.
-  startScheduledImport(project, next)
-  return next
 }
 
 export function startScheduledImport(

@@ -134,11 +134,11 @@ function App() {
 
       const scheduledImportConfig = useWikiStore.getState().scheduledImportConfig
       if (!isCurrentProject(proj)) return
-      const { startScheduledImport } = await import("@/lib/scheduled-import")
+      const { startScheduledImport } = await import("@/lib/scheduled-import-client")
       if (!isCurrentProject(proj)) return
       // Start the global sweep even when this project's own schedule is off;
       // recently opened projects may still have active folder monitors.
-      startScheduledImport(proj, scheduledImportConfig)
+      await startScheduledImport(proj, scheduledImportConfig)
     } catch (err) {
       console.warn("[startup] failed to hydrate scheduled import:", err)
     }
@@ -632,9 +632,7 @@ function App() {
       stopAllProjectFileSync()
     }).catch(() => {})
     // Stop scheduled import before switching projects
-    import("@/lib/scheduled-import").then(({ stopScheduledImport }) => {
-      stopScheduledImport()
-    }).catch(() => {})
+    import("@/lib/scheduled-import-client").then(({ stopScheduledImport }) => stopScheduledImport()).catch(() => {})
 
     // Save current project's scheduled import config before clearing
     const currentProject = useWikiStore.getState().project

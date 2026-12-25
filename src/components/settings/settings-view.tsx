@@ -527,10 +527,10 @@ export function SettingsView() {
 
       if (project) {
         await saveScheduledImportConfig(project.path, newScheduledImport)
-        const { startScheduledImport } = await import("@/lib/scheduled-import")
+        const { startScheduledImport } = await import("@/lib/scheduled-import-client")
         // Keep the cross-project scheduler alive even if the current
         // project's own monitor was just disabled.
-        startScheduledImport(project, newScheduledImport)
+        await startScheduledImport(project, newScheduledImport)
       }
 
       await saveMineruConfig(newMineruConfig)

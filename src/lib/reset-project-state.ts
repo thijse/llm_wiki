@@ -62,12 +62,12 @@ export async function resetProjectState(): Promise<void> {
     import("@/lib/dedup-queue"),
     import("@/lib/graph-relevance"),
     import("@/lib/project-file-sync"),
-    import("@/lib/scheduled-import"),
+    import("@/lib/scheduled-import-client"),
   ])
 
   if (scheduledImportMod.status === "fulfilled") {
     try {
-      scheduledImportMod.value.stopScheduledImport()
+      await scheduledImportMod.value.stopScheduledImport()
     } catch (err) {
       console.warn("[Reset Project State] stopScheduledImport failed:", err)
     }

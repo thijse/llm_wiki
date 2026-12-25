@@ -60,6 +60,9 @@ export function createWorkerPorts(publish: Publish, applyReviews: ApplyReviews, 
       async queueDrained(projectPath, signal) {
         if (!signal.aborted) publish("ingest.drained", { projectPath })
       },
+      async scheduledImportScanned(projectPath, lastScan) {
+        publish("scheduledImport.scanned", { projectPath, lastScan })
+      },
     },
   }
 

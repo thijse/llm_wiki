@@ -132,7 +132,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest", "reviews", "runs"],
+      services: ["ingest", "reviews", "runs", "scheduledImport"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -226,6 +226,29 @@ describe("background worker (built bundle, child process)", () => {
       expect(events.filter((e) => e.topic === "reviews.changed").length).toBeGreaterThanOrEqual(2)
       await expect(worker.peer.request("reviews.apply", { projectPath: project.path, ops: [{ kind: "explode" }] }))
         .rejects.toThrow(/unknown kind/)
+
+      // The watched folder runs in the worker: a scan copies a new file in and records the scan.
+      const inbox = await createTempProject("worker-inbox")
+      try {
+        await realFs.writeFile(`${inbox.path}/note.md`, "# A note from the watched folder\n")
+        await expect(
+          worker.peer.request("scheduledImport.scan", {
+            project: { id: "project-1", name: "E2E", path: project.path },
+            importPath: inbox.path,
+          }),
+        ).resolves.toEqual({ heldRemovals: 0 })
+        await expect(realFs.fileExists(`${project.path}/raw/sources/scheduled-import/note.md`)).resolves.toBe(true)
+        await waitFor(events, (e) => e.topic === "scheduledImport.scanned", 5_000, describeState)
+        await waitFor(
+          events,
+          (e) => e.topic === "runs.changed" && (e.payload as { run: { activity: string; state: string } }).run.activity === "scheduled-import" &&
+            (e.payload as { run: { state: string } }).run.state === "done",
+          5_000,
+          describeState,
+        )
+      } finally {
+        await inbox.cleanup()
+      }
 
       await worker.peer.request("shutdown")
       await expect(worker.exited).resolves.toBe(0)

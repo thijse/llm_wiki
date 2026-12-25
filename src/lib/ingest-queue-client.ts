@@ -7,7 +7,6 @@
 import * as local from "@/lib/ingest-queue"
 import type { IngestTask } from "@/lib/ingest-queue"
 import { workerCall } from "@/commands/worker"
-import { pushSettingsToWorker } from "@/lib/worker-settings"
 
 export type { IngestTask }
 
@@ -43,11 +42,13 @@ const EMPTY_SUMMARY: QueueSummary = {
 const SLOW_CALL_MS = 120_000
 
 let mode: QueueMode = "local"
+let beforeWorkerRestore: () => Promise<void> = async () => {}
 let mirror: QueueSnapshot = { projectId: "", tasks: [], summary: EMPTY_SUMMARY, activeRunIds: [] }
 const listeners = new Set<(tasks: readonly IngestTask[]) => void>()
 
-export function setQueueMode(next: QueueMode): void {
+export function setQueueMode(next: QueueMode, options: { beforeRestore?: () => Promise<void> } = {}): void {
   mode = next
+  if (options.beforeRestore) beforeWorkerRestore = options.beforeRestore
 }
 
 export function queueMode(): QueueMode {
@@ -123,7 +124,7 @@ export function clearQueueState(): void {
 export async function restoreQueue(projectId: string, projectPath: string): Promise<void> {
   if (mode === "local") return local.restoreQueue(projectId, projectPath)
   // The worker needs the open project's settings before it starts processing.
-  await pushSettingsToWorker()
+  await beforeWorkerRestore()
   await call<void>("restoreQueue", [projectId, projectPath], SLOW_CALL_MS)
   await refreshQueueMirror()
 }

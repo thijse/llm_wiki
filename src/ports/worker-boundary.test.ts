@@ -96,6 +96,10 @@ describe("worker boundary", () => {
     expect(findViolations(WORKER_ENTRIES)).toEqual([])
   })
 
+  it("keeps the watched folder ready to run in the worker", () => {
+    expect(findViolations(["src/lib/scheduled-import.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })

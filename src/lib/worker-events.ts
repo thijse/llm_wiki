@@ -19,7 +19,7 @@ import {
   setQueueMode,
   type QueueSnapshot,
 } from "@/lib/ingest-queue-client"
-import { startSettingsSync } from "@/lib/worker-settings"
+import { pushSettingsToWorker, startSettingsSync } from "@/lib/worker-settings"
 import { normalizePath } from "@/lib/path-utils"
 import { isRecord } from "@/rpc/params"
 import { workspace } from "@/ports"
@@ -67,6 +67,13 @@ export function applyWorkerEvent(event: WorkerEvent): void {
           .catch((err: unknown) => console.warn("[Worker] File tree refresh failed:", err))
       }
       break
+    case "scheduledImport.scanned":
+      if (typeof payload.projectPath === "string" && typeof payload.lastScan === "number") {
+        workspace()
+          .scheduledImportScanned(payload.projectPath, payload.lastScan)
+          .catch((err: unknown) => console.warn("[Worker] Saving the watched folder's scan time failed:", err))
+      }
+      break
     case "ingest.drained":
       if (isCurrentProject(payload.projectPath)) {
         workspace()
@@ -87,10 +94,12 @@ async function resync(): Promise<void> {
 
 /** After the worker (re)started, give it the open project again. */
 async function reopenProjectInWorker(): Promise<void> {
-  const { project, sourceWatchConfig } = useWikiStore.getState()
+  const { project, sourceWatchConfig, scheduledImportConfig } = useWikiStore.getState()
   if (!project) return
   setIngestWorkerLimit(sourceWatchConfig.ingestConcurrency)
   await restoreQueue(project.id, project.path)
+  const { startScheduledImport } = await import("@/lib/scheduled-import-client")
+  await startScheduledImport(project, scheduledImportConfig)
 }
 
 /**
@@ -109,7 +118,7 @@ export async function initBackgroundWorker(): Promise<void> {
     setQueueMode("local")
     return
   }
-  setQueueMode("worker")
+  setQueueMode("worker", { beforeRestore: pushSettingsToWorker })
   setRunOwner({
     apply: async (ops) => {
       await workerCall("runs.apply", { ops })

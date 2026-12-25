@@ -292,7 +292,7 @@ export function ActivityView() {
       .catch((err: unknown) => console.error("[Activity] Lint failed:", err))
   }
   const scanWatchedFolder = () => {
-    import("@/lib/scheduled-import")
+    import("@/lib/scheduled-import-client")
       .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path))
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
@@ -307,7 +307,7 @@ export function ActivityView() {
       .catch((err: unknown) => console.error("[Activity] Duplicate scan failed:", err))
   }
   const setWatchedFolderTimer = (enabled: boolean) => () => {
-    import("@/lib/scheduled-import")
+    import("@/lib/scheduled-import-client")
       .then(({ setScheduledImportEnabled }) => setScheduledImportEnabled(project, enabled))
       .catch((err: unknown) => console.error("[Activity] Changing the watched folder timer failed:", err))
   }

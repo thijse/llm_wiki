@@ -57,6 +57,16 @@ export function installScreenPorts(): void {
         if (signal.aborted) return
         await sweepResolvedReviews(projectPath, signal)
       },
+      async scheduledImportScanned(projectPath, lastScan) {
+        const { loadScheduledImportConfig, saveScheduledImportConfig } = await import("@/lib/project-store")
+        const config = await loadScheduledImportConfig(projectPath)
+        if (!config) return
+        await saveScheduledImportConfig(projectPath, { ...config, lastScan })
+        const active = useWikiStore.getState().project
+        if (active && pathKey(active.path) === pathKey(projectPath)) {
+          useWikiStore.getState().setScheduledImportConfig({ ...config, lastScan })
+        }
+      },
     },
     chat: () => useChatStore.getState(),
   })
