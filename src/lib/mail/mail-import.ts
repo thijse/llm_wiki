@@ -104,6 +104,10 @@ export async function importMailFolder(
     trigger: "manual",
     step: "Reading the mail folder",
   })
+  const controller = new AbortController()
+  options.signal?.addEventListener("abort", () => controller.abort(), { once: true })
+  runs().onStop(run, () => controller.abort())
+  options = { ...options, signal: controller.signal }
   try {
     const result = await importMail(project, projectPath, normalizePath(folder), options, run)
     runs().update(run, {

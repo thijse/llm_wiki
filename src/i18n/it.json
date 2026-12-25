@@ -1130,6 +1130,11 @@
     "timerOff": "Il timer è spento; la cartella viene controllata solo con Esegui ora.",
     "needsFolder": "Scegli prima una cartella in Impostazioni, Importazione pianificata.",
     "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
+    "importMail": "Importa posta",
+    "chooseMailFolder": "Scegli cartella posta",
+    "changeMailFolder": "Cambia cartella",
+    "mailFolder": "Cartella posta: {{folder}}",
+    "noMailFolder": "Nessuna cartella posta scelta. Salva o esporta le email come file .eml in una cartella, poi sceglila qui.",
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
     "workerDown": {
@@ -1153,7 +1158,12 @@
       "warnings": "Avvisi",
       "info": "Note",
       "groups": "Gruppi trovati",
-      "changed": "Nuovi, modificati o rimossi"
+      "changed": "Nuovi, modificati o rimossi",
+      "mails": "Email lette",
+      "conversations": "Conversazioni",
+      "written": "File scritti",
+      "skipped": "Email di liste escluse",
+      "failed": "Non leggibili"
     },
     "activities": {
       "ingest": {
@@ -1163,6 +1173,10 @@
       "scheduled-import": {
         "name": "Cartella monitorata",
         "description": "Controlla a intervalli una cartella fuori dalla wiki e copia i file nuovi o modificati come fonti."
+      },
+      "mail-import": {
+        "name": "Importazione posta",
+        "description": "Legge le email salvate (file .eml) da una cartella, le raggruppa in conversazioni e le aggiunge come fonti."
       },
       "lint": {
         "name": "Lint",

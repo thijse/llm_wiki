@@ -5,10 +5,10 @@
 import { sameProject, type RunProgress, type RunRecord } from "@/lib/runs"
 import type { WorkerStatus } from "@/commands/worker"
 
-export type ActivityId = "ingest" | "scheduled-import" | "lint" | "duplicate-scan"
+export type ActivityId = "ingest" | "scheduled-import" | "mail-import" | "lint" | "duplicate-scan"
 
 /** In the order the page shows them. */
-export const ACTIVITY_IDS: ActivityId[] = ["ingest", "scheduled-import", "lint", "duplicate-scan"]
+export const ACTIVITY_IDS: ActivityId[] = ["ingest", "scheduled-import", "mail-import", "lint", "duplicate-scan"]
 
 /** The parts of the ingest queue's summary the ingest card uses. */
 export interface QueueCounts {
