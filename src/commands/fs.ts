@@ -1,4 +1,5 @@
 import { invoke } from "./host"
+import { currentWriteAuthor } from "./write-context"
 import type { FileNode, WikiProject } from "@/types/wiki"
 import { ensureProjectId, upsertProjectInfo } from "@/lib/project-identity"
 import { isAbsolutePath } from "@/lib/path-utils"
@@ -21,7 +22,7 @@ export async function readFile(
 
 export async function writeFile(path: string, contents: string): Promise<void> {
   assertAbsoluteFsPath("writeFile", path)
-  return invoke<void>("write_file", { path, contents })
+  return invoke<void>("write_file", { path, contents, who: currentWriteAuthor() })
 }
 
 export async function writeFileBase64(path: string, base64: string): Promise<void> {
@@ -31,7 +32,7 @@ export async function writeFileBase64(path: string, base64: string): Promise<voi
 
 export async function writeFileAtomic(path: string, contents: string): Promise<void> {
   assertAbsoluteFsPath("writeFileAtomic", path)
-  return invoke<void>("write_file_atomic", { path, contents })
+  return invoke<void>("write_file_atomic", { path, contents, who: currentWriteAuthor() })
 }
 
 /**
@@ -110,7 +111,7 @@ export async function preprocessFile(path: string): Promise<string> {
 }
 
 export async function deleteFile(path: string): Promise<void> {
-  return invoke("delete_file", { path })
+  return invoke("delete_file", { path, who: currentWriteAuthor() })
 }
 
 export async function findRelatedWikiPages(

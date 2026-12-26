@@ -3,6 +3,7 @@ import { hasConfiguredSearchProvider, resolveSearchConfig, webSearch } from "./w
 import { streamChat } from "./llm-client"
 import { currentWikiDate } from "./ingest"
 import { fileExists, writeFile, readFile } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import type { LlmConfig, SearchApiConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { buildLanguageDirective } from "@/lib/output-language"
@@ -626,7 +627,15 @@ async function executeResearch(
       references,
     )
 
-    await writeFile(filePath, pageContent)
+    await withWriteAuthor(
+      {
+        author: "maintenance:deep-research",
+        reason: `Research on "${topic}"`,
+        evidence: webResults.map((r) => r.url).filter(Boolean).slice(0, 20),
+        run: taskId,
+      },
+      () => writeFile(filePath, pageContent),
+    )
     const savedPath = filePath.slice(`${pp}/`.length)
 
     if (!updateTaskIfActive(pp, taskId, {

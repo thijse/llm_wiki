@@ -1,4 +1,5 @@
 import { listDirectory, readFile, writeFile } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import type { FileNode } from "@/types/wiki"
 import { streamChat } from "./llm-client"
 import type { LlmConfig } from "@/stores/wiki-store"
@@ -110,7 +111,10 @@ export async function enrichWithWikilinks(
   const enriched = applyLinks(content, links)
   if (enriched === content) return
 
-  await writeFile(fp, enriched)
+  await withWriteAuthor(
+    { author: "maintenance:link-enrichment", reason: `Added ${links.length} link(s) to existing pages` },
+    () => writeFile(fp, enriched),
+  )
   await workspace().filesChanged(pp, { bumpDataVersion: true })
 }
 

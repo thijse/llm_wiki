@@ -1,0 +1,53 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+const invoke = vi.hoisted(() => vi.fn(async () => undefined))
+vi.mock("./host", () => ({ invoke }))
+
+import { deleteFile, writeFile } from "./fs"
+import { currentWriteAuthor, setWriteContextStore, withWriteAuthor, type WriteAuthor, type WriteContextStore } from "./write-context"
+
+const initial = globalThis.__llmWikiWriteContext
+
+afterEach(() => {
+  globalThis.__llmWikiWriteContext = initial
+  invoke.mockClear()
+})
+
+describe("write context", () => {
+  it("sends the current author with writes and deletes, and nothing outside a context", async () => {
+    await writeFile("C:/Wiki/P/wiki/a.md", "x")
+    expect(invoke).toHaveBeenLastCalledWith("write_file", { path: "C:/Wiki/P/wiki/a.md", contents: "x", who: undefined })
+
+    const who = { author: "maintenance:lint", reason: "Remove an empty stub" }
+    await withWriteAuthor(who, () => deleteFile("C:/Wiki/P/wiki/a.md"))
+    expect(invoke).toHaveBeenLastCalledWith("delete_file", { path: "C:/Wiki/P/wiki/a.md", who })
+    expect(currentWriteAuthor()).toBeUndefined()
+  })
+
+  it("in the window, covers only the synchronous start and restores the previous author", () => {
+    globalThis.__llmWikiWriteContext = undefined
+    const outer = { author: "ingest", reason: "outer" }
+    const inner = { author: "maintenance:x", reason: "inner" }
+    withWriteAuthor(outer, () => {
+      withWriteAuthor(inner, () => expect(currentWriteAuthor()).toBe(inner))
+      expect(currentWriteAuthor()).toBe(outer)
+    })
+    expect(() => withWriteAuthor(outer, () => { throw new Error("boom") })).toThrow("boom")
+    expect(currentWriteAuthor()).toBeUndefined()
+  })
+
+  it("in the worker, keeps each run's author across awaits, also when runs overlap", async () => {
+    const storage = new AsyncLocalStorage<WriteAuthor>()
+    const store: WriteContextStore = { run: (who, fn) => storage.run(who, fn), get: () => storage.getStore() }
+    setWriteContextStore(store)
+    const seen: string[] = []
+    const work = (author: string, delay: number) =>
+      withWriteAuthor({ author, reason: "r" }, async () => {
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        seen.push(`${author}=${currentWriteAuthor()?.author}`)
+      })
+    await Promise.all([work("ingest", 20), work("maintenance:dedup-merge", 5)])
+    expect(seen.sort()).toEqual(["ingest=ingest", "maintenance:dedup-merge=maintenance:dedup-merge"])
+  })
+})

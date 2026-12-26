@@ -29,6 +29,8 @@ interface WorkerEvent {
 let bundle = ""
 let buildDir = ""
 let clipChecks = 0
+/** The author the worker sent with each write (see the write gate). */
+const writeAuthors: Array<string | undefined> = []
 
 beforeAll(async () => {
   buildDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-worker-build-"))
@@ -54,8 +56,10 @@ async function fakeCommand(
       if (!(await realFs.fileExists(p))) throw new Error(`File does not exist: '${p}'`)
       return realFs.readFile(p)
     case "write_file":
+      writeAuthors.push((args.who as { author?: string } | undefined)?.author)
       return realFs.writeFile(p, String(args.contents))
     case "write_file_atomic":
+      writeAuthors.push((args.who as { author?: string } | undefined)?.author)
       return realFs.writeFileAtomic(p, String(args.contents))
     case "list_directory":
       return realFs.listDirectory(p)
@@ -201,6 +205,8 @@ describe("background worker (built bundle, child process)", () => {
         await expect(realFs.fileExists(`${project.path}/${written}`), `${written} was not written`).resolves.toBe(true)
       }
       expect(model.requests.length).toBeGreaterThanOrEqual(2)
+      // Import writes are named "ingest" for the write gate.
+      expect(writeAuthors).toContain("ingest")
       expect(events.some((e) => e.topic === "activity.upsert" && (e.payload as { item: { status: string } }).item.status === "done")).toBe(true)
       expect(events.some((e) => e.topic === "files.changed")).toBe(true)
       const queueEvent = await waitFor(events, (e) => e.topic === "ingest.queue", 5_000, describeState)

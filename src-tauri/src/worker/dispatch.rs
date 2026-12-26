@@ -69,6 +69,16 @@ fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
     result.and_then(|value| serde_json::to_value(value).map_err(|e| e.to_string()))
 }
 
+/// The worker never writes as the user: a write without an author is recorded as unnamed background work.
+fn worker_author(args: &Value) -> Result<fs::WriteAuthor, String> {
+    let mut who: fs::WriteAuthor = arg::<Option<fs::WriteAuthor>>(args, "who")?.unwrap_or_default();
+    if who.author.as_deref().is_none_or(|author| author == "user") {
+        who.author = Some("maintenance:worker".to_string());
+        who.reason = Some("Background work that did not name itself".to_string());
+    }
+    Ok(who)
+}
+
 /// Runs a blocking command (one that reads or hashes many files) off the async threads.
 async fn blocking<T, F>(f: F) -> Result<T, String>
 where
@@ -90,10 +100,22 @@ pub async fn host_invoke<R: Runtime>(
     }
     match command {
         "read_file" => to_json(fs::read_file(arg(a, "path")?, arg(a, "extractImages")?).await),
-        "write_file" => to_json(fs::write_file(arg(a, "path")?, arg(a, "contents")?).await),
-        "write_file_atomic" => {
-            to_json(fs::write_file_atomic(arg(a, "path")?, arg(a, "contents")?).await)
-        }
+        "write_file" => to_json(
+            fs::write_file(
+                arg(a, "path")?,
+                arg(a, "contents")?,
+                Some(worker_author(a)?),
+            )
+            .await,
+        ),
+        "write_file_atomic" => to_json(
+            fs::write_file_atomic(
+                arg(a, "path")?,
+                arg(a, "contents")?,
+                Some(worker_author(a)?),
+            )
+            .await,
+        ),
         "write_file_base64" => {
             to_json(fs::write_file_base64(arg(a, "path")?, arg(a, "base64")?).await)
         }
@@ -111,7 +133,7 @@ pub async fn host_invoke<R: Runtime>(
             to_json(fs::copy_directory(arg(a, "source")?, arg(a, "destination")?).await)
         }
         "create_directory" => to_json(fs::create_directory(arg(a, "path")?).await),
-        "delete_file" => to_json(fs::delete_file(arg(a, "path")?).await),
+        "delete_file" => to_json(fs::delete_file(arg(a, "path")?, Some(worker_author(a)?)).await),
         "file_exists" => to_json(fs::file_exists(arg(a, "path")?).await),
         "get_file_modified_time" => to_json(fs::get_file_modified_time(arg(a, "path")?).await),
         "get_file_size" => to_json(fs::get_file_size(arg(a, "path")?).await),

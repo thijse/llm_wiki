@@ -1,4 +1,5 @@
 import { readFile, writeFileAtomic } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import { autoIngest } from "./ingest"
 import { normalizePath, isAbsolutePath } from "@/lib/path-utils"
 import { getProjectPathById } from "@/lib/project-identity"
@@ -1208,14 +1209,17 @@ async function runTask(
   }
 
   try {
-    const writtenFiles = await autoIngest(
-      projectPath,
-      fullSourcePath,
-      getTaskLlmConfig("ingest"),
-      run.controller.signal,
-      task.folderContext,
-      trackWrittenFile,
-      { runCommit, onStop: () => { cancelTask(task.id).catch((err: unknown) => console.warn("[Ingest Queue] Stop failed:", err)) } },
+    const writtenFiles = await withWriteAuthor(
+      { author: "ingest", reason: `Merged new information from ${task.sourcePath}`, evidence: [task.sourcePath], run: task.id },
+      () => autoIngest(
+        projectPath,
+        fullSourcePath,
+        getTaskLlmConfig("ingest"),
+        run.controller.signal,
+        task.folderContext,
+        trackWrittenFile,
+        { runCommit, onStop: () => { cancelTask(task.id).catch((err: unknown) => console.warn("[Ingest Queue] Stop failed:", err)) } },
+      ),
     )
     if (currentProjectId !== projectId || run.epoch !== queueEpoch) return
     run.writtenFiles = writtenFiles

@@ -1,4 +1,6 @@
 import { setHost } from "@/commands/host"
+import { setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { installWorkflowPorts, type WorkflowSettings } from "@/ports"
 import { pauseQueue } from "@/lib/ingest-queue"
 import { createLineSplitter } from "@/rpc/lines"
@@ -35,6 +37,9 @@ export function runWorker(io: WorkerIo): RpcPeer {
     onProtocolError: (message) => io.log("warn", message),
   })
   setHost(createRpcHost(peer))
+  // Several runs work at once in the worker; each keeps its own author for the write gate.
+  const writeAuthors = new AsyncLocalStorage<WriteAuthor>()
+  setWriteContextStore({ run: (who, fn) => writeAuthors.run(who, fn), get: () => writeAuthors.getStore() })
   const publish = (topic: string, payload: unknown) => peer.notify("event", { topic, payload })
   const reviewService = createReviewService(publish)
   const runLedger = createWorkerRunLedger(publish)

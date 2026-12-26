@@ -9,6 +9,7 @@ mod server_bind;
 mod tray;
 mod types;
 mod worker;
+mod write_gate;
 
 use panic_guard::run_guarded;
 use serde::{Deserialize, Serialize};
@@ -614,6 +615,7 @@ macro_rules! app_invoke_handler {
             commands::external_search::anytxt_search,
             clip_server_status,
             take_pending_clips,
+            write_gate::get_change_records,
             api_server_status,
             api_server_reload_config,
             ingest_api_response,

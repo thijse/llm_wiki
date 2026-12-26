@@ -16,6 +16,7 @@
  * a relocated project still finds its tasks.
  */
 import { readFile, writeFile } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import { workspace } from "@/ports"
 import { normalizePath } from "@/lib/path-utils"
 import { getProjectPathById } from "@/lib/project-identity"
@@ -386,9 +387,16 @@ async function processNext(projectId: string): Promise<void> {
   currentAbortController = new AbortController()
 
   try {
-    await executeMerge(pp, next.group, next.canonicalSlug, llmConfig, {
-      signal: currentAbortController.signal,
-    })
+    await withWriteAuthor(
+      {
+        author: "maintenance:dedup-merge",
+        reason: `Merged duplicate pages ${next.group.slugs.join(", ")} into ${next.canonicalSlug}`,
+        run: next.id,
+      },
+      () => executeMerge(pp, next.group, next.canonicalSlug, llmConfig, {
+        signal: currentAbortController?.signal,
+      }),
+    )
     if (currentProjectId !== projectId) return
 
     currentAbortController = null

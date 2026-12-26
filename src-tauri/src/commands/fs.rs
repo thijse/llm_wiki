@@ -1250,27 +1250,59 @@ fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, S
     }
 }
 
+/// Who makes a change and why; sent along with every write and delete (see `write_gate`).
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteAuthor {
+    pub author: Option<String>,
+    pub reason: Option<String>,
+    pub evidence: Option<Vec<String>>,
+    pub run: Option<String>,
+    /// The content version the writer read; a different file now means a conflict.
+    pub base_version: Option<String>,
+}
+
+fn gate_write(
+    path: &Path,
+    change: crate::write_gate::Change,
+    who: WriteAuthor,
+    tool: &str,
+) -> Result<(), String> {
+    use crate::write_gate::{write, BaseVersion, WriteOutcome, WriteRequest};
+    let outcome = write(WriteRequest {
+        path: path.to_path_buf(),
+        change,
+        base: who.base_version.map_or(BaseVersion::Any, BaseVersion::Hash),
+        author: who.author.unwrap_or_else(|| "user".to_string()),
+        reason: who.reason,
+        evidence: who.evidence.unwrap_or_default(),
+        run: who.run,
+        tool: tool.to_string(),
+    })?;
+    match outcome {
+        WriteOutcome::Conflict { .. } => Err(format!(
+            "Conflict: '{}' changed since it was read",
+            path.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[tauri::command]
-pub async fn write_file(path: String, contents: String) -> Result<(), String> {
+pub async fn write_file(
+    path: String,
+    contents: String,
+    who: Option<WriteAuthor>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_guarded("write_file", || {
             require_absolute_path("write_file", &path)?;
-            let p = Path::new(&path);
-            if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
-            }
-            file_sync::mark_app_write_path(p);
-            crate::commands::file_history::record_file_version(
-                p,
-                "baseline",
-                "before.ui.write_file",
-            );
-            fs::write(&path, contents)
-                .map_err(|e| format!("Failed to write file '{}': {}", path, e))?;
-            crate::commands::file_history::record_file_version(p, "human", "ui.write_file");
-            file_sync::mark_app_write_path(p);
-            Ok(())
+            gate_write(
+                Path::new(&path),
+                crate::write_gate::Change::Content(contents),
+                who.unwrap_or_default(),
+                "ui.write_file",
+            )
         })
     })
     .await
@@ -1304,50 +1336,20 @@ pub async fn write_file_base64(path: String, base64: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub async fn write_file_atomic(path: String, contents: String) -> Result<(), String> {
+pub async fn write_file_atomic(
+    path: String,
+    contents: String,
+    who: Option<WriteAuthor>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_guarded("write_file_atomic", || {
             require_absolute_path("write_file_atomic", &path)?;
-            let p = Path::new(&path);
-            if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
-            }
-
-            let file_name = p
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "llm-wiki-file".to_string());
-            let tmp_path = p.with_file_name(format!(
-                ".{file_name}.{}.tmp",
-                chrono::Utc::now()
-                    .timestamp_nanos_opt()
-                    .unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
-            ));
-
-            file_sync::mark_app_write_path(&tmp_path);
-            file_sync::mark_app_write_path(p);
-            crate::commands::file_history::record_file_version(
-                p,
-                "baseline",
-                "before.ui.write_file_atomic",
-            );
-            fs::write(&tmp_path, contents).map_err(|e| {
-                format!("Failed to write temp file '{}': {}", tmp_path.display(), e)
-            })?;
-
-            fs::rename(&tmp_path, p).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                format!(
-                    "Failed to move temp file '{}' to '{}': {}",
-                    tmp_path.display(),
-                    path,
-                    e
-                )
-            })?;
-            crate::commands::file_history::record_file_version(p, "human", "ui.write_file_atomic");
-            file_sync::mark_app_write_path(p);
-            Ok(())
+            gate_write(
+                Path::new(&path),
+                crate::write_gate::Change::Content(contents),
+                who.unwrap_or_default(),
+                "ui.write_file_atomic",
+            )
         })
     })
     .await
@@ -1745,10 +1747,27 @@ pub async fn copy_directory(source: String, destination: String) -> Result<Vec<S
 }
 
 #[tauri::command]
-pub async fn delete_file(path: String) -> Result<(), String> {
+pub async fn delete_file(path: String, who: Option<WriteAuthor>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_guarded("delete_file", || {
             let p = Path::new(&path);
+            let gated = p.is_file()
+                && crate::write_gate::project_root_for(p).is_some_and(|root| {
+                    let relative = p
+                        .strip_prefix(&root)
+                        .unwrap_or(p)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    crate::write_gate::is_project_content(&relative)
+                });
+            if gated {
+                return gate_write(
+                    p,
+                    crate::write_gate::Change::Delete,
+                    who.unwrap_or_default(),
+                    "ui.delete_file",
+                );
+            }
             file_sync::mark_app_write_path(p);
             if p.is_dir() {
                 remove_path_with_retry(&path, true)

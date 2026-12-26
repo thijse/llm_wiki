@@ -9,6 +9,7 @@ import {
   writeFileAtomic,
 } from "@/commands/fs"
 import type { FileNode, WikiProject } from "@/types/wiki"
+import { withWriteAuthor } from "@/commands/write-context"
 import { isAbsolutePath, normalizePath } from "@/lib/path-utils"
 import type { ScheduledImportConfig, SourceWatchConfig } from "@/stores/wiki-store"
 import {
@@ -492,10 +493,21 @@ export function isScheduledImportDue(
   return now - config.lastScan >= intervalMs
 }
 
-export async function scanAndImport(
+export function scanAndImport(
   project: WikiProject,
   importPath: string,
   options: ScanOptions = {},
+): Promise<ScanResult> {
+  return withWriteAuthor(
+    { author: "maintenance:watched-folder", reason: `Files changed in the watched folder ${importPath}` },
+    () => scanAndImportAsAuthor(project, importPath, options),
+  )
+}
+
+async function scanAndImportAsAuthor(
+  project: WikiProject,
+  importPath: string,
+  options: ScanOptions,
 ): Promise<ScanResult> {
   if (!importPath) return NOTHING_HELD
 

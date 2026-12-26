@@ -1,0 +1,611 @@
+//! The write gate: every change to project content (`wiki/`, `raw/`, `purpose.md`, `schema.md`)
+//! goes through [`write`]. It takes the project lock, checks the version the writer read,
+//! writes safely (temporary file, then rename), keeps the old version in the file history,
+//! and appends a change record with the author and the reason.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::commands::{file_history, file_sync};
+
+/// Change records kept per page.
+const MAX_RECORDS_PER_PAGE: usize = 200;
+/// A lock older than this was left behind by a crash and is taken over.
+const STALE_LOCK: Duration = Duration::from_secs(30);
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "value")]
+pub enum BaseVersion {
+    /// Write whatever is there now (the behaviour before the gate).
+    Any,
+    /// Only create: fail when the file exists.
+    New,
+    /// The content hash the writer read ([`version_of`]).
+    Hash(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Content(String),
+    Delete,
+}
+
+#[derive(Debug, Clone)]
+pub struct WriteRequest {
+    pub path: PathBuf,
+    pub change: Change,
+    pub base: BaseVersion,
+    pub author: String,
+    pub reason: Option<String>,
+    pub evidence: Vec<String>,
+    pub run: Option<String>,
+    /// The operation, for the file history (for example `ui.write_file`).
+    pub tool: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "outcome")]
+pub enum WriteOutcome {
+    /// Written; `version` is the new content hash (`None` after a deletion).
+    Written { version: Option<String> },
+    /// The content was already like this; nothing written, no record.
+    Unchanged { version: Option<String> },
+    /// The file changed since the writer read it; nothing written.
+    Conflict { current: Option<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeRecord {
+    pub time: String,
+    pub path: String,
+    pub author: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// The content hash used as a page's version.
+pub fn version_of(content: &str) -> String {
+    let digest = Sha256::digest(content.as_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// `user`, `ingest`, `external`, or `<kind>:<name>` for agents, the API, plugins, librarians and maintenance.
+pub fn validate_author(author: &str) -> Result<(), String> {
+    if matches!(author, "user" | "ingest" | "external") {
+        return Ok(());
+    }
+    let valid = author.split_once(':').is_some_and(|(kind, name)| {
+        matches!(
+            kind,
+            "agent" | "api" | "plugin" | "librarian" | "maintenance"
+        ) && !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(format!("Unknown author \"{author}\""))
+    }
+}
+
+/// Finds the project folder: the nearest parent with a `.llm-wiki` folder.
+pub fn project_root_for(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .find(|dir| {
+            fs::symlink_metadata(dir.join(".llm-wiki"))
+                .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        })
+        .map(Path::to_path_buf)
+}
+
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Project content: the pages, the sources, and the two project description files.
+pub fn is_project_content(relative: &str) -> bool {
+    relative.starts_with("wiki/")
+        || relative.starts_with("raw/")
+        || relative == "purpose.md"
+        || relative == "schema.md"
+}
+
+fn read_version(path: &Path) -> Result<Option<String>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(version_of(&String::from_utf8_lossy(&bytes)))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Failed to read '{}': {e}", path.display())),
+    }
+}
+
+/// Short-lived lock against two processes writing at the same instant (`.llm-wiki/write-owner.lock`).
+struct ProjectLock {
+    path: PathBuf,
+}
+
+impl ProjectLock {
+    fn take(root: &Path) -> Result<Self, String> {
+        let path = root.join(".llm-wiki").join("write-owner.lock");
+        let started = SystemTime::now();
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    // The owner's process id only helps a person who finds a left-over lock.
+                    let _written = write!(file, "{}", std::process::id()).is_ok();
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|age| age > STALE_LOCK);
+                    if stale {
+                        let _removed = fs::remove_file(&path).is_ok();
+                        continue;
+                    }
+                    if started.elapsed().unwrap_or_default() > LOCK_WAIT {
+                        return Err("The project is locked by another writer".to_string());
+                    }
+                    thread::sleep(LOCK_POLL);
+                }
+                Err(e) => return Err(format!("Failed to lock the project: {e}")),
+            }
+        }
+    }
+}
+
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_file(&self.path) {
+            eprintln!(
+                "[write-gate] could not release {}: {e}",
+                self.path.display()
+            );
+        }
+    }
+}
+
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create folders for '{}': {e}", path.display()))?;
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "llm-wiki-file".to_string());
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    file_sync::mark_app_write_path(&tmp);
+    fs::write(&tmp, contents).map_err(|e| format!("Failed to write '{}': {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _removed = fs::remove_file(&tmp).is_ok();
+        format!("Failed to write '{}': {e}", path.display())
+    })
+}
+
+fn records_path(root: &Path, relative: &str) -> PathBuf {
+    // FNV-1a, like the file history: stable across Rust versions.
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in relative.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    root.join(".llm-wiki")
+        .join("changes")
+        .join(format!("{hash:016x}.jsonl"))
+}
+
+fn append_record(root: &Path, record: &ChangeRecord) -> Result<(), String> {
+    let path = records_path(root, &record.path);
+    let line = serde_json::to_string(record).map_err(|e| e.to_string())?;
+    let mut lines: Vec<String> = fs::read_to_string(&path)
+        .map(|raw| raw.lines().map(str::to_string).collect())
+        .unwrap_or_default();
+    lines.push(line);
+    if lines.len() > MAX_RECORDS_PER_PAGE {
+        lines.drain(..lines.len() - MAX_RECORDS_PER_PAGE);
+    }
+    write_atomic(&path, &format!("{}\n", lines.join("\n")))
+}
+
+/// The change records of a page, oldest first.
+pub fn change_records(root: &Path, relative: &str) -> Vec<ChangeRecord> {
+    fs::read_to_string(records_path(root, relative))
+        .map(|raw| {
+            raw.lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The change records of a page (who changed it, when and why), newest first.
+#[tauri::command]
+pub async fn get_change_records(
+    project_path: String,
+    file_path: String,
+) -> Result<Vec<ChangeRecord>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(&project_path);
+        let file = PathBuf::from(&file_path);
+        let relative = relative_path(&root, &file);
+        let mut records = change_records(&root, &relative);
+        records.reverse();
+        Ok(records)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Applies one change to project content. Paths outside project content (or outside a project)
+/// are written as before, without a version check or a change record.
+pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
+    validate_author(&request.author)?;
+    let reason = request
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(str::to_string);
+    if request.author != "user" && request.author != "external" && reason.is_none() {
+        return Err(format!("A change by \"{}\" needs a reason", request.author));
+    }
+    let path = &request.path;
+    let root = project_root_for(path);
+    let relative = root.as_deref().map(|r| relative_path(r, path));
+    let gated = relative.as_deref().is_some_and(is_project_content);
+
+    let _lock = match (&root, gated) {
+        (Some(root), true) => Some(ProjectLock::take(root)?),
+        _ => None,
+    };
+
+    let current = read_version(path)?;
+    let conflict = match &request.base {
+        BaseVersion::Any => false,
+        BaseVersion::New => current.is_some(),
+        BaseVersion::Hash(base) => current.as_deref() != Some(base.as_str()),
+    };
+    if conflict {
+        return Ok(WriteOutcome::Conflict { current });
+    }
+    let new_version = match &request.change {
+        Change::Content(content) => Some(version_of(content)),
+        Change::Delete => None,
+    };
+    if new_version == current {
+        return Ok(WriteOutcome::Unchanged { version: current });
+    }
+
+    file_sync::mark_app_write_path(path);
+    if current.is_some() {
+        file_history::record_file_version(path, "baseline", &format!("before.{}", request.tool));
+    }
+    let action = match (&request.change, &current) {
+        (Change::Content(content), _) => {
+            write_atomic(path, content)?;
+            file_history::record_file_version(path, &request.author, &request.tool);
+            if current.is_some() {
+                "update"
+            } else {
+                "create"
+            }
+        }
+        (Change::Delete, _) => {
+            fs::remove_file(path)
+                .map_err(|e| format!("Failed to delete '{}': {e}", path.display()))?;
+            "delete"
+        }
+    };
+    file_sync::mark_app_write_path(path);
+
+    if let (Some(root), Some(relative), true) = (&root, &relative, gated) {
+        let record = ChangeRecord {
+            time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            path: relative.clone(),
+            author: request.author.clone(),
+            action: action.to_string(),
+            reason,
+            evidence: request.evidence.clone(),
+            run: request.run.clone(),
+            version: new_version.clone(),
+        };
+        if let Err(e) = append_record(root, &record) {
+            eprintln!("[write-gate] could not record the change of {relative}: {e}");
+        }
+    }
+    Ok(WriteOutcome::Written {
+        version: new_version,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> tempfile_dir::TempDir {
+        let dir = tempfile_dir::TempDir::new();
+        fs::create_dir_all(dir.path().join(".llm-wiki")).unwrap();
+        dir
+    }
+
+    /// A tiny temporary folder helper, so the tests need no extra crate.
+    mod tempfile_dir {
+        use std::path::{Path, PathBuf};
+
+        pub struct TempDir(PathBuf);
+
+        impl TempDir {
+            pub fn new() -> Self {
+                let dir =
+                    std::env::temp_dir().join(format!("llm-wiki-gate-{}", uuid::Uuid::new_v4()));
+                std::fs::create_dir_all(&dir).unwrap();
+                Self(dir)
+            }
+            pub fn path(&self) -> &Path {
+                &self.0
+            }
+        }
+
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _removed = std::fs::remove_dir_all(&self.0).is_ok();
+            }
+        }
+    }
+
+    fn request(
+        path: PathBuf,
+        content: &str,
+        base: BaseVersion,
+        author: &str,
+        reason: Option<&str>,
+    ) -> WriteRequest {
+        WriteRequest {
+            path,
+            change: Change::Content(content.to_string()),
+            base,
+            author: author.to_string(),
+            reason: reason.map(str::to_string),
+            evidence: vec!["raw/sources/a.md".to_string()],
+            run: Some("run-1".to_string()),
+            tool: "test.write".to_string(),
+        }
+    }
+
+    #[test]
+    fn writes_and_records_who_changed_a_page_and_why() {
+        let dir = project();
+        let page = dir.path().join("wiki/concepts/cat.md");
+        let first = write(request(
+            page.clone(),
+            "# Cat\n",
+            BaseVersion::New,
+            "ingest",
+            Some("Merged new information from a.md"),
+        ))
+        .unwrap();
+        assert_eq!(
+            first,
+            WriteOutcome::Written {
+                version: Some(version_of("# Cat\n"))
+            }
+        );
+        assert_eq!(fs::read_to_string(&page).unwrap(), "# Cat\n");
+
+        let base = BaseVersion::Hash(version_of("# Cat\n"));
+        write(request(
+            page.clone(),
+            "# Cat\nUpdated\n",
+            base,
+            "user",
+            None,
+        ))
+        .unwrap();
+
+        let records = change_records(dir.path(), "wiki/concepts/cat.md");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].author, "ingest");
+        assert_eq!(records[0].action, "create");
+        assert_eq!(
+            records[0].reason.as_deref(),
+            Some("Merged new information from a.md")
+        );
+        assert_eq!(records[0].evidence, vec!["raw/sources/a.md".to_string()]);
+        assert_eq!(records[1].author, "user");
+        assert_eq!(records[1].action, "update");
+        assert!(!dir.path().join(".llm-wiki/write-owner.lock").exists());
+    }
+
+    #[test]
+    fn refuses_a_write_based_on_an_old_version() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        write(request(page.clone(), "one", BaseVersion::Any, "user", None)).unwrap();
+        let stale = BaseVersion::Hash(version_of("something else"));
+        let outcome = write(request(
+            page.clone(),
+            "two",
+            stale,
+            "agent:chat",
+            Some("Fix a typo"),
+        ))
+        .unwrap();
+        assert_eq!(
+            outcome,
+            WriteOutcome::Conflict {
+                current: Some(version_of("one"))
+            }
+        );
+        assert_eq!(fs::read_to_string(&page).unwrap(), "one");
+        let exists = write(request(
+            page.clone(),
+            "three",
+            BaseVersion::New,
+            "user",
+            None,
+        ))
+        .unwrap();
+        assert!(matches!(exists, WriteOutcome::Conflict { .. }));
+        assert_eq!(change_records(dir.path(), "wiki/cat.md").len(), 1);
+    }
+
+    #[test]
+    fn needs_a_known_author_and_a_reason_for_automated_changes() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        assert!(write(request(
+            page.clone(),
+            "x",
+            BaseVersion::Any,
+            "robot",
+            Some("r")
+        ))
+        .unwrap_err()
+        .contains("Unknown author"));
+        assert!(write(request(
+            page.clone(),
+            "x",
+            BaseVersion::Any,
+            "plugin:people-linker",
+            Some("  ")
+        ))
+        .unwrap_err()
+        .contains("needs a reason"));
+        assert!(write(request(
+            page,
+            "x",
+            BaseVersion::Any,
+            "plugin:people-linker",
+            Some("Add an alias")
+        ))
+        .is_ok());
+        assert!(validate_author("plugin:").is_err());
+        assert!(validate_author("plugin:a:b").is_err());
+        assert!(validate_author("maintenance:dedup-merge").is_ok());
+    }
+
+    #[test]
+    fn skips_unchanged_content_and_records_deletions() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        write(request(
+            page.clone(),
+            "same",
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+        let again = write(request(
+            page.clone(),
+            "same",
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+        assert_eq!(
+            again,
+            WriteOutcome::Unchanged {
+                version: Some(version_of("same"))
+            }
+        );
+        let delete = WriteRequest {
+            change: Change::Delete,
+            ..request(
+                page.clone(),
+                "",
+                BaseVersion::Any,
+                "maintenance:lint",
+                Some("Remove an empty stub"),
+            )
+        };
+        assert_eq!(
+            write(delete).unwrap(),
+            WriteOutcome::Written { version: None }
+        );
+        assert!(!page.exists());
+        let actions: Vec<_> = change_records(dir.path(), "wiki/cat.md")
+            .into_iter()
+            .map(|r| r.action)
+            .collect();
+        assert_eq!(actions, vec!["create", "delete"]);
+    }
+
+    #[test]
+    fn leaves_internal_files_and_files_outside_a_project_alone() {
+        let dir = project();
+        let internal = dir.path().join(".llm-wiki/review.json");
+        write(request(internal, "[]", BaseVersion::Any, "user", None)).unwrap();
+        assert!(!dir.path().join(".llm-wiki/changes").exists());
+        assert!(is_project_content("wiki/a.md") && is_project_content("purpose.md"));
+        assert!(!is_project_content(".llm-wiki/review.json") && !is_project_content("notes.md"));
+    }
+
+    #[test]
+    fn keeps_the_last_records_per_page_and_takes_over_a_stale_lock() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        for i in 0..(MAX_RECORDS_PER_PAGE + 5) {
+            write(request(
+                page.clone(),
+                &format!("v{i}"),
+                BaseVersion::Any,
+                "user",
+                None,
+            ))
+            .unwrap();
+        }
+        assert_eq!(
+            change_records(dir.path(), "wiki/cat.md").len(),
+            MAX_RECORDS_PER_PAGE
+        );
+
+        let lock = dir.path().join(".llm-wiki/write-owner.lock");
+        fs::write(&lock, "1").unwrap();
+        let old = SystemTime::now() - STALE_LOCK - Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(write(request(
+            page,
+            "after a crash",
+            BaseVersion::Any,
+            "user",
+            None
+        ))
+        .is_ok());
+        assert!(!lock.exists());
+    }
+}
