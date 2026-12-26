@@ -1879,6 +1879,25 @@ struct WritePageRequest {
     content: String,
     #[serde(default)]
     allow_overwrite: bool,
+    /// The version the client read (`version` in the page read); a different page now gives 409.
+    #[serde(default)]
+    base_version: Option<String>,
+    /// Who is writing, recorded as `api:<client>` in the page's change records.
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `api:<client>` with only the characters an author name may contain.
+fn api_author(client: Option<&str>) -> String {
+    let name: String = client
+        .unwrap_or("client")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(40)
+        .collect();
+    format!("api:{}", if name.is_empty() { "client" } else { &name })
 }
 
 fn handle_write_page(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
@@ -1893,11 +1912,20 @@ fn handle_write_page(app: &AppHandle, project_id: &str, body: &str) -> ApiRespon
     if req.path.trim().is_empty() {
         return err(400, "path is required");
     }
+    let writer = agent::tools::PageWriter::new(
+        &api_author(req.client.as_deref()),
+        req.reason
+            .as_deref()
+            .filter(|reason| !reason.trim().is_empty())
+            .unwrap_or("Written through the local API"),
+        req.base_version.clone(),
+    );
     match agent::tools::write_wiki_page_verified(
         &project.path,
         &req.path,
         &req.content,
         req.allow_overwrite,
+        &writer,
     ) {
         Ok(result) => ok(json!({
             "ok": true,
@@ -1906,7 +1934,9 @@ fn handle_write_page(app: &AppHandle, project_id: &str, body: &str) -> ApiRespon
         })),
         Err(error) => {
             let lower = error.to_ascii_lowercase();
-            let status = if lower.contains("without allowoverwrite") {
+            let status = if lower.contains("without allowoverwrite")
+                || lower.contains("changed since it was read")
+            {
                 409
             } else if lower.contains("path")
                 || lower.contains("markdown file")

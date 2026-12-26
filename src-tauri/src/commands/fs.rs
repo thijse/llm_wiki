@@ -1383,16 +1383,25 @@ fn apply_text_selection_edit_inner(
         );
     }
     let updated = format!("{prefix}{replacement}{suffix}");
-    file_sync::mark_app_write_path(&file);
-    crate::commands::file_history::record_file_version(
-        &file,
-        "baseline",
-        "before.agent.selection_edit",
-    );
-    fs::write(&file, &updated)
-        .map_err(|err| format!("Failed to apply Agent selection edit: {err}"))?;
-    crate::commands::file_history::record_file_version(&file, "agent", "agent.selection_edit");
-    file_sync::mark_app_write_path(&file);
+    let outcome = crate::write_gate::write(crate::write_gate::WriteRequest {
+        path: file.clone(),
+        change: crate::write_gate::Change::Content(updated.clone()),
+        base: crate::write_gate::BaseVersion::Hash(crate::write_gate::version_of(&current)),
+        author: "agent:chat".to_string(),
+        reason: Some(
+            "Selection edit suggested by the chat agent and accepted by the user".to_string(),
+        ),
+        evidence: Vec::new(),
+        run: None,
+        tool: "agent.selection_edit".to_string(),
+    })
+    .map_err(|err| format!("Failed to apply Agent selection edit: {err}"))?;
+    if let crate::write_gate::WriteOutcome::Conflict { .. } = outcome {
+        return Err(
+            "The file changed after the selection was captured. Re-select the text before applying the Agent suggestion."
+                .to_string(),
+        );
+    }
     Ok(updated)
 }
 

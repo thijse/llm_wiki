@@ -127,11 +127,17 @@ impl ToolRegistry for BuiltinToolRegistry {
                         .or_else(|| input.get("allow_overwrite"))
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
+                    let reason = input
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .filter(|reason| !reason.trim().is_empty())
+                        .unwrap_or("Written by the chat agent during a conversation");
                     serde_json::to_value(write_wiki_page_with_activity(
                         context.project_path,
                         path,
                         content,
                         allow_overwrite,
+                        &PageWriter::new("agent:chat", reason, None),
                     )?)
                     .map_err(|err| format!("Failed to serialize wiki.write_page result: {err}"))
                 }
@@ -658,6 +664,25 @@ fn tool_top_k(input: &Value) -> usize {
         .clamp(1, 10)
 }
 
+/// Who writes a wiki page through `wiki.write_page` or the API, for the write gate.
+#[derive(Debug, Clone)]
+pub struct PageWriter {
+    pub author: String,
+    pub reason: String,
+    /// The version the writer read; a different page now is a conflict.
+    pub base_version: Option<String>,
+}
+
+impl PageWriter {
+    pub fn new(author: &str, reason: &str, base_version: Option<String>) -> Self {
+        Self {
+            author: author.to_string(),
+            reason: reason.to_string(),
+            base_version,
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn write_wiki_page_with_options(
     project_path: &str,
@@ -665,7 +690,14 @@ pub fn write_wiki_page_with_options(
     content: &str,
     allow_overwrite: bool,
 ) -> Result<AgentReference, String> {
-    Ok(write_wiki_page_with_activity(project_path, rel_path, content, allow_overwrite)?.reference)
+    Ok(write_wiki_page_with_activity(
+        project_path,
+        rel_path,
+        content,
+        allow_overwrite,
+        &PageWriter::new("agent:chat", "test", None),
+    )?
+    .reference)
 }
 
 pub fn write_wiki_page_verified(
@@ -673,8 +705,10 @@ pub fn write_wiki_page_verified(
     rel_path: &str,
     content: &str,
     allow_overwrite: bool,
+    writer: &PageWriter,
 ) -> Result<VerifiedWikiWriteOutput, String> {
-    let output = write_wiki_page_with_activity(project_path, rel_path, content, allow_overwrite)?;
+    let output =
+        write_wiki_page_with_activity(project_path, rel_path, content, allow_overwrite, writer)?;
     Ok(VerifiedWikiWriteOutput {
         path: output.reference.path,
         bytes: content.len(),
@@ -689,6 +723,7 @@ fn write_wiki_page_with_activity(
     rel_path: &str,
     content: &str,
     allow_overwrite: bool,
+    writer: &PageWriter,
 ) -> Result<WikiWriteOutput, String> {
     let _write_guard = WIKI_WRITE_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -729,8 +764,22 @@ fn write_wiki_page_with_activity(
         .transpose()
         .map_err(|err| format!("Failed to read existing wiki page before replacement: {err}"))?;
     let previous_content = workspace_rollback_snapshot(&path);
-    crate::commands::file_history::record_file_version(&path, "baseline", "before.wiki.write_page");
-    atomic_replace_file(&path, content.as_bytes())?;
+    let outcome = crate::write_gate::write(crate::write_gate::WriteRequest {
+        path: path.clone(),
+        change: crate::write_gate::Change::Content(content.to_string()),
+        base: writer.base_version.clone().map_or(
+            crate::write_gate::BaseVersion::Any,
+            crate::write_gate::BaseVersion::Hash,
+        ),
+        author: writer.author.clone(),
+        reason: Some(writer.reason.clone()),
+        evidence: Vec::new(),
+        run: None,
+        tool: "wiki.write_page".to_string(),
+    })?;
+    if let crate::write_gate::WriteOutcome::Conflict { .. } = outcome {
+        return Err("wiki.write_page refused: the page changed since it was read (baseVersion does not match)".to_string());
+    }
     let persisted =
         fs::read(&path).map_err(|err| format!("Failed to verify persisted wiki page: {err}"))?;
     if persisted != content.as_bytes() {
@@ -744,7 +793,6 @@ fn write_wiki_page_with_activity(
             Err(err) => format!("Persisted wiki page did not match the requested content, and rollback failed: {err}"),
         });
     }
-    crate::commands::file_history::record_file_version(&path, "agent", "wiki.write_page");
     Ok(WikiWriteOutput {
         reference: AgentReference {
             title: extract_markdown_title(content).unwrap_or_else(|| {
@@ -3428,6 +3476,7 @@ mod tests {
             "wiki/queries/verified.md",
             "# Verified\n",
             false,
+            &PageWriter::new("api:test", "test", None),
         )
         .unwrap();
         assert_eq!(verified.path, "wiki/queries/verified.md");
@@ -3435,6 +3484,49 @@ mod tests {
         assert!(verified.verified);
         assert!(!verified.existed_before);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn page_writes_are_recorded_with_their_author_and_refused_on_a_stale_version() {
+        let root = std::env::temp_dir().join(format!("llm-wiki-agent-gate-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("wiki")).unwrap();
+        fs::create_dir_all(root.join(".llm-wiki")).unwrap();
+        let project = root.to_str().unwrap();
+        let writer = PageWriter::new("api:mcp", "Adding a meeting summary", None);
+        write_wiki_page_verified(project, "wiki/a.md", "# One\n", false, &writer).unwrap();
+
+        let stale = PageWriter::new(
+            "api:mcp",
+            "Update",
+            Some(crate::write_gate::version_of("# Other\n")),
+        );
+        let error =
+            write_wiki_page_verified(project, "wiki/a.md", "# Two\n", true, &stale).unwrap_err();
+        assert!(error.contains("changed since it was read"), "{error}");
+        assert_eq!(
+            fs::read_to_string(root.join("wiki/a.md")).unwrap(),
+            "# One\n"
+        );
+
+        let current = PageWriter::new(
+            "api:mcp",
+            "Update",
+            Some(crate::write_gate::version_of("# One\n")),
+        );
+        write_wiki_page_verified(project, "wiki/a.md", "# Two\n", true, &current).unwrap();
+        let records = crate::write_gate::change_records(&root, "wiki/a.md");
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| r.author.as_str())
+                .collect::<Vec<_>>(),
+            vec!["api:mcp", "api:mcp"]
+        );
+        assert_eq!(
+            records[0].reason.as_deref(),
+            Some("Adding a meeting summary")
+        );
+        let _removed = fs::remove_dir_all(root);
     }
 
     #[cfg(unix)]
@@ -3452,6 +3544,7 @@ mod tests {
             "wiki/linked.md",
             "overwritten",
             true,
+            &PageWriter::new("api:test", "test", None),
         )
         .unwrap_err();
         assert!(error.contains("symlink"));
@@ -3473,6 +3566,7 @@ mod tests {
             "wiki/page.md",
             "# Original",
             false,
+            &PageWriter::new("agent:chat", "test", None),
         )
         .unwrap();
         assert!(!created.existed_before);
@@ -3483,6 +3577,7 @@ mod tests {
             "wiki/page.md",
             "# Updated",
             true,
+            &PageWriter::new("agent:chat", "test", None),
         )
         .unwrap();
         assert!(modified.existed_before);
@@ -3648,7 +3743,7 @@ mod tests {
         assert!(!refs
             .iter()
             .any(|reference| reference.title == "Unrelated Hub"));
-        let _ = fs::remove_dir_all(root);
+        let _removed = fs::remove_dir_all(root);
     }
 
     #[test]
