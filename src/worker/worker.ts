@@ -13,6 +13,7 @@ import { registerFileSyncService } from "./file-sync-service"
 import { registerClipService } from "./clip-service"
 import { registerDedupService } from "./dedup-service"
 import { registerDedupQueueService } from "./dedup-queue-service"
+import { registerResearchService } from "./research-service"
 import { registerLintService } from "./lint-service"
 import { createRunStops } from "@/lib/runs"
 import { createRpcHost } from "./rpc-host"
@@ -53,7 +54,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -77,6 +78,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerClipService(peer)
   registerDedupService(peer, publish)
   registerDedupQueueService(peer, publish)
+  registerResearchService(peer, worker)
   registerLintService(peer)
 
   io.onInput(createLineSplitter((line) => peer.receive(line), {

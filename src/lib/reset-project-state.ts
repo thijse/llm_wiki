@@ -54,6 +54,9 @@ export async function resetProjectState(): Promise<void> {
     tasks: [],
     panelOpen: false,
   })
+  import("@/lib/deep-research-client")
+    .then(({ clearResearch }) => clearResearch())
+    .catch((err: unknown) => console.warn("[Reset Project State] clearing research failed:", err))
 
   // Module-level caches — load in parallel and clear each, surfacing any
   // failure instead of swallowing it.

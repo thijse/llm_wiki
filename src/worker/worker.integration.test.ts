@@ -140,7 +140,7 @@ describe("background worker (built bundle, child process)", () => {
     const worker = startWorker()
     await expect(worker.peer.request("initialize", { protocolVersion: PROTOCOL_VERSION })).resolves.toMatchObject({
       protocolVersion: PROTOCOL_VERSION,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research"],
     })
     await expect(worker.peer.request("initialize", { protocolVersion: 999 })).rejects.toThrow(/Protocol version mismatch/)
     worker.child.stdin.end()
@@ -183,6 +183,7 @@ describe("background worker (built bundle, child process)", () => {
         outputLanguage: base.outputLanguage,
         sourceWatchConfig: base.sourceWatchConfig,
         proxyConfig: base.proxyConfig,
+        searchApiConfig: base.searchApiConfig,
       }
       worker.peer.notify("settings.update", { settings })
 

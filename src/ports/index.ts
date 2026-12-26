@@ -9,6 +9,7 @@ import type { WikiState } from "@/stores/wiki-store"
 import type { ReviewItem, ReviewOp } from "@/lib/review-items"
 import type { RunFinish, RunLogLine, RunStart, RunUpdate } from "@/lib/runs"
 import type { FileChangeTask } from "@/commands/file-sync"
+import type { ResearchTask } from "@/stores/research-store"
 
 export type WorkflowSettings = Pick<
   WikiState,
@@ -24,6 +25,7 @@ export type WorkflowSettings = Pick<
   | "outputLanguage"
   | "sourceWatchConfig"
   | "proxyConfig"
+  | "searchApiConfig"
 >
 
 export type NewActivityItem = Omit<ActivityItem, "id" | "createdAt">
@@ -90,6 +92,13 @@ export interface RunsPort {
   finish(id: string, finish: Omit<RunFinish, "at">): void
 }
 
+/** The deep research tasks the research panel shows. */
+export interface ResearchPort {
+  /** A current snapshot; call it again instead of keeping the result. */
+  tasks(): readonly ResearchTask[]
+  update(taskId: string, patch: Partial<ResearchTask>): void
+}
+
 export interface WorkflowPorts {
   /** A current snapshot; call it again instead of keeping the result. */
   settings(): WorkflowSettings
@@ -97,6 +106,7 @@ export interface WorkflowPorts {
   reviews: ReviewsPort
   runs: RunsPort
   workspace: WorkspacePort
+  research: ResearchPort
   /** A current snapshot of the chat; absent outside the screen. */
   chat?: () => ChatPort
 }
@@ -136,6 +146,10 @@ export function runs(): RunsPort {
 
 export function workspace(): WorkspacePort {
   return ports().workspace
+}
+
+export function research(): ResearchPort {
+  return ports().research
 }
 
 export function chat(): ChatPort {

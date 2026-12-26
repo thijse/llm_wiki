@@ -3,19 +3,19 @@ import { hasConfiguredSearchProvider, resolveSearchConfig, webSearch } from "./w
 import { streamChat } from "./llm-client"
 import { currentWikiDate } from "./ingest"
 import { fileExists, writeFile, readFile } from "@/commands/fs"
-import { useWikiStore, type LlmConfig, type SearchApiConfig } from "@/stores/wiki-store"
-import { useResearchStore } from "@/stores/research-store"
+import type { LlmConfig, SearchApiConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { buildLanguageDirective } from "@/lib/output-language"
 import { makeQueryFileName } from "@/lib/wiki-filename"
-import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
-import { useReviewStore } from "@/stores/review-store"
+import { research, reviews, settings, workspace } from "@/ports"
 import { stripBodyWikilinkPathPrefixes } from "./page-merge"
 import { normalizeMalformedWikilinks } from "./ingest-sanitize"
 
 const MAX_RESEARCH_SOURCES = 20
 const MIN_RESEARCH_CONTENT_CHARS = 120
 const MIN_RESEARCH_BLOCK_CHARS = 40
+/** Research tasks that run at the same time. */
+const MAX_CONCURRENT_RESEARCH = 3
 
 export interface ResearchSynthesisValidation {
   valid: boolean
@@ -331,33 +331,6 @@ export function validateResearchSynthesis(
   return { valid: true, cleaned, citedSourceIndexes, error: null }
 }
 
-/**
- * Queue a deep research task. Automatically starts processing if under concurrency limit.
- */
-export function queueResearch(
-  projectPath: string,
-  topic: string,
-  llmConfig: LlmConfig,
-  searchConfig: SearchApiConfig,
-  searchQueries?: string[],
-  sourceReviewId?: string,
-): string {
-  const store = useResearchStore.getState()
-  const taskId = store.addTask(topic)
-  // Store search queries on the task
-  if (searchQueries && searchQueries.length > 0) {
-    store.updateTask(taskId, { searchQueries })
-  }
-  if (sourceReviewId) store.updateTask(taskId, { sourceReviewId })
-  // Ensure panel is open
-  store.setPanelOpen(true)
-  // Start processing on next tick to ensure React has rendered the panel
-  setTimeout(() => {
-    processQueue(projectPath, llmConfig, searchConfig)
-  }, 50)
-  return taskId
-}
-
 export interface ResearchBatchInput {
   topic: string
   searchQueries?: string[]
@@ -365,38 +338,23 @@ export interface ResearchBatchInput {
   rerunOfTaskId?: string
 }
 
-export function queueResearchBatch(
-  projectPath: string,
-  inputs: ResearchBatchInput[],
-  llmConfig: LlmConfig,
-  searchConfig: SearchApiConfig,
-): string[] {
-  const normalized = inputs
-    .map((input) => ({ ...input, topic: input.topic.trim() }))
-    .filter((input) => input.topic.length > 0)
-  if (normalized.length === 0) return []
-
-  const ids = useResearchStore.getState().addTasks(normalized)
-  setTimeout(() => processQueue(projectPath, llmConfig, searchConfig), 50)
-  return ids
-}
-
-export function resolveReviewForSavedResearch(
+/** Marks the review item that asked for a research as done, once its page is saved. */
+export async function resolveReviewForSavedResearch(
   projectPath: string,
   taskId: string,
   savedPath: string,
-): boolean {
+): Promise<boolean> {
   if (!isActiveProjectPath(projectPath)) return false
-  const task = useResearchStore.getState().tasks.find((candidate) => candidate.id === taskId)
+  const task = research().tasks().find((candidate) => candidate.id === taskId)
   if (
     !task?.sourceReviewId ||
     task.status !== "done" ||
     task.savedPath !== savedPath ||
     !validateResearchSynthesis(task.synthesis, task.webResults.length).valid
   ) return false
-  const review = useReviewStore.getState().items.find((item) => item.id === task.sourceReviewId)
+  const review = (await reviews().list(projectPath)).find((item) => item.id === task.sourceReviewId)
   if (!review || review.resolved) return false
-  useReviewStore.getState().resolveItem(task.sourceReviewId, `Research saved: ${savedPath}`)
+  await reviews().apply(projectPath, [{ kind: "resolve", ids: [task.sourceReviewId], action: `Research saved: ${savedPath}` }])
   return true
 }
 
@@ -488,36 +446,33 @@ function hasAnyTxtSource(searchConfig: SearchApiConfig): boolean {
 }
 
 function isActiveProjectPath(projectPath: string): boolean {
-  const activePath = useWikiStore.getState().project?.path
+  const activePath = settings().project?.path
   return Boolean(activePath && normalizePath(activePath) === normalizePath(projectPath))
 }
 
-function updateTaskIfActive(
-  projectPath: string,
-  taskId: string,
-  patch: Parameters<ReturnType<typeof useResearchStore.getState>["updateTask"]>[1],
-): boolean {
+type ResearchTaskPatch = Parameters<ReturnType<typeof research>["update"]>[1]
+
+function updateTaskIfActive(projectPath: string, taskId: string, patch: ResearchTaskPatch): boolean {
   if (!isActiveProjectPath(projectPath)) return false
-  useResearchStore.getState().updateTask(taskId, patch)
+  research().update(taskId, patch)
   return true
 }
 
-/**
- * Process queued tasks up to maxConcurrent limit.
- */
-function processQueue(
+const RUNNING_STATUSES = new Set(["searching", "synthesizing", "saving"])
+
+/** Starts queued research tasks, up to the limit that may run at once. */
+export function startResearchQueue(
   projectPath: string,
   llmConfig: LlmConfig,
   searchConfig: SearchApiConfig,
 ) {
-  const store = useResearchStore.getState()
-  const running = store.getRunningCount()
-  const available = store.maxConcurrent - running
-
-  for (let i = 0; i < available; i++) {
-    const next = useResearchStore.getState().getNextQueued()
+  const running = research().tasks().filter((t) => RUNNING_STATUSES.has(t.status)).length
+  const started = new Set<string>()
+  for (let i = 0; i < MAX_CONCURRENT_RESEARCH - running; i++) {
+    const next = research().tasks().find((t) => t.status === "queued" && !started.has(t.id))
     if (!next) break
-    executeResearch(projectPath, next.id, next.topic, llmConfig, searchConfig)
+    started.add(next.id)
+    void executeResearch(projectPath, next.id, next.topic, llmConfig, searchConfig)
   }
 }
 
@@ -536,7 +491,7 @@ async function executeResearch(
     // merge Web Search and local AnyTXT results, then deduplicate.
     if (!updateTaskIfActive(pp, taskId, { status: "searching" })) return
 
-    const task = useResearchStore.getState().tasks.find((t) => t.id === taskId)
+    const task = research().tasks().find((t) => t.id === taskId)
     const queries = task?.searchQueries && task.searchQueries.length > 0
       ? task.searchQueries
       : [topic]
@@ -615,12 +570,12 @@ async function executeResearch(
           if (!isActiveProjectPath(pp)) return
           accumulated += token
           // Update synthesis progressively so UI shows real-time text
-          useResearchStore.getState().updateTask(taskId, { synthesis: accumulated })
+          research().update(taskId, { synthesis: accumulated })
         },
         onDone: () => {},
         onError: (err) => {
           if (!isActiveProjectPath(pp)) return
-          useResearchStore.getState().updateTask(taskId, {
+          research().update(taskId, {
             status: "error",
             error: err.message,
           })
@@ -629,7 +584,7 @@ async function executeResearch(
     )
 
     // Check if errored during streaming
-    if (useResearchStore.getState().tasks.find((t) => t.id === taskId)?.status === "error") {
+    if (research().tasks().find((t) => t.id === taskId)?.status === "error") {
       if (isActiveProjectPath(pp)) onTaskFinished(pp, llmConfig, searchConfig)
       return
     }
@@ -678,10 +633,10 @@ async function executeResearch(
       status: "done",
       savedPath,
     })) return
-    resolveReviewForSavedResearch(pp, taskId, savedPath)
+    await resolveReviewForSavedResearch(pp, taskId, savedPath)
 
     try {
-      await refreshProjectFileTree(pp, { bumpDataVersion: true })
+      await workspace().filesChanged(pp, { bumpDataVersion: true })
     } catch {
       // ignore
     }
@@ -689,7 +644,7 @@ async function executeResearch(
     // The query page no longer goes through source ingest, so index it here
     // directly. This keeps freshly generated research available to hybrid
     // search without recreating the review-amplifying ingest loop.
-    const embeddingConfig = useWikiStore.getState().embeddingConfig
+    const embeddingConfig = settings().embeddingConfig
     if (embeddingConfig.enabled && embeddingConfig.model) {
       try {
         const { embedPage, wikiPageIdFromPath } = await import("@/lib/embedding")
@@ -726,5 +681,5 @@ function onTaskFinished(
   searchConfig: SearchApiConfig,
 ) {
   // Process next queued task
-  setTimeout(() => processQueue(projectPath, llmConfig, searchConfig), 100)
+  setTimeout(() => startResearchQueue(projectPath, llmConfig, searchConfig), 100)
 }

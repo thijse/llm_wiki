@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react"
-import { queueResearch, queueResearchBatch } from "@/lib/deep-research"
+import { queueResearch, queueResearchBatch } from "@/lib/deep-research-client"
 import {
   AlertTriangle,
   Copy,

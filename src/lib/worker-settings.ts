@@ -18,6 +18,7 @@ export function workflowSettingsSnapshot(): WorkflowSettings {
     outputLanguage: s.outputLanguage,
     sourceWatchConfig: s.sourceWatchConfig,
     proxyConfig: s.proxyConfig,
+    searchApiConfig: s.searchApiConfig,
   }
 }
 

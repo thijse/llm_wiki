@@ -2,6 +2,7 @@ import { installWorkflowPorts } from "@/ports"
 import { useActivityStore } from "@/stores/activity-store"
 import { useChatStore } from "@/stores/chat-store"
 import { useFileSyncStore } from "@/stores/file-sync-store"
+import { useResearchStore } from "@/stores/research-store"
 import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
@@ -103,5 +104,9 @@ export function installScreenPorts(): void {
       },
     },
     chat: () => useChatStore.getState(),
+    research: {
+      tasks: () => useResearchStore.getState().tasks,
+      update: (taskId, patch) => useResearchStore.getState().updateTask(taskId, patch),
+    },
   })
 }

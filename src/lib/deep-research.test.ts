@@ -208,7 +208,7 @@ describe("review-linked research", () => {
     createdAt: 1,
   }
 
-  it("resolves the source review only after a saved result exists", () => {
+  it("resolves the source review only after a saved result exists", async () => {
     useWikiStore.setState({ project: { id: "p1", name: "Project", path: "/project" } })
     useReviewStore.setState({ items: [review] })
     useResearchStore.setState({
@@ -225,7 +225,7 @@ describe("review-linked research", () => {
       }],
     })
 
-    expect(resolveReviewForSavedResearch(
+    expect(await resolveReviewForSavedResearch(
       "/project",
       "research-1",
       "wiki/queries/research-topic.md",
@@ -236,7 +236,7 @@ describe("review-linked research", () => {
     })
   })
 
-  it("does not resolve another project's review", () => {
+  it("does not resolve another project's review", async () => {
     useWikiStore.setState({ project: { id: "p2", name: "Other", path: "/other" } })
     useReviewStore.setState({ items: [review] })
     useResearchStore.setState({
@@ -253,7 +253,7 @@ describe("review-linked research", () => {
       }],
     })
 
-    expect(resolveReviewForSavedResearch(
+    expect(await resolveReviewForSavedResearch(
       "/project",
       "research-1",
       "wiki/queries/research-topic.md",
@@ -261,7 +261,7 @@ describe("review-linked research", () => {
     expect(useReviewStore.getState().items[0].resolved).toBe(false)
   })
 
-  it("rejects callbacks before the linked task reaches the matching saved state", () => {
+  it("rejects callbacks before the linked task reaches the matching saved state", async () => {
     useWikiStore.setState({ project: { id: "p1", name: "Project", path: "/project" } })
     useReviewStore.setState({ items: [review] })
     useResearchStore.setState({
@@ -278,7 +278,7 @@ describe("review-linked research", () => {
       }],
     })
 
-    expect(resolveReviewForSavedResearch(
+    expect(await resolveReviewForSavedResearch(
       "/project",
       "research-1",
       "wiki/queries/research-topic.md",
@@ -286,7 +286,7 @@ describe("review-linked research", () => {
     expect(useReviewStore.getState().items[0].resolved).toBe(false)
   })
 
-  it("does not resolve a saved task with incomplete synthesis", () => {
+  it("does not resolve a saved task with incomplete synthesis", async () => {
     useWikiStore.setState({ project: { id: "p1", name: "Project", path: "/project" } })
     useReviewStore.setState({ items: [review] })
     useResearchStore.setState({
@@ -303,7 +303,7 @@ describe("review-linked research", () => {
       }],
     })
 
-    expect(resolveReviewForSavedResearch(
+    expect(await resolveReviewForSavedResearch(
       "/project",
       "research-1",
       "wiki/queries/research-topic.md",

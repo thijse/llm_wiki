@@ -35,6 +35,7 @@ import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { DuplicateDetectionProgress } from "@/lib/dedup-runner"
 import { applyDedupQueueSnapshot, type DedupQueueSnapshot } from "@/lib/dedup-queue-client"
+import { useResearchStore, type ResearchTask } from "@/stores/research-store"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
@@ -86,6 +87,13 @@ export function applyWorkerEvent(event: WorkerEvent): void {
       if (Array.isArray(payload.tasks) && isRecord(payload.summary)) {
         // Trusted: the snapshot comes from the worker's own merge queue.
         applyDedupQueueSnapshot(payload as unknown as DedupQueueSnapshot)
+      }
+      break
+    case "research.task":
+      if (isRecord(payload.task) && typeof payload.task.id === "string") {
+        // Trusted: the task comes from the worker's copy of the window's own research task.
+        const { id, ...patch } = payload.task as unknown as ResearchTask
+        useResearchStore.getState().updateTask(id, patch)
       }
       break
     case "fileSync.state":

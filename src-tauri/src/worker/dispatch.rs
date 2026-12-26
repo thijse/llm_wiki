@@ -2,7 +2,9 @@
 //! nothing that opens windows or dialogs. Arguments use the camelCase names Tauri uses, so the
 //! TypeScript calls in src/commands are the same in the app window and in the worker.
 
-use crate::commands::{claude_cli, codex_cli, extract_images, file_sync, fs, search, vectorstore};
+use crate::commands::{
+    claude_cli, codex_cli, external_search, extract_images, file_sync, fs, search, vectorstore,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -53,6 +55,8 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "rescan_project_files",
     "invalidate_project_file_snapshot_paths",
     "take_pending_clips",
+    "web_search",
+    "anytxt_search",
     "store_get",
 ];
 
@@ -271,6 +275,18 @@ pub async fn host_invoke<R: Runtime>(
             )
         }
         "take_pending_clips" => to_json(Ok(crate::clip_server::take_pending_clips())),
+        "web_search" => to_json(
+            external_search::web_search(arg(a, "query")?, arg(a, "config")?, arg(a, "maxResults")?)
+                .await,
+        ),
+        "anytxt_search" => to_json(
+            external_search::anytxt_search(
+                arg(a, "query")?,
+                arg(a, "config")?,
+                arg(a, "maxResults")?,
+            )
+            .await,
+        ),
         "store_get" => store_get(app, &arg::<String>(a, "name")?, &arg::<String>(a, "key")?),
         other => Err(format!("No dispatcher for allowed command \"{other}\"")),
     }

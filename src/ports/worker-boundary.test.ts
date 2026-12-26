@@ -128,6 +128,10 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/dedup-queue.ts"])).toEqual([])
   })
 
+  it("keeps deep research ready to run in the worker", () => {
+    expect(findViolations(["src/lib/deep-research.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })
