@@ -116,6 +116,18 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/lint-pass.ts"])).toEqual([])
   })
 
+  it("keeps review scoring ready to run in the worker", () => {
+    expect(findViolations(["src/lib/review-scorer.ts"])).toEqual([])
+  })
+
+  it("keeps link enrichment ready to run in the worker", () => {
+    expect(findViolations(["src/lib/enrich-wikilinks.ts"])).toEqual([])
+  })
+
+  it("keeps the duplicate merge queue ready to run in the worker", () => {
+    expect(findViolations(["src/lib/dedup-queue.ts"])).toEqual([])
+  })
+
   it("detects a screen import with the chain that leads to it", () => {
     expect(findViolations(["src/ports/screen.ts"])).toContain("src/ports/screen.ts -> src/stores/activity-store.ts")
   })

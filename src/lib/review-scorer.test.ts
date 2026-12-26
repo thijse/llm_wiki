@@ -18,6 +18,9 @@ import {
 } from "@/lib/review-scorer"
 import { useReviewStore, type ReviewItem } from "@/stores/review-store"
 import { useActivityStore } from "@/stores/activity-store"
+import { useWikiStore } from "@/stores/wiki-store"
+
+const PROJECT = "C:/Wiki/P"
 
 function item(partial: Partial<ReviewItem> & { id: string; title: string }): ReviewItem {
   return {
@@ -160,6 +163,10 @@ describe("tier filter and selection", () => {
 })
 
 describe("scorePendingReviews", () => {
+  beforeEach(() => {
+    useWikiStore.setState({ project: { id: "p", name: "P", path: PROJECT } })
+  })
+
   function pendingItems(count: number, type: ReviewItem["type"] = "suggestion"): ReviewItem[] {
     return Array.from({ length: count }, (_, i) => item({ id: `r-${i}`, title: `t${i}`, type }))
   }
@@ -177,7 +184,7 @@ describe("scorePendingReviews", () => {
     useReviewStore.setState({ items: pending })
     answerWithScore(85)
 
-    const scored = await scorePendingReviews(pending)
+    const scored = await scorePendingReviews(PROJECT, pending)
 
     expect(scored).toBe(SCORE_BATCH_SIZE + 10)
     expect(mockStreamChat).toHaveBeenCalledTimes(2)
@@ -189,7 +196,7 @@ describe("scorePendingReviews", () => {
     useReviewStore.setState({ items: pending })
     answerWithScore(50)
 
-    await scorePendingReviews(pending)
+    await scorePendingReviews(PROJECT, pending)
 
     const [config, , , , overrides] = mockStreamChat.mock.calls[0]
     expect(config).toMatchObject({ streamingEnabled: false })
@@ -201,7 +208,7 @@ describe("scorePendingReviews", () => {
     useReviewStore.setState({ items: [{ ...pending[0], aiScore: 10, aiTier: "drop", aiReason: "old" }, pending[1]] })
     answerWithScore(90)
 
-    const scored = await scorePendingReviews(pending)
+    const scored = await scorePendingReviews(PROJECT, pending)
 
     expect(scored).toBe(1)
     expect(useReviewStore.getState().items[0]).toMatchObject({ aiScore: 10, aiReason: "old" })
@@ -218,7 +225,7 @@ describe("scorePendingReviews", () => {
       cb.onDone()
     })
 
-    expect(await scorePendingReviews(pending)).toBe(1)
+    expect(await scorePendingReviews(PROJECT, pending)).toBe(1)
     expect(useActivityStore.getState().items[0]).toMatchObject({ status: "done" })
   })
 
@@ -231,14 +238,14 @@ describe("scorePendingReviews", () => {
       cb.onDone()
     })
 
-    expect(await scorePendingReviews(pending, { signal: controller.signal })).toBe(0)
+    expect(await scorePendingReviews(PROJECT, pending, { signal: controller.signal })).toBe(0)
     expect(mockStreamChat).toHaveBeenCalledTimes(1)
     expect(useActivityStore.getState().items[0]).toMatchObject({ detail: "Review triage cancelled" })
   })
 
   it("does nothing without a usable model", async () => {
     mockGetTaskLlmConfig.mockReturnValue({ ...usableConfig, apiKey: "", model: "" })
-    expect(await scorePendingReviews(pendingItems(3))).toBe(0)
+    expect(await scorePendingReviews(PROJECT, pendingItems(3))).toBe(0)
     expect(mockStreamChat).not.toHaveBeenCalled()
   })
 })

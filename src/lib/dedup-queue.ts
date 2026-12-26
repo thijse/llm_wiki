@@ -16,7 +16,7 @@
  * a relocated project still finds its tasks.
  */
 import { readFile, writeFile } from "@/commands/fs"
-import { useWikiStore } from "@/stores/wiki-store"
+import { workspace } from "@/ports"
 import { normalizePath } from "@/lib/path-utils"
 import { getProjectPathById } from "@/lib/project-identity"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
@@ -49,14 +49,26 @@ let restoredPausedTaskIds = new Set<string>()
 let currentProjectId = ""
 let currentProjectPath = ""
 let currentAbortController: AbortController | null = null
+const listeners = new Set<() => void>()
 
-// ── Persistence ───────────────────────────────────────────────────────────
+/** Called after every change of the queue (the background worker sends the window a snapshot). */
+export function subscribeDedupQueue(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
+
+// ── Persistence ───────────────────────────────────────────────────────────────────────────
 
 function queueFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/dedup-queue.json`
 }
 
 async function saveQueue(projectPath: string): Promise<void> {
+  notify()
   try {
     const toSave = queue.filter((t) => t.status !== "done")
     await writeFile(queueFilePath(projectPath), JSON.stringify(toSave, null, 2))
@@ -169,6 +181,7 @@ export async function retryTask(taskId: string): Promise<void> {
 /** Resume merge tasks restored from disk during project open. */
 export function resumeProcessing(): void {
   restoredPausedTaskIds.clear()
+  notify()
   if (currentProjectId) processNext(currentProjectId)
 }
 
@@ -200,13 +213,15 @@ export function getQueue(): readonly DedupTask[] {
   return queue
 }
 
-export function getQueueSummary(): {
+export interface DedupQueueSummary {
   pending: number
   processing: number
   failed: number
   total: number
   restoredBacklogWaiting: boolean
-} {
+}
+
+export function getQueueSummary(): DedupQueueSummary {
   return {
     pending: queue.filter((t) => t.status === "pending").length,
     processing: queue.filter((t) => t.status === "processing").length,
@@ -233,6 +248,7 @@ export function clearQueueState(): void {
   currentProjectId = ""
   currentProjectPath = ""
   currentAbortController = null
+  notify()
 }
 
 /**
@@ -263,6 +279,7 @@ export async function pauseQueue(): Promise<void> {
   restoredPausedTaskIds.clear()
   currentProjectId = ""
   currentProjectPath = ""
+  notify()
 }
 
 /**
@@ -283,7 +300,10 @@ export async function restoreQueue(
   currentProjectPath = pp
 
   const saved = await loadQueue(pp, projectId)
-  if (saved.length === 0) return
+  if (saved.length === 0) {
+    notify()
+    return
+  }
 
   const mine = saved.filter((t) => t.projectId === projectId)
   if (mine.length !== saved.length) {
@@ -376,7 +396,9 @@ async function processNext(projectId: string): Promise<void> {
     queue = queue.filter((t) => t.id !== next.id)
     await saveQueue(pp)
     // Tell the rest of the app the wiki tree changed.
-    useWikiStore.getState().bumpDataVersion()
+    workspace()
+      .filesChanged(pp, { bumpDataVersion: true })
+      .catch((err: unknown) => console.warn("[Dedup Queue] File tree refresh failed:", err))
 
     console.log(`[Dedup Queue] Done: ${next.group.slugs.join(",")}`)
   } catch (err) {

@@ -59,7 +59,7 @@ export async function resetProjectState(): Promise<void> {
   // failure instead of swallowing it.
   const [queueMod, dedupQueueMod, graphMod, fileSyncMod, scheduledImportMod] = await Promise.allSettled([
     import("@/lib/ingest-queue-client"),
-    import("@/lib/dedup-queue"),
+    import("@/lib/dedup-queue-client"),
     import("@/lib/graph-relevance"),
     import("@/lib/project-file-sync-client"),
     import("@/lib/scheduled-import-client"),

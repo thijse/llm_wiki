@@ -34,6 +34,7 @@ import { createOutbox } from "@/lib/worker-outbox"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { DuplicateDetectionProgress } from "@/lib/dedup-runner"
+import { applyDedupQueueSnapshot, type DedupQueueSnapshot } from "@/lib/dedup-queue-client"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
@@ -81,6 +82,12 @@ export function applyWorkerEvent(event: WorkerEvent): void {
           .catch((err: unknown) => console.warn("[Worker] File tree refresh failed:", err))
       }
       break
+    case "dedupQueue.changed":
+      if (Array.isArray(payload.tasks) && isRecord(payload.summary)) {
+        // Trusted: the snapshot comes from the worker's own merge queue.
+        applyDedupQueueSnapshot(payload as unknown as DedupQueueSnapshot)
+      }
+      break
     case "fileSync.state":
       workspace().fileSyncState(payload as FileSyncState)
       break
@@ -120,6 +127,8 @@ async function reopenProjectInWorker(): Promise<void> {
   if (!project) return
   setIngestWorkerLimit(sourceWatchConfig.ingestConcurrency)
   await restoreQueue(project.id, project.path)
+  const dedupQueue = await import("@/lib/dedup-queue-client")
+  await dedupQueue.restoreQueue(project.id, project.path)
   const { startScheduledImport } = await import("@/lib/scheduled-import-client")
   await startScheduledImport(project, scheduledImportConfig)
   const fileSync = await import("@/lib/project-file-sync-client")

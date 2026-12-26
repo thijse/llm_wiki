@@ -511,7 +511,7 @@ function App() {
         console.error("Failed to restore ingest queue:", err)
       }
       // Same handshake for the dedup-merge queue.
-      import("@/lib/dedup-queue").then(({ restoreQueue }) => {
+      import("@/lib/dedup-queue-client").then(({ restoreQueue }) => {
         restoreQueue(proj.id, proj.path).catch((err) =>
           console.error("Failed to restore dedup queue:", err)
         )

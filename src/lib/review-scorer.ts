@@ -12,9 +12,8 @@
  * should not be needed more than once.
  */
 
-import type { ReviewItem, ReviewScore, ReviewTier } from "@/stores/review-store"
-import { useReviewStore } from "@/stores/review-store"
-import { useActivityStore } from "@/stores/activity-store"
+import type { ReviewItem, ReviewScore, ReviewTier } from "@/lib/review-items"
+import { activity as activityPort, reviews } from "@/ports"
 import { streamChat } from "@/lib/llm-client"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
@@ -127,14 +126,15 @@ interface ScorerOptions {
 }
 
 /**
- * Score all pending review items in batches. Writes results onto the store
- * items (aiScore/aiTier/aiReason); the store's autosave persists them.
+ * Score the given pending review items of `projectPath` in batches. Saves the results on the items
+ * (aiScore/aiTier/aiReason) through the review port.
  *
  * Returns the number of items successfully scored. Never throws for a bad
  * batch — that batch's items are simply left unscored so a transient LLM
  * failure doesn't kill the whole pass.
  */
 export async function scorePendingReviews(
+  projectPath: string,
   pending: ReviewItem[],
   options: ScorerOptions = {},
 ): Promise<number> {
@@ -144,8 +144,7 @@ export async function scorePendingReviews(
   const llmConfig = getTaskLlmConfig("ingest")
   if (!hasUsableLlm(llmConfig)) return 0
 
-  const store = useReviewStore.getState()
-  const activity = useActivityStore.getState()
+  const activity = activityPort()
   const activityId = activity.addItem({
     type: "query",
     title: "Review triage",
@@ -195,10 +194,10 @@ export async function scorePendingReviews(
 
       // Count only items still unscored; setAiScores never overwrites a score.
       const unscored = new Set(
-        useReviewStore.getState().items.filter((i) => i.aiScore === undefined).map((i) => i.id),
+        (await reviews().list(projectPath)).filter((i) => i.aiScore === undefined).map((i) => i.id),
       )
       const updates = parseScoresResponse(raw, batch).filter((s) => unscored.has(s.id))
-      if (updates.length > 0) store.setAiScores(updates)
+      if (updates.length > 0) await reviews().apply(projectPath, [{ kind: "setAiScores", scores: updates }])
       scoredTotal += updates.length
 
       options.onProgress?.(scoredTotal, pending.length)

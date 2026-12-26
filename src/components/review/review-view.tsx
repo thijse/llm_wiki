@@ -27,7 +27,8 @@ import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
 import { useResearchStore } from "@/stores/research-store"
 import { reviewResearchQueries, reviewResearchTopic, selectedResearchReviews } from "@/lib/review-batch-research"
-import { itemsInTier, scorePendingReviews, selectedVisibleIds } from "@/lib/review-scorer"
+import { itemsInTier, selectedVisibleIds } from "@/lib/review-scorer"
+import { scoreReviews } from "@/lib/review-scorer-client"
 import type { ReviewTier } from "@/stores/review-store"
 
 const typeConfig: Record<ReviewItem["type"], { icon: typeof AlertTriangle; color: string }> = {
@@ -405,7 +406,9 @@ export function ReviewView() {
     if (!project || scoring || unscored.length === 0) return
     setScoring(true)
     try {
-      await scorePendingReviews(unscored)
+      await scoreReviews(project.path, unscored)
+    } catch (err) {
+      console.error("[Review] Scoring failed:", err)
     } finally {
       setScoring(false)
     }

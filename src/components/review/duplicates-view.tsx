@@ -24,7 +24,7 @@ import {
   resumeProcessing,
   groupKey,
   type DedupTask,
-} from "@/lib/dedup-queue"
+} from "@/lib/dedup-queue-client"
 import { useDedupScanStore, type GroupUiEntry } from "@/stores/dedup-scan-store"
 import { startDuplicateScan } from "@/lib/dedup-scan"
 
@@ -121,9 +121,12 @@ export function DuplicatesView() {
   }, [])
 
   const handleResumeRestoredQueue = useCallback(() => {
-    resumeProcessing()
-    setTasks([...getQueue()])
-    setQueueSummary(getQueueSummary())
+    logFailure(
+      resumeProcessing().then(() => {
+        setTasks([...getQueue()])
+        setQueueSummary(getQueueSummary())
+      }),
+    )
   }, [])
 
   const handleNotDuplicate = useCallback(

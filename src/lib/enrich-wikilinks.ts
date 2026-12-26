@@ -1,7 +1,8 @@
 import { listDirectory, readFile, writeFile } from "@/commands/fs"
 import type { FileNode } from "@/types/wiki"
 import { streamChat } from "./llm-client"
-import { useWikiStore, type LlmConfig } from "@/stores/wiki-store"
+import type { LlmConfig } from "@/stores/wiki-store"
+import { workspace } from "@/ports"
 import { buildLanguageDirective } from "./output-language"
 import { normalizePath } from "@/lib/path-utils"
 
@@ -110,7 +111,7 @@ export async function enrichWithWikilinks(
   if (enriched === content) return
 
   await writeFile(fp, enriched)
-  useWikiStore.getState().bumpDataVersion()
+  await workspace().filesChanged(pp, { bumpDataVersion: true })
 }
 
 interface LinkEntry {

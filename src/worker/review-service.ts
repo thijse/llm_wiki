@@ -1,6 +1,7 @@
 import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { applyReviewOps, type ReviewItem, type ReviewOp } from "@/lib/review-items"
 import { normalizePath } from "@/lib/path-utils"
+import { scorePendingReviews } from "@/lib/review-scorer"
 import type { RpcPeer } from "@/rpc/peer"
 import { RpcError } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -87,4 +88,12 @@ export function registerReviewService(peer: RpcPeer, service: ReviewService): vo
     service.apply(stringParam(params, "projectPath"), parseReviewOps(isRecord(params) ? params.ops : undefined)),
   )
   peer.handle("reviews.load", async (params) => ({ items: await loadReviewItems(stringParam(params, "projectPath")) }))
+  peer.handle("reviews.score", async (params) => {
+    const projectPath = stringParam(params, "projectPath")
+    const ids = isRecord(params) && Array.isArray(params.ids) ? new Set(params.ids.filter((id) => typeof id === "string")) : null
+    const unscored = (await service.list(projectPath)).filter(
+      (item) => !item.resolved && item.aiScore === undefined && (!ids || ids.has(item.id)),
+    )
+    return scorePendingReviews(projectPath, unscored)
+  })
 }
