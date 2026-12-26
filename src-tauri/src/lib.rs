@@ -4,6 +4,7 @@ mod clip_server;
 mod commands;
 mod cors;
 mod panic_guard;
+mod plugins;
 mod proxy;
 mod server_bind;
 mod tray;
@@ -662,6 +663,10 @@ macro_rules! app_invoke_handler {
             worker::worker_notify,
             worker::worker_events_since,
             worker::worker_restart,
+            plugins::plugin_data_dir,
+            plugins::plugin_credential_status,
+            plugins::plugin_credential_set,
+            plugins::plugin_credential_delete,
         ]
     };
 }
@@ -719,6 +724,7 @@ pub fn run() {
             app.manage(commands::file_sync::FileSyncState::default());
             app.manage(agent::session::AgentSessionStore::default());
             app.manage(agent::cancel::AgentCancellationRegistry::default());
+            app.manage(plugins::PluginRuntimeState::default());
             app.manage(CloseBehaviorState(Mutex::new("minimize".to_string())));
             app.manage(TrayAvailabilityState(Mutex::new(false)));
             let worker_enabled = app

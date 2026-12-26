@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 1,
+  "id": "reading-stats",
+  "name": "Reading Time & Word Stats",
+  "version": "0.1.0",
+  "description": "Counts words and estimated reading time across the wiki using Python without an SDK.",
+  "protocolVersion": 1,
+  "kinds": ["librarian"],
+  "runtime": {
+    "kind": "python",
+    "executable": "python",
+    "args": ["-u", "-s", "worker.py"]
+  },
+  "healthCheck": true,
+  "resources": ["reading-stats:{{project}}"],
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "changes.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Update reading stats",
+      "description": "Count words across wiki pages and update wiki/lists/reading-stats.md.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview reading stats",
+      "description": "Show whether wiki/lists/reading-stats.md would change.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "wordsPerMinute": 200,
+      "topLongestCount": 10
+    }
+  }
+}

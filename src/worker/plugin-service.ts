@@ -1,0 +1,157 @@
+import { isRecord, stringParam } from "@/rpc/params"
+import type { RpcPeer } from "@/rpc/peer"
+import { PluginRegistry } from "./plugin-registry"
+import { PluginRunner, type HostBridge } from "./plugin-runner"
+
+export interface PluginServiceOptions {
+  rootDir?: string
+  publish?: (topic: string, payload: unknown) => void
+}
+
+export function registerPluginService(
+  peer: RpcPeer,
+  options: PluginServiceOptions = {},
+): void {
+  let registryPromise: Promise<PluginRegistry> | null = null
+
+  const getRegistry = (): Promise<PluginRegistry> => {
+    if (!registryPromise) {
+      registryPromise = (async () => {
+        const dir = options.rootDir
+          ?? await peer.request<string>("host.invoke", { command: "plugin_data_dir", args: {} })
+        const reg = new PluginRegistry(dir)
+        await reg.ensureLoaded()
+        return reg
+      })().catch((err: unknown) => {
+        registryPromise = null
+        throw err
+      })
+    }
+    return registryPromise
+  }
+
+  const hostBridge: HostBridge = {
+    assignJob: async (runId, pid) => {
+      await peer.request("host.invoke", {
+        command: "plugin_assign_job",
+        args: { runId, pid },
+      })
+    },
+    releaseJob: async (runId, terminate) => {
+      await peer.request("host.invoke", {
+        command: "plugin_release_job",
+        args: { runId, terminate },
+      })
+    },
+    getCredential: async (pluginId, key) => {
+      const res = await peer.request<unknown>("host.invoke", {
+        command: "plugin_credential_get",
+        args: { pluginId, key },
+      })
+      return typeof res === "string" ? res : null
+    },
+  }
+
+  const getRunner = async (): Promise<PluginRunner> => {
+    const reg = await getRegistry()
+    return new PluginRunner(reg, hostBridge)
+  }
+
+  const notifyChanged = (list: unknown) => {
+    options.publish?.("plugins.changed", { plugins: list })
+  }
+
+  peer.handle("plugins.list", async () => {
+    const reg = await getRegistry()
+    return reg.list()
+  })
+
+  peer.handle("plugins.reload", async () => {
+    const reg = await getRegistry()
+    const list = await reg.reload()
+    notifyChanged(list)
+    return list
+  })
+
+  peer.handle("plugins.install", async (params) => {
+    const reg = await getRegistry()
+    const installed = await reg.installFromFolder(stringParam(params, "sourceDir"))
+    notifyChanged(reg.list())
+    return installed
+  })
+
+  peer.handle("plugins.setEnabled", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const enabled = isRecord(params) && params.enabled === true
+    const updated = await reg.setEnabled(pluginId, enabled)
+    notifyChanged(reg.list())
+    return updated
+  })
+
+  peer.handle("plugins.uninstall", async (params) => {
+    const reg = await getRegistry()
+    await reg.uninstall(stringParam(params, "pluginId"))
+    notifyChanged(reg.list())
+    return { ok: true }
+  })
+
+  peer.handle("plugins.getSettings", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const projectPath = isRecord(params) && typeof params.projectPath === "string"
+      ? params.projectPath
+      : undefined
+    return reg.getSettingsSnapshot(pluginId, projectPath)
+  })
+
+  peer.handle("plugins.saveSettings", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const scope: "global" | "project" =
+      isRecord(params) && params.scope === "project" ? "project" : "global"
+    const projectPath = isRecord(params) && typeof params.projectPath === "string"
+      ? params.projectPath
+      : undefined
+    const values = isRecord(params) && isRecord(params.values) ? params.values : {}
+    let prompts: Record<string, string> | undefined
+    if (isRecord(params) && isRecord(params.prompts)) {
+      prompts = {}
+      for (const [k, v] of Object.entries(params.prompts)) {
+        if (typeof v === "string") prompts[k] = v
+      }
+    }
+    return reg.saveSettings({ pluginId, scope, projectPath, values, prompts })
+  })
+
+  peer.handle("plugins.healthCheck", async (params) => {
+    const runner = await getRunner()
+    return runner.checkHealth(
+      stringParam(params, "pluginId"),
+      stringParam(params, "projectPath"),
+    )
+  })
+
+  peer.handle("plugins.run", async (params) => {
+    const runner = await getRunner()
+    const pluginId = stringParam(params, "pluginId")
+    const projectPath = stringParam(params, "projectPath")
+    const p = isRecord(params) ? params : {}
+    return runner.run({
+      pluginId,
+      projectPath,
+      command: typeof p.command === "string" ? p.command : undefined,
+      trigger: typeof p.trigger === "string" ? p.trigger : undefined,
+      dryRun: p.dryRun === true,
+      checkHealthFirst: p.checkHealthFirst === true,
+      idempotencyKey: typeof p.idempotencyKey === "string" ? p.idempotencyKey : undefined,
+      input: isRecord(p.input) ? p.input : undefined,
+      overrides: isRecord(p.overrides) ? p.overrides : undefined,
+    })
+  })
+
+  peer.handle("plugins.schemaAddenda", async () => {
+    const reg = await getRegistry()
+    return reg.readEnabledSchemaAddenda()
+  })
+}

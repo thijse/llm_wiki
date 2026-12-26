@@ -1,0 +1,57 @@
+{
+  "manifestVersion": 1,
+  "id": "tag-index",
+  "name": "Tag Index Builder",
+  "version": "0.1.0",
+  "description": "Builds a wiki/lists/tags-index.md page grouping pages by frontmatter tag.",
+  "protocolVersion": 1,
+  "kinds": ["librarian"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs",
+    "nodeVersion": ">=22.0.0"
+  },
+  "healthCheck": true,
+  "resources": ["tag-index:{{project}}"],
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "changes.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Build tag index",
+      "description": "Scan wiki frontmatter tags and update wiki/lists/tags-index.md.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview tag index",
+      "description": "Check what would change without writing to disk.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "uiSchema": "schemas/config-ui.json",
+    "defaults": {
+      "minPagesPerTag": 1,
+      "outputTitle": "Pages by Tag",
+      "ignoredTags": "stub, list, inventory"
+    }
+  },
+  "prompts": [
+    {
+      "id": "intro",
+      "title": "Page introduction",
+      "file": "prompts/intro.md",
+      "role": "light",
+      "description": "Short note placed above the tag list."
+    }
+  ],
+  "schemaAddendum": "schema-addendum.md"
+}

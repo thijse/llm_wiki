@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "properties": {
+    "outputTitle": {
+      "type": "string",
+      "title": "Index page title",
+      "description": "Heading used on wiki/lists/tags-index.md.",
+      "default": "Pages by Tag"
+    },
+    "minPagesPerTag": {
+      "type": "integer",
+      "title": "Minimum pages per tag",
+      "description": "Only list tags that appear on at least this many pages.",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 100
+    },
+    "ignoredTags": {
+      "type": "string",
+      "title": "Ignored tags",
+      "description": "Comma-separated tags to skip.",
+      "default": "stub, list, inventory"
+    },
+    "webhookSecret": {
+      "type": "string",
+      "format": "secret",
+      "title": "Optional webhook token",
+      "description": "Stored in Windows Credential Manager and passed only at run time."
+    }
+  },
+  "required": ["outputTitle", "minPagesPerTag"]
+}

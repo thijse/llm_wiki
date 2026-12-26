@@ -1,0 +1,12 @@
+{
+  "groups": [
+    {
+      "title": "Tag filtering",
+      "fields": ["outputTitle", "minPagesPerTag", "ignoredTags"]
+    },
+    {
+      "title": "Credentials",
+      "fields": ["webhookSecret"]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "wordsPerMinute": {
+      "type": "integer",
+      "title": "Words per minute",
+      "description": "Reading speed used to estimate reading time.",
+      "default": 200,
+      "minimum": 50,
+      "maximum": 1000
+    },
+    "topLongestCount": {
+      "type": "integer",
+      "title": "Longest pages to list",
+      "description": "How many of the longest wiki pages to list.",
+      "default": 10,
+      "minimum": 1,
+      "maximum": 100
+    }
+  },
+  "required": ["wordsPerMinute", "topLongestCount"]
+}

@@ -5,10 +5,23 @@
 import { sameProject, type RunProgress, type RunRecord } from "@/lib/runs"
 import type { WorkerStatus } from "@/commands/worker"
 
-export type ActivityId = "ingest" | "scheduled-import" | "lint" | "duplicate-scan"
+export type ActivityId =
+  | "ingest"
+  | "scheduled-import"
+  | "lint"
+  | "duplicate-scan"
+  | "list-builder"
+  | "source-list-linker"
 
 /** In the order the page shows them. */
-export const ACTIVITY_IDS: ActivityId[] = ["ingest", "scheduled-import", "lint", "duplicate-scan"]
+export const ACTIVITY_IDS: ActivityId[] = [
+  "ingest",
+  "scheduled-import",
+  "lint",
+  "duplicate-scan",
+  "list-builder",
+  "source-list-linker",
+]
 
 /** The parts of the ingest queue's summary the ingest card uses. */
 export interface QueueCounts {
@@ -95,7 +108,11 @@ export function summarizeActivity(runs: RunRecord[], activity: string, projectPa
 
 /** Activities whose newest run, finished after `seenAt`, needs a look: for the side bar's count. */
 export function attentionCount(runs: RunRecord[], projectPath: string, seenAt: number): number {
-  return ACTIVITY_IDS.filter((activity) => {
+  const pluginActivities = Array.from(
+    new Set(runs.filter((r) => r.activity.startsWith("plugin:")).map((r) => r.activity)),
+  )
+  const allActivities: string[] = [...ACTIVITY_IDS, ...pluginActivities]
+  return allActivities.filter((activity) => {
     const summary = summarizeActivity(runs, activity, projectPath)
     const finished = summary.latest
     return Boolean(summary.attention && finished?.endedAt && finished.endedAt > seenAt)

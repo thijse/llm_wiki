@@ -12,6 +12,8 @@ export interface WriteAuthor {
   /** Paths of the sources the change is based on. */
   evidence?: string[]
   run?: string
+  /** Optional content hash the writer read; a different file now causes a conflict. */
+  baseVersion?: string
 }
 
 export interface WriteContextStore {

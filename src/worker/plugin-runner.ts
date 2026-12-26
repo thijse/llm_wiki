@@ -1,0 +1,706 @@
+import { spawn, type ChildProcessByStdio } from "node:child_process"
+import { createHash } from "node:crypto"
+import * as path from "node:path"
+import type { Readable, Writable } from "node:stream"
+import { createDirectory, deleteFile, listDirectory, readFile, writeFile } from "@/commands/fs"
+import { invoke } from "@/commands/host"
+import { withWriteAuthor } from "@/commands/write-context"
+import { getRelativePath, normalizePath } from "@/lib/path-utils"
+import {
+  assertSafePackageRelPath,
+  checkNodeVersionRequirement,
+  renderPromptTemplate,
+  secretFieldNames,
+  type InstalledPluginSummary,
+  type PluginManifest,
+} from "@/lib/plugins/manifest"
+import { ResourceCoordinator } from "@/lib/plugins/resources"
+import type { RunRef } from "@/lib/runs"
+import { runs } from "@/ports"
+import { createLineSplitter } from "@/rpc/lines"
+import { isRecord, stringParam } from "@/rpc/params"
+import { PROTOCOL_VERSION, RpcError, RpcErrorCode, RpcPeer } from "@/rpc/peer"
+import type { FileNode } from "@/types/wiki"
+import type { PluginRegistry } from "./plugin-registry"
+
+const DEFAULT_GRACE_PERIOD_MS = 5_000
+const INIT_TIMEOUT_MS = 30_000
+
+export interface PluginRunOptions {
+  pluginId: string
+  projectPath: string
+  command?: string
+  trigger?: string
+  dryRun?: boolean
+  checkHealthFirst?: boolean
+  idempotencyKey?: string
+  input?: Record<string, unknown>
+  overrides?: Record<string, unknown>
+  gracePeriodMs?: number
+}
+
+export interface PluginRunResult {
+  runId: string
+  state: "done" | "stopped" | "skipped"
+  summary?: string
+  stats?: Record<string, number>
+}
+
+export interface PluginHealthResult {
+  healthy: boolean
+  reason?: string
+}
+
+export interface HostBridge {
+  assignJob(runId: string, pid: number): Promise<void>
+  releaseJob(runId: string, terminate: boolean): Promise<void>
+  getCredential(pluginId: string, key: string): Promise<string | null>
+}
+
+interface FinishPayload {
+  summary?: string
+  stats?: Record<string, number>
+  needsAttention?: string
+}
+
+function versionOfText(content: string): string {
+  return createHash("sha256").update(Buffer.from(content, "utf8")).digest("hex").slice(0, 32)
+}
+
+function minimalChildEnv(): NodeJS.ProcessEnv {
+  const keys = [
+    "PATH",
+    "Path",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "LANG",
+  ]
+  const env: NodeJS.ProcessEnv = {
+    PYTHONIOENCODING: "utf-8",
+    PYTHONNOUSERSITE: "1",
+  }
+  for (const key of keys) {
+    const val = process.env[key]
+    if (val !== undefined) env[key] = val
+  }
+  return env
+}
+
+function resolveSpawnSpec(summary: InstalledPluginSummary): {
+  executable: string
+  args: string[]
+  cwd: string
+} {
+  const { manifest, packageDir } = summary
+  const cwd = path.resolve(packageDir, manifest.runtime.workingDirectory)
+  if (manifest.runtime.kind === "node") {
+    const nodeCheck = checkNodeVersionRequirement(manifest.runtime.nodeVersion, process.versions.node)
+    if (!nodeCheck.ok) {
+      throw new Error(nodeCheck.reason)
+    }
+    if (!manifest.runtime.entry) {
+      throw new Error(`Plugin "${manifest.id}" has no entry file`)
+    }
+    const entryFull = path.resolve(cwd, manifest.runtime.entry)
+    return {
+      executable: process.execPath,
+      args: ["--disable-warning=ExperimentalWarning", ...manifest.runtime.args, entryFull],
+      cwd,
+    }
+  }
+  const rawExe = manifest.runtime.executable ?? manifest.runtime.kind
+  const executable = rawExe.includes("/") || rawExe.includes("\\")
+    ? path.resolve(cwd, assertSafePackageRelPath(rawExe, "runtime.executable"))
+    : rawExe
+  return {
+    executable,
+    args: [...manifest.runtime.args],
+    cwd,
+  }
+}
+
+function assertSafeProjectRelPath(relPath: string): string {
+  const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
+  if (
+    !norm ||
+    /^[a-zA-Z]:/.test(norm) ||
+    norm.split("/").some((p) => p === ".." || p === "" || p === ".llm-wiki")
+  ) {
+    throw new Error(`Unsafe project path "${relPath}"`)
+  }
+  const allowed =
+    norm.startsWith("wiki/") ||
+    norm.startsWith("raw/") ||
+    norm === "purpose.md" ||
+    norm === "schema.md"
+  if (!allowed) {
+    throw new Error(`Path "${norm}" is outside allowed project content`)
+  }
+  return norm
+}
+
+function flattenMarkdown(nodes: readonly FileNode[]): string[] {
+  const out: string[] = []
+  const walk = (items: readonly FileNode[]) => {
+    for (const item of items) {
+      if (item.is_dir) {
+        if (item.children) walk(item.children)
+      } else if (item.path.toLowerCase().endsWith(".md")) {
+        out.push(normalizePath(item.path))
+      }
+    }
+  }
+  walk(nodes)
+  return out.sort()
+}
+
+function hasCapability(manifest: PluginManifest, ...allowed: string[]): boolean {
+  if (manifest.capabilities.length === 0) return false
+  return allowed.some((cap) => manifest.capabilities.includes(cap))
+}
+
+function requireCapability(manifest: PluginManifest, ...allowed: string[]): void {
+  if (!hasCapability(manifest, ...allowed)) {
+    throw new RpcError(
+      RpcErrorCode.ApplicationError,
+      `Plugin "${manifest.id}" did not declare capability ${allowed.join(" or ")} in plugin.json`,
+    )
+  }
+}
+
+function parseStats(raw: unknown): Record<string, number> | undefined {
+  if (!isRecord(raw)) return undefined
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function parseRefs(raw: unknown): RunRef[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const refs: RunRef[] = []
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.path !== "string") continue
+    const kind: "page" | "source" = item.kind === "source" ? "source" : "page"
+    refs.push({
+      kind,
+      path: item.path,
+      label: typeof item.label === "string" ? item.label : undefined,
+    })
+  }
+  return refs.length > 0 ? refs : undefined
+}
+
+function spawnChild(spec: {
+  executable: string
+  args: string[]
+  cwd: string
+}): ChildProcessByStdio<Writable, Readable, Readable> {
+  return spawn(spec.executable, spec.args, {
+    cwd: spec.cwd,
+    env: minimalChildEnv(),
+    shell: false,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+}
+
+export class PluginRunner {
+  private readonly registry: PluginRegistry
+  private readonly hostBridge: HostBridge
+  private readonly coordinator = new ResourceCoordinator()
+
+  constructor(registry: PluginRegistry, hostBridge: HostBridge) {
+    this.registry = registry
+    this.hostBridge = hostBridge
+  }
+
+  async checkHealth(pluginId: string, projectPath: string): Promise<PluginHealthResult> {
+    await this.registry.ensureLoaded()
+    const summary = this.registry.get(pluginId)
+    if (!summary) throw new Error(`Plugin "${pluginId}" is not installed`)
+    if (!summary.manifest.healthCheck) {
+      return { healthy: true }
+    }
+
+    const spec = resolveSpawnSpec(summary)
+    const runId = `health_${pluginId}_${Date.now()}`
+    const unpin = this.registry.pinPackageDir(summary.packageDir)
+    const child = spawnChild(spec)
+
+    try {
+      if (child.pid) {
+        await this.hostBridge.assignJob(runId, child.pid).catch(() => undefined)
+      }
+      const peer = new RpcPeer({
+        send: (line) => {
+          child.stdin.write(`${line}\n`)
+        },
+      })
+      const splitter = createLineSplitter((line) => peer.receive(line))
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk: string) => splitter(chunk))
+
+      const spawnErr = new Promise<never>((_, reject) => {
+        child.once("error", (err) => reject(new Error(`Could not start "${spec.executable}": ${err.message}`)))
+      })
+
+      await Promise.race([
+        peer.request("initialize", {
+          protocolVersion: PROTOCOL_VERSION,
+          runId,
+          pluginId,
+          projectPath: normalizePath(projectPath),
+          capabilities: [],
+          mode: "health",
+        }, { timeoutMs: 15_000 }),
+        spawnErr,
+      ])
+
+      const res = await Promise.race([
+        peer.request<unknown>("health.check", { projectPath: normalizePath(projectPath) }, { timeoutMs: 15_000 }),
+        spawnErr,
+      ])
+      peer.notify("shutdown", {})
+      child.stdin.end()
+
+      if (isRecord(res) && res.healthy === false) {
+        return {
+          healthy: false,
+          reason: typeof res.reason === "string" ? res.reason : "Plugin reported unhealthy",
+        }
+      }
+      return { healthy: true }
+    } finally {
+      await this.hostBridge.releaseJob(runId, true).catch(() => undefined)
+      child.kill()
+      unpin()
+    }
+  }
+
+  run(options: PluginRunOptions): Promise<PluginRunResult> {
+    return this.coordinator.runOnceByKey(options.idempotencyKey, () => this.executeRun(options))
+  }
+
+  private async executeRun(options: PluginRunOptions): Promise<PluginRunResult> {
+    await this.registry.ensureLoaded()
+    const summary = this.registry.get(options.pluginId)
+    if (!summary) throw new Error(`Plugin "${options.pluginId}" is not installed`)
+    if (!summary.enabled) throw new Error(`Plugin "${summary.manifest.name}" is disabled`)
+
+    const projectPath = normalizePath(options.projectPath)
+    const commandId = options.command ?? summary.manifest.commands[0]?.id ?? "run"
+    const cmdSpec = summary.manifest.commands.find((c) => c.id === commandId)
+    if (!cmdSpec) {
+      throw new Error(`Plugin "${summary.manifest.name}" has no command "${commandId}"`)
+    }
+    const dryRun = options.dryRun === true || cmdSpec.preview
+    const gracePeriodMs = options.gracePeriodMs ?? DEFAULT_GRACE_PERIOD_MS
+
+    const abortController = new AbortController()
+    const run = runs().start({
+      activity: `plugin:${summary.manifest.id}`,
+      projectPath,
+      trigger: options.trigger ?? (dryRun ? "preview" : "manual"),
+      step: "Starting",
+    })
+
+    let stopRequested = false
+    let triggerCancelOnChild: (() => void) | null = null
+    if (cmdSpec.supportsCancel) {
+      runs().onStop(run, () => {
+        if (stopRequested) return
+        stopRequested = true
+        abortController.abort()
+        runs().update(run, { step: "Stopping..." })
+        triggerCancelOnChild?.()
+      })
+    }
+
+    const unpin = this.registry.pinPackageDir(summary.packageDir)
+    let releaseResources: (() => void) | null = null
+
+    try {
+      const resourceNames = summary.manifest.resources.map((r) =>
+        r.replace(/\{\{\s*project\s*\}\}/g, projectPath),
+      )
+      releaseResources = await this.coordinator.acquire({
+        runId: run,
+        holderLabel: summary.manifest.name,
+        resources: resourceNames,
+        signal: abortController.signal,
+        onWaiting: (res, heldBy) => {
+          runs().update(run, { step: `Waiting for ${res} (in use by ${heldBy.holderLabel})` })
+        },
+      })
+
+      if (summary.manifest.healthCheck && options.checkHealthFirst) {
+        runs().update(run, { step: "Checking health" })
+        const health = await this.checkHealth(summary.manifest.id, projectPath)
+        if (!health.healthy) {
+          const msg = `Skipped: ${health.reason ?? "health check did not pass"}`
+          runs().log(run, msg, { level: "warn" })
+          runs().finish(run, { state: "stopped", step: msg })
+          return { runId: run, state: "skipped", summary: msg }
+        }
+      }
+
+      const settingsSnap = await this.registry.getSettingsSnapshot(
+        summary.manifest.id,
+        projectPath,
+        options.overrides,
+      )
+      const projectName = projectPath.split("/").pop() ?? projectPath
+      const today = new Date().toISOString().slice(0, 10)
+      const renderedPrompts: Record<string, string> = {}
+      for (const [k, tmpl] of Object.entries(settingsSnap.effectivePrompts)) {
+        renderedPrompts[k] = renderPromptTemplate(tmpl, {
+          project: projectName,
+          projectPath,
+          today,
+          language: "en",
+        })
+      }
+
+      const credentials: Record<string, string> = {}
+      for (const key of secretFieldNames(summary.configSchema)) {
+        const val = await this.hostBridge.getCredential(summary.manifest.id, key)
+        if (val !== null && val !== "") {
+          credentials[key] = val
+        }
+      }
+
+      const spec = resolveSpawnSpec(summary)
+      const child = spawnChild(spec)
+      if (child.pid) {
+        await this.hostBridge.assignJob(run, child.pid).catch((err: unknown) => {
+          console.warn("[plugins] could not assign Job Object:", err)
+        })
+      }
+
+      let finishedPayload: FinishPayload | null = null
+      const finishDeferred: { resolve: (payload: FinishPayload) => void } = {
+        resolve: () => {},
+      }
+      const finishPromise = new Promise<FinishPayload>((resolve) => {
+        finishDeferred.resolve = resolve
+      })
+
+      let pagesChanged = 0
+      let previewedChanges = 0
+
+      const peer = new RpcPeer({
+        send: (line) => {
+          if (!child.stdin.destroyed) {
+            child.stdin.write(`${line}\n`)
+          }
+        },
+        onProtocolError: (msg) => {
+          runs().log(run, `Protocol warning: ${msg}`, { level: "warn" })
+        },
+      })
+
+      const registerServices = () => {
+        peer.onNotification("run.progress", (params) => {
+          if (!isRecord(params)) return
+          const step = typeof params.message === "string"
+            ? params.message
+            : typeof params.step === "string"
+              ? params.step
+              : undefined
+          const done = typeof params.completed === "number"
+            ? params.completed
+            : typeof params.done === "number"
+              ? params.done
+              : undefined
+          const total = typeof params.total === "number" ? params.total : undefined
+          const stats = parseStats(params.metrics ?? params.stats)
+          runs().update(run, {
+            ...(step !== undefined ? { step } : {}),
+            ...(done !== undefined ? { progress: { done, total } } : {}),
+            ...(stats ? { stats } : {}),
+          })
+        })
+
+        peer.onNotification("run.log", (params) => {
+          if (!isRecord(params) || typeof params.text !== "string") return
+          const level = params.level === "warn" || params.level === "error" ? params.level : "info"
+          runs().log(run, params.text, { level, refs: parseRefs(params.refs) })
+        })
+
+        peer.onNotification("run.heartbeat", () => {
+          // Heartbeat keeps long runs observable without changing state.
+        })
+
+        peer.handle("wiki.list", async () => {
+          requireCapability(summary.manifest, "wiki.read", "wiki.list")
+          const nodes = await listDirectory(`${projectPath}/wiki`, { includeHidden: false, maxDepth: 6 }).catch(() => [])
+          const paths = flattenMarkdown(nodes).map((full) => getRelativePath(full, projectPath))
+          return { paths }
+        })
+
+        peer.handle("wiki.read", async (params) => {
+          requireCapability(summary.manifest, "wiki.read")
+          const rel = assertSafeProjectRelPath(stringParam(params, "path"))
+          const content = await readFile(`${projectPath}/${rel}`)
+          return { path: rel, content, version: versionOfText(content) }
+        })
+
+        peer.handle("wiki.search", async (params) => {
+          requireCapability(summary.manifest, "wiki.search")
+          const query = stringParam(params, "query")
+          const topK = isRecord(params) && typeof params.topK === "number" ? params.topK : 20
+          const includeContent = isRecord(params) && params.includeContent === true
+          return invoke("search_project", {
+            projectPath,
+            query,
+            topK,
+            includeContent,
+          })
+        })
+
+        peer.handle("state.read", async () => {
+          requireCapability(summary.manifest, "state.read")
+          const state = await this.registry.readState(summary.manifest.id, projectPath)
+          return { state }
+        })
+
+        peer.handle("state.write", async (params) => {
+          requireCapability(summary.manifest, "state.write", "state.checkpoint")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const state = isRecord(params) && isRecord(params.state) ? params.state : {}
+          if (!dryRun) {
+            await this.registry.writeState(summary.manifest.id, projectPath, state)
+          }
+          return { ok: true, dryRun }
+        })
+
+        peer.handle("changes.submit", async (params) => {
+          requireCapability(summary.manifest, "changes.submit", "changes.propose")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping; new changes are rejected")
+          }
+          if (!isRecord(params) || !Array.isArray(params.changes)) {
+            throw new RpcError(RpcErrorCode.InvalidRequest, 'changes.submit requires a "changes" array')
+          }
+          const results: Array<{ path: string; outcome: string }> = []
+          for (const item of params.changes) {
+            if (!isRecord(item) || typeof item.path !== "string") {
+              throw new RpcError(RpcErrorCode.InvalidRequest, "Each change must include a path")
+            }
+            const rel = assertSafeProjectRelPath(item.path)
+            if (!rel.startsWith("wiki/")) {
+              throw new RpcError(RpcErrorCode.InvalidRequest, `Plugins may only edit pages under wiki/ (got "${rel}")`)
+            }
+            const reason = typeof item.reason === "string" ? item.reason.trim() : ""
+            if (!reason) {
+              throw new RpcError(RpcErrorCode.InvalidRequest, `Change to "${rel}" requires a non-empty reason`)
+            }
+            const action = item.action === "delete" ? "delete" : "write"
+            const evidence = Array.isArray(item.evidence)
+              ? item.evidence.filter((e): e is string => typeof e === "string")
+              : undefined
+            const baseVersion = typeof item.baseVersion === "string" ? item.baseVersion : undefined
+
+            if (dryRun) {
+              previewedChanges += 1
+              runs().log(run, `Preview: would ${action} ${rel} — ${reason}`, {
+                refs: [{ kind: "page", path: rel }],
+              })
+              results.push({ path: rel, outcome: "preview" })
+              continue
+            }
+
+            const fullPath = `${projectPath}/${rel}`
+            const who = {
+              author: `plugin:${summary.manifest.id}`,
+              reason,
+              evidence,
+              run,
+              baseVersion,
+            }
+            if (action === "delete") {
+              await withWriteAuthor(who, () => deleteFile(fullPath))
+            } else {
+              if (typeof item.content !== "string") {
+                throw new RpcError(RpcErrorCode.InvalidRequest, `Write to "${rel}" requires string content`)
+              }
+              const dir = fullPath.split("/").slice(0, -1).join("/")
+              await createDirectory(dir)
+              await withWriteAuthor(who, () => writeFile(fullPath, String(item.content)))
+            }
+            pagesChanged += 1
+            runs().log(run, `${action === "delete" ? "Deleted" : "Updated"} ${rel}: ${reason}`, {
+              refs: [{ kind: "page", path: rel }],
+            })
+            results.push({ path: rel, outcome: "written" })
+          }
+          return { results }
+        })
+
+        peer.handle("run.finish", (params) => {
+          const payload: FinishPayload = {
+            summary: isRecord(params) && typeof params.summary === "string" ? params.summary : undefined,
+            stats: isRecord(params) ? parseStats(params.stats) : undefined,
+            needsAttention: isRecord(params) && typeof params.needsAttention === "string" ? params.needsAttention : undefined,
+          }
+          finishedPayload = payload
+          finishDeferred.resolve(payload)
+          return { ok: true }
+        })
+      }
+
+      registerServices()
+
+      const stdoutSplitter = createLineSplitter((line) => peer.receive(line), {
+        onOversize: (len) => runs().log(run, `Dropped oversized message (${len} chars)`, { level: "error" }),
+      })
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk: string) => stdoutSplitter(chunk))
+
+      const stderrSplitter = createLineSplitter((line) => {
+        if (line.trim()) runs().log(run, line.trim())
+      })
+      child.stderr.setEncoding("utf8")
+      child.stderr.on("data", (chunk: string) => stderrSplitter(chunk))
+
+      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+        child.once("error", (err) => reject(new Error(`Could not start "${spec.executable}": ${err.message}`)))
+        child.once("close", (code, sig) => {
+          peer.close("plugin process exited")
+          resolve({ code, signal: sig })
+        })
+      })
+
+      let killTimer: ReturnType<typeof setTimeout> | undefined
+      triggerCancelOnChild = () => {
+        peer.notify("run.cancel", { runId: run })
+        killTimer = setTimeout(() => {
+          this.hostBridge.releaseJob(run, true).catch(() => undefined)
+          child.kill("SIGKILL")
+        }, gracePeriodMs)
+      }
+      if (stopRequested) {
+        triggerCancelOnChild()
+      }
+
+      try {
+        await Promise.race([
+          peer.request("initialize", {
+            protocolVersion: PROTOCOL_VERSION,
+            runId: run,
+            pluginId: summary.manifest.id,
+            projectPath,
+            capabilities: summary.manifest.capabilities,
+          }, { timeoutMs: INIT_TIMEOUT_MS }),
+          exitPromise.then(({ code }) => {
+            throw new Error(`Plugin exited during initialization (code ${String(code)})`)
+          }),
+        ])
+
+        runs().update(run, { step: dryRun ? `Previewing: ${cmdSpec.title}` : cmdSpec.title })
+
+        const startResult = await Promise.race([
+          peer.request<unknown>("run.start", {
+            runId: run,
+            command: commandId,
+            dryRun,
+            projectPath,
+            configurationRevision: settingsSnap.revision,
+            configuration: settingsSnap.effective,
+            prompts: renderedPrompts,
+            credentials,
+            input: options.input ?? {},
+          }),
+          exitPromise.then(({ code }) => {
+            if (finishedPayload) return { accepted: true }
+            throw new Error(`Plugin exited before finishing (code ${String(code)})`)
+          }),
+        ])
+
+        if (!finishedPayload && isRecord(startResult) && startResult.completed === true) {
+          finishedPayload = {
+            summary: typeof startResult.summary === "string" ? startResult.summary : undefined,
+            stats: parseStats(startResult.stats),
+          }
+          finishDeferred.resolve(finishedPayload)
+        }
+
+        if (!finishedPayload) {
+          await Promise.race([
+            finishPromise,
+            exitPromise.then(({ code }) => {
+              if (stopRequested) return { summary: "Stopped" }
+              if (finishedPayload) return finishedPayload
+              throw new Error(`Plugin exited without calling run.finish (code ${String(code)})`)
+            }),
+          ])
+        }
+
+        peer.notify("shutdown", {})
+        if (!child.stdin.destroyed) child.stdin.end()
+
+        await Promise.race([
+          exitPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+        ])
+      } finally {
+        if (killTimer) clearTimeout(killTimer)
+        await this.hostBridge.releaseJob(run, stopRequested).catch(() => undefined)
+        child.kill()
+      }
+
+      if (stopRequested) {
+        runs().finish(run, { state: "stopped", step: "Stopped" })
+        return { runId: run, state: "stopped", summary: "Stopped" }
+      }
+
+      const finalPayload: FinishPayload = finishedPayload ?? {}
+      const mergedStats: Record<string, number> = {
+        ...(dryRun ? { previewed: previewedChanges } : { pagesChanged }),
+        ...(finalPayload.stats ?? {}),
+      }
+      const step = finalPayload.summary
+        ?? (dryRun
+          ? `Preview finished (${previewedChanges} proposed change(s))`
+          : `Finished (${pagesChanged} page(s) updated)`)
+
+      runs().update(run, {
+        stats: mergedStats,
+        ...(finalPayload.needsAttention !== undefined ? { needsAttention: finalPayload.needsAttention } : {}),
+      })
+      runs().finish(run, {
+        state: "done",
+        step,
+      })
+      return {
+        runId: run,
+        state: "done",
+        summary: step,
+        stats: mergedStats,
+      }
+    } catch (err) {
+      if (stopRequested || abortController.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        runs().finish(run, { state: "stopped", step: "Stopped" })
+        return { runId: run, state: "stopped", summary: "Stopped" }
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      runs().log(run, message, { level: "error" })
+      runs().finish(run, { state: "failed", step: "Plugin run failed", error: message })
+      throw err
+    } finally {
+      releaseResources?.()
+      unpin()
+    }
+  }
+}

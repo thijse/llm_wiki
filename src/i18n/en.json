@@ -500,6 +500,7 @@
       "scheduledImport": "Scheduled Import",
       "mineru": "MinerU PDF",
       "apiServer": "API + MCP",
+      "plugins": "Plugins",
       "output": "Output",
       "interface": "Interface",
       "maintenance": "Maintenance",
@@ -520,6 +521,34 @@
         "closeMinimizeHint": "Keep LLM Wiki running in the background when the window closes. On macOS this matches the normal red close button behavior. If a Linux tray is unavailable, the window is minimized instead of hidden.",
         "closeExit": "Quit app",
         "closeExitHint": "Exit LLM Wiki immediately when the window closes."
+      },
+      "plugins": {
+        "title": "Plugins",
+        "description": "Install local plugin folders, edit their settings and prompts, and store passwords safely in Windows Credential Manager.",
+        "workerRequired": "Turn on the background program to install, configure, or run external plugins.",
+        "folderPathPlaceholder": "Path to a plugin folder...",
+        "installPath": "Install path",
+        "installFromFolder": "Install from folder",
+        "reload": "Reload",
+        "empty": "No plugins installed yet. Choose a folder that contains a plugin.json file.",
+        "disabledBadge": "off",
+        "enable": "Enable",
+        "disable": "Disable",
+        "uninstall": "Uninstall plugin",
+        "checkHealth": "Check health",
+        "healthOk": "Ready to run.",
+        "healthFailed": "Health check failed.",
+        "scopeProject": "This project",
+        "scopeGlobal": "All projects",
+        "promptsHeading": "Prompts",
+        "restoreDefaultPrompt": "Restore default",
+        "browseFolder": "Browse",
+        "credentialSet": "Saved",
+        "credentialSetAt": "Saved {{date}}",
+        "credentialNotSet": "Not set",
+        "credentialPlaceholder": "Enter new secret value...",
+        "credentialSave": "Save secret",
+        "credentialClear": "Clear"
       },
       "skills": {
         "title": "Skills",
@@ -1133,6 +1162,8 @@
     "timerOff": "The timer is off; only Run now checks the folder.",
     "needsFolder": "Choose a folder in Settings, Scheduled import first.",
     "needsModel": "Set up an AI model in Settings first.",
+    "preview": "Preview",
+    "pluginDisabled": "This plugin is turned off in Settings, Plugins.",
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
     "workerDown": {
@@ -1174,6 +1205,14 @@
       "duplicate-scan": {
         "name": "Duplicate scan",
         "description": "Looks for pages about the same thing under different names. The groups it finds, and merging them, are on the Review page, in the Duplicates tab."
+      },
+      "list-builder": {
+        "name": "List builder",
+        "description": "Builds complete list pages in wiki/lists/ for sources by month, open tasks, and pages by type."
+      },
+      "source-list-linker": {
+        "name": "Source-list linker",
+        "description": "Adds and updates a sorted list of related sources on person, concept, and project pages."
       }
     }
   },

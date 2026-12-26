@@ -1,0 +1,103 @@
+import { onWorkerEvent, workerCall } from "@/commands/worker"
+import { queueMode } from "@/lib/ingest-queue-client"
+import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
+import { pushSettingsToWorker } from "@/lib/worker-settings"
+import { isRecord } from "@/rpc/params"
+import type { PluginSettingsSnapshot } from "@/worker/plugin-registry"
+import type { PluginHealthResult, PluginRunResult } from "@/worker/plugin-runner"
+
+const PLUGIN_RUN_TIMEOUT_MS = 60 * 60_000
+
+function ensureWorkerEnabled(): void {
+  if (queueMode() !== "worker") {
+    throw new Error("Turn on the background worker to install or run external plugins.")
+  }
+}
+
+export async function listInstalledPlugins(): Promise<InstalledPluginSummary[]> {
+  if (queueMode() !== "worker") return []
+  return workerCall<InstalledPluginSummary[]>("plugins.list", {})
+}
+
+export async function reloadInstalledPlugins(): Promise<InstalledPluginSummary[]> {
+  ensureWorkerEnabled()
+  return workerCall<InstalledPluginSummary[]>("plugins.reload", {})
+}
+
+export async function installPluginFromFolder(sourceDir: string): Promise<InstalledPluginSummary> {
+  ensureWorkerEnabled()
+  return workerCall<InstalledPluginSummary>("plugins.install", { sourceDir }, 60_000)
+}
+
+export async function setPluginEnabled(
+  pluginId: string,
+  enabled: boolean,
+): Promise<InstalledPluginSummary> {
+  ensureWorkerEnabled()
+  return workerCall<InstalledPluginSummary>("plugins.setEnabled", { pluginId, enabled })
+}
+
+export async function uninstallPlugin(pluginId: string): Promise<void> {
+  ensureWorkerEnabled()
+  await workerCall("plugins.uninstall", { pluginId })
+}
+
+export async function getPluginSettings(
+  pluginId: string,
+  projectPath?: string,
+): Promise<PluginSettingsSnapshot> {
+  ensureWorkerEnabled()
+  return workerCall<PluginSettingsSnapshot>("plugins.getSettings", { pluginId, projectPath })
+}
+
+export async function savePluginSettings(options: {
+  pluginId: string
+  scope: "global" | "project"
+  projectPath?: string
+  values: Record<string, unknown>
+  prompts?: Record<string, string>
+}): Promise<PluginSettingsSnapshot> {
+  ensureWorkerEnabled()
+  return workerCall<PluginSettingsSnapshot>("plugins.saveSettings", options)
+}
+
+export async function checkPluginHealth(
+  pluginId: string,
+  projectPath: string,
+): Promise<PluginHealthResult> {
+  ensureWorkerEnabled()
+  return workerCall<PluginHealthResult>("plugins.healthCheck", { pluginId, projectPath }, 30_000)
+}
+
+export async function runInstalledPlugin(options: {
+  pluginId: string
+  projectPath: string
+  command?: string
+  trigger?: string
+  dryRun?: boolean
+  checkHealthFirst?: boolean
+  idempotencyKey?: string
+}): Promise<PluginRunResult> {
+  ensureWorkerEnabled()
+  await pushSettingsToWorker()
+  return workerCall<PluginRunResult>("plugins.run", options, PLUGIN_RUN_TIMEOUT_MS)
+}
+
+export function subscribePluginChanges(listener: () => void): () => void {
+  let disposed = false
+  let unlisten: (() => void) | null = null
+  onWorkerEvent((event) => {
+    if (!disposed && isRecord(event) && event.topic === "plugins.changed") {
+      listener()
+    }
+  })
+    .then((off) => {
+      if (disposed) off()
+      else unlisten = off
+    })
+    .catch(() => undefined)
+  return () => {
+    disposed = true
+    unlisten?.()
+  }
+}

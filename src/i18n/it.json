@@ -500,6 +500,7 @@
       "scheduledImport": "Importazione pianificata",
       "mineru": "MinerU PDF",
       "apiServer": "API + MCP",
+      "plugins": "Plugin",
       "output": "Output",
       "interface": "Interfaccia",
       "maintenance": "Manutenzione",
@@ -520,6 +521,34 @@
         "closeMinimizeHint": "Mantieni LLM Wiki in esecuzione in background quando chiudi la finestra. Su macOS corrisponde al normale comportamento del pulsante rosso di chiusura. Se su Linux l'area di notifica non è disponibile, la finestra viene ridotta a icona invece che nascosta.",
         "closeExit": "Esci dall'app",
         "closeExitHint": "Chiudi subito LLM Wiki quando chiudi la finestra."
+      },
+      "plugins": {
+        "title": "Plugin",
+        "description": "Installa cartelle plugin locali, modifica impostazioni e prompt e salva le password in Gestione credenziali di Windows.",
+        "workerRequired": "Attiva il programma in background per installare, configurare o avviare plugin esterni.",
+        "folderPathPlaceholder": "Percorso di una cartella plugin...",
+        "installPath": "Installa percorso",
+        "installFromFolder": "Installa da cartella",
+        "reload": "Ricarica",
+        "empty": "Nessun plugin installato. Scegli una cartella che contiene un file plugin.json.",
+        "disabledBadge": "disattivato",
+        "enable": "Attiva",
+        "disable": "Disattiva",
+        "uninstall": "Disinstalla plugin",
+        "checkHealth": "Controlla stato",
+        "healthOk": "Pronto per l'avvio.",
+        "healthFailed": "Controllo non riuscito.",
+        "scopeProject": "Questo progetto",
+        "scopeGlobal": "Tutti i progetti",
+        "promptsHeading": "Prompt",
+        "restoreDefaultPrompt": "Ripristina predefinito",
+        "browseFolder": "Sfoglia",
+        "credentialSet": "Salvato",
+        "credentialSetAt": "Salvato {{date}}",
+        "credentialNotSet": "Non impostato",
+        "credentialPlaceholder": "Inserisci nuovo valore segreto...",
+        "credentialSave": "Salva segreto",
+        "credentialClear": "Cancella"
       },
       "skills": {
         "title": "Skill",
@@ -1133,6 +1162,8 @@
     "timerOff": "Il timer è spento; la cartella viene controllata solo con Esegui ora.",
     "needsFolder": "Scegli prima una cartella in Impostazioni, Importazione pianificata.",
     "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
+    "preview": "Anteprima",
+    "pluginDisabled": "Questo plugin è disattivato in Impostazioni, Plugin.",
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
     "workerDown": {
@@ -1174,6 +1205,14 @@
       "duplicate-scan": {
         "name": "Ricerca duplicati",
         "description": "Cerca pagine sullo stesso argomento con nomi diversi. I gruppi trovati e la loro unione sono nella pagina Revisione, nella scheda Duplicati."
+      },
+      "list-builder": {
+        "name": "Generatore di elenchi",
+        "description": "Crea pagine di elenco complete in wiki/lists/ per fonti per mese, attività aperte e pagine per tipo."
+      },
+      "source-list-linker": {
+        "name": "Collegamento elenchi fonti",
+        "description": "Aggiunge e aggiorna un elenco ordinato per data delle fonti correlate nelle pagine di persone, concetti e progetti."
       }
     }
   },

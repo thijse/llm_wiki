@@ -14,6 +14,8 @@ describe("ActivityPageContent", () => {
     expect(html).toContain("Processing sources")
     expect(html).toContain("Watched folder")
     expect(html).toContain("Duplicate scan")
+    expect(html).toContain("List builder")
+    expect(html).toContain("Source-list linker")
     expect(html).toContain("Checking pages · 3 of 12")
     expect(html).toContain("animate-spin")
     expect(html).toContain("Model not reachable")
@@ -77,5 +79,38 @@ describe("ActivityPageContent", () => {
     expect(html).toContain("Stop")
     expect(html).toContain("Waiting: 3, working on: 1")
     expect(html).toContain(">Pause<")
+  })
+
+  it("renders installed plugin cards with the same controls and run status as built-in activities", () => {
+    const html = renderToStaticMarkup(
+      <ActivityPageContent
+        projectPath="C:/Wiki/P"
+        runs={[
+          {
+            id: "p1",
+            activity: "plugin:tag-index",
+            projectPath: "C:/Wiki/P",
+            state: "done",
+            startedAt: 1,
+            endedAt: 2,
+            step: "Updated tag index (4 tag(s))",
+            log: [],
+          },
+        ]}
+        plugins={[
+          {
+            activity: "plugin:tag-index",
+            title: "Tag Index Builder (v0.1.0)",
+            description: "Groups pages by tag.",
+            onRunNow: () => {},
+            extraButtons: [{ key: "preview", label: "Preview", onClick: () => {} }],
+          },
+        ]}
+      />,
+    )
+    expect(html).toContain("Tag Index Builder (v0.1.0)")
+    expect(html).toContain("Groups pages by tag.")
+    expect(html).toContain("Updated tag index (4 tag(s))")
+    expect(html).toContain(">Preview<")
   })
 })

@@ -1,0 +1,1 @@
+The page `wiki/lists/tags-index.md` contains an owned section (`<!-- tag-index:tags:start -->`) maintained by the Tag Index Builder plugin. Do not rewrite or remove that section when editing other pages.

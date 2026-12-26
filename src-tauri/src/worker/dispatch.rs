@@ -12,7 +12,12 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// Commands only the worker needs; they are not Tauri commands of the app window.
 #[cfg(test)]
-const WORKER_ONLY_COMMANDS: &[&str] = &["store_get"];
+const WORKER_ONLY_COMMANDS: &[&str] = &[
+    "store_get",
+    "plugin_credential_get",
+    "plugin_assign_job",
+    "plugin_release_job",
+];
 
 pub const WORKER_COMMANDS: &[&str] = &[
     "read_file",
@@ -58,6 +63,11 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "web_search",
     "anytxt_search",
     "store_get",
+    "plugin_data_dir",
+    "plugin_credential_status",
+    "plugin_credential_get",
+    "plugin_assign_job",
+    "plugin_release_job",
 ];
 
 fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
@@ -318,6 +328,25 @@ pub async fn host_invoke<R: Runtime>(
             .await,
         ),
         "store_get" => store_get(app, &arg::<String>(a, "name")?, &arg::<String>(a, "key")?),
+        "plugin_data_dir" => to_json(crate::plugins::plugin_data_dir(app.clone())),
+        "plugin_credential_status" => to_json(crate::plugins::plugin_credential_status(
+            arg(a, "pluginId")?,
+            arg(a, "key")?,
+        )),
+        "plugin_credential_get" => to_json(crate::plugins::plugin_credential_get(
+            &arg::<String>(a, "pluginId")?,
+            &arg::<String>(a, "key")?,
+        )),
+        "plugin_assign_job" => to_json(crate::plugins::plugin_assign_job(
+            app.state::<crate::plugins::PluginRuntimeState>(),
+            arg(a, "runId")?,
+            arg(a, "pid")?,
+        )),
+        "plugin_release_job" => to_json(crate::plugins::plugin_release_job(
+            app.state::<crate::plugins::PluginRuntimeState>(),
+            &arg::<String>(a, "runId")?,
+            arg(a, "terminate")?,
+        )),
         other => Err(format!("No dispatcher for allowed command \"{other}\"")),
     }
 }

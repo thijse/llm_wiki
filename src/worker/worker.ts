@@ -18,6 +18,7 @@ import { registerDedupQueueService } from "./dedup-queue-service"
 import { registerResearchService } from "./research-service"
 import { registerLintService } from "./lint-service"
 import { registerLibrarianService } from "./librarian-service"
+import { registerPluginService } from "./plugin-service"
 import { createRunStops } from "@/lib/runs"
 import { createRpcHost } from "./rpc-host"
 
@@ -60,7 +61,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research", "librarians"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research", "librarians", "plugins"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -87,6 +88,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerResearchService(peer, worker)
   registerLintService(peer)
   registerLibrarianService(peer)
+  registerPluginService(peer, { publish })
 
   io.onInput(createLineSplitter((line) => peer.receive(line), {
     onOversize: (length) => io.log("error", `Dropped a message of ${length} characters: longer than the limit`),

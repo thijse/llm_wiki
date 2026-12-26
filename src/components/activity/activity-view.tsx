@@ -43,6 +43,12 @@ import {
   subscribeIngestQueue,
 } from "@/lib/ingest-queue-client"
 import { requestSettingsSection } from "@/lib/settings-nav"
+import {
+  listInstalledPlugins,
+  runInstalledPlugin,
+  subscribePluginChanges,
+} from "@/lib/plugin-client"
+import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 import { workerRestart } from "@/commands/worker"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
@@ -128,8 +134,10 @@ export function RunLog({ run }: { run: RunRecord }) {
 }
 
 interface CardProps {
-  activity: ActivityId
+  activity: string
   summary: ActivitySummary
+  titleOverride?: string
+  descriptionOverride?: string
   onRunNow?: () => void
   runNowDisabled?: boolean
   onOpenSettings?: () => void
@@ -148,6 +156,8 @@ interface CardProps {
 function ActivityCard({
   activity,
   summary,
+  titleOverride,
+  descriptionOverride,
   onRunNow,
   runNowDisabled,
   onOpenSettings,
@@ -176,12 +186,12 @@ function ActivityCard({
         <StatusIcon summary={summary} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="font-medium">{t(`activityPage.activities.${activity}.name`)}</span>
+            <span className="font-medium">{titleOverride ?? t(`activityPage.activities.${activity}.name`)}</span>
             <span className="shrink-0 text-xs text-muted-foreground">
               {running ? t("activityPage.workingSince", { time: new Date(running.startedAt).toLocaleTimeString() }) : t("activityPage.lastRun", { date: lastRun })}
             </span>
           </div>
-          <p className="text-sm text-muted-foreground">{t(`activityPage.activities.${activity}.description`)}</p>
+          <p className="text-sm text-muted-foreground">{descriptionOverride ?? t(`activityPage.activities.${activity}.description`)}</p>
           <p className="mt-1 truncate text-sm">{statusLine}</p>
           {notes.map((note) => (
             <p key={note} className="truncate text-sm text-muted-foreground">{note}</p>
@@ -277,6 +287,7 @@ export function ActivityView() {
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
   const [queue, setQueue] = useState(() => getQueueSummary())
+  const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
   const workerStatus = useWorkerStatusStore((s) => s.status)
   const workerDownSince = useWorkerStatusStore((s) => s.downSince)
   const warning = workerWarning(workerStatus, workerDownSince)
@@ -287,16 +298,36 @@ export function ActivityView() {
 
   useEffect(() => subscribeIngestQueue(() => setQueue(getQueueSummary())), [])
 
+  useEffect(() => {
+    if (!workerStatus?.enabled || workerStatus.state !== "ready") {
+      setPlugins([])
+      return
+    }
+    listInstalledPlugins()
+      .then((list) => setPlugins(list))
+      .catch((err: unknown) => console.warn("[Activity] Failed to load plugins:", err))
+    return subscribePluginChanges(() => {
+      listInstalledPlugins()
+        .then((list) => setPlugins(list))
+        .catch(() => undefined)
+    })
+  }, [workerStatus?.enabled, workerStatus?.state, workerStatus?.generation])
+
   if (!project) return <ActivityPageContent runs={runs} />
 
-  const openSettings = (section: string) => () => {
-    requestSettingsSection(section)
+  const openSettings = (section: string, pluginId?: string) => () => {
+    requestSettingsSection(section, pluginId)
     setActiveView("settings")
   }
   const runLint = () => {
     import("@/lib/lint-run")
       .then(({ runLintPass }) => runLintPass(project.path))
       .catch((err: unknown) => console.error("[Activity] Lint failed:", err))
+  }
+  const runBuiltInLibrarian = (id: "list-builder" | "source-list-linker") => () => {
+    import("@/lib/librarian-client")
+      .then(({ runLibrarian }) => runLibrarian(project.path, id, "manual"))
+      .catch((err: unknown) => console.error(`[Activity] Librarian ${id} failed:`, err))
   }
   const scanWatchedFolder = () => {
     import("@/lib/scheduled-import-client")
@@ -368,8 +399,62 @@ export function ActivityView() {
       onOpenSettings: () => setActiveView("duplicates"),
       openLabelKey: "activityPage.openFindings",
     },
+    "list-builder": {
+      onRunNow: runBuiltInLibrarian("list-builder"),
+    },
+    "source-list-linker": {
+      onRunNow: runBuiltInLibrarian("source-list-linker"),
+    },
   }
-  return <ActivityPageContent projectPath={project.path} runs={runs} actions={actions} workerWarning={warning} onRestartWorker={restartWorker} />
+
+  const pluginCards: PluginCardItem[] = plugins.map((plugin) => {
+    const previewCmd = plugin.manifest.commands.find((c) => c.preview)
+    const extraButtons: NonNullable<CardProps["extraButtons"]> = []
+    if (plugin.enabled && previewCmd) {
+      extraButtons.push({
+        key: "preview",
+        label: t("activityPage.preview"),
+        onClick: () => {
+          runInstalledPlugin({
+            pluginId: plugin.manifest.id,
+            projectPath: project.path,
+            command: previewCmd.id,
+            dryRun: true,
+            trigger: "preview",
+          }).catch((err: unknown) => console.error("[Activity] Plugin preview failed:", err))
+        },
+      })
+    }
+    return {
+      activity: `plugin:${plugin.manifest.id}`,
+      title: `${plugin.manifest.name} (v${plugin.manifest.version})`,
+      description: plugin.manifest.description ?? plugin.manifest.id,
+      onRunNow: () => {
+        runInstalledPlugin({
+          pluginId: plugin.manifest.id,
+          projectPath: project.path,
+          trigger: "manual",
+          checkHealthFirst: plugin.manifest.healthCheck,
+        }).catch((err: unknown) => console.error("[Activity] Plugin run failed:", err))
+      },
+      runNowDisabled: !plugin.enabled,
+      runNowHintKey: !plugin.enabled ? "activityPage.pluginDisabled" : undefined,
+      onOpenSettings: openSettings("plugins", plugin.manifest.id),
+      notes: !plugin.enabled ? [t("activityPage.pluginDisabled")] : [],
+      extraButtons,
+    }
+  })
+
+  return (
+    <ActivityPageContent
+      projectPath={project.path}
+      runs={runs}
+      actions={actions}
+      plugins={pluginCards}
+      workerWarning={warning}
+      onRestartWorker={restartWorker}
+    />
+  )
 }
 
 function restartWorker(): void {
@@ -403,16 +488,30 @@ function WorkerWarningBanner({ warning, onRestart }: { warning: WorkerWarning; o
 
 type CardActions = Partial<Record<ActivityId, Omit<CardProps, "activity" | "summary">>>
 
+export interface PluginCardItem {
+  activity: string
+  title: string
+  description: string
+  onRunNow?: () => void
+  runNowDisabled?: boolean
+  runNowHintKey?: string
+  onOpenSettings?: () => void
+  notes?: string[]
+  extraButtons?: CardProps["extraButtons"]
+}
+
 export function ActivityPageContent({
   projectPath,
   runs,
   actions = {},
+  plugins = [],
   workerWarning: warning = null,
   onRestartWorker,
 }: {
   projectPath?: string
   runs: RunRecord[]
   actions?: CardActions
+  plugins?: PluginCardItem[]
   workerWarning?: WorkerWarning | null
   onRestartWorker?: () => void
 }) {
@@ -432,6 +531,21 @@ export function ActivityPageContent({
         {warning && <WorkerWarningBanner warning={warning} onRestart={onRestartWorker} />}
         {ACTIVITY_IDS.map((activity) => (
           <ActivityCard key={activity} activity={activity} summary={summarizeActivity(runs, activity, projectPath)} {...actions[activity]} />
+        ))}
+        {plugins.map((plugin) => (
+          <ActivityCard
+            key={plugin.activity}
+            activity={plugin.activity}
+            titleOverride={plugin.title}
+            descriptionOverride={plugin.description}
+            summary={summarizeActivity(runs, plugin.activity, projectPath)}
+            onRunNow={plugin.onRunNow}
+            runNowDisabled={plugin.runNowDisabled}
+            runNowHintKey={plugin.runNowHintKey}
+            onOpenSettings={plugin.onOpenSettings}
+            notes={plugin.notes}
+            extraButtons={plugin.extraButtons}
+          />
         ))}
         {elsewhere.length > 0 && (
           <div className="rounded-lg border p-3">

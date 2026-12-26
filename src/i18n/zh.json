@@ -500,6 +500,7 @@
       "scheduledImport": "定时导入",
       "mineru": "MinerU PDF",
       "apiServer": "API + MCP",
+      "plugins": "插件",
       "output": "输出偏好",
       "interface": "界面",
       "maintenance": "维护",
@@ -520,6 +521,34 @@
         "closeMinimizeHint": "关闭窗口时让 LLM Wiki 留在后台运行。在 macOS 上这符合红色关闭按钮的常规行为；如果 Linux 托盘不可用，会最小化窗口而不是隐藏。",
         "closeExit": "退出应用",
         "closeExitHint": "关闭窗口时立即退出 LLM Wiki。"
+      },
+      "plugins": {
+        "title": "插件",
+        "description": "从本地文件夹安装插件，编辑设置和提示词，并将密码安全保存在 Windows 凭据管理器中。",
+        "workerRequired": "请先开启后台程序，才能安装、配置或运行外部插件。",
+        "folderPathPlaceholder": "插件文件夹路径...",
+        "installPath": "按路径安装",
+        "installFromFolder": "从文件夹安装",
+        "reload": "重新加载",
+        "empty": "尚未安装任何插件。请选择一个包含 plugin.json 的文件夹。",
+        "disabledBadge": "已停用",
+        "enable": "启用",
+        "disable": "停用",
+        "uninstall": "卸载插件",
+        "checkHealth": "检查状态",
+        "healthOk": "可以正常运行。",
+        "healthFailed": "状态检查未通过。",
+        "scopeProject": "当前项目",
+        "scopeGlobal": "所有项目",
+        "promptsHeading": "提示词",
+        "restoreDefaultPrompt": "恢复默认",
+        "browseFolder": "浏览",
+        "credentialSet": "已保存",
+        "credentialSetAt": "保存于 {{date}}",
+        "credentialNotSet": "未设置",
+        "credentialPlaceholder": "输入新的密钥内容...",
+        "credentialSave": "保存密钥",
+        "credentialClear": "清除"
       },
       "skills": {
         "title": "Skills",
@@ -1133,6 +1162,8 @@
     "timerOff": "定时已关闭；只有“立即运行”会检查文件夹。",
     "needsFolder": "请先在设置的“定时导入”中选择一个文件夹。",
     "needsModel": "请先在设置中配置 AI 模型。",
+    "preview": "预览",
+    "pluginDisabled": "此插件已在设置的“插件”页面中停用。",
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
     "workerDown": {
@@ -1174,6 +1205,14 @@
       "duplicate-scan": {
         "name": "重复项扫描",
         "description": "查找用不同名称描述同一事物的页面。找到的组以及合并操作在待审阅页面的“重复项”标签中。"
+      },
+      "list-builder": {
+        "name": "列表生成器",
+        "description": "在 wiki/lists/ 中生成并更新按月排列的来源清单、待办事项和按类型分组的页面清单。"
+      },
+      "source-list-linker": {
+        "name": "来源列表链接器",
+        "description": "在人物、概念和项目页面上添加并维护按日期排序的相关来源列表。"
       }
     }
   },

@@ -1,0 +1,541 @@
+import { isRecord } from "@/rpc/params"
+
+export type PluginKind = "librarian" | "importer" | "tool"
+export type PluginRuntimeKind = "node" | "process" | "python" | "uv"
+export type PluginFieldType = "string" | "number" | "integer" | "boolean" | "array"
+export type PluginFieldFormat =
+  | "secret"
+  | "path"
+  | "prompt"
+  | "project"
+  | "schedule"
+  | "model-role"
+
+export interface PluginRuntimeSpec {
+  kind: PluginRuntimeKind
+  /** Entry script relative to package root when `kind === "node"`, e.g. `"worker.mjs"`. */
+  entry?: string
+  /** Executable name or relative path when `kind !== "node"`, e.g. `"python"`. */
+  executable?: string
+  /** Arguments passed directly to the process (never through a shell). */
+  args: string[]
+  /** Working directory relative to the package root; defaults to `"."`. */
+  workingDirectory: string
+  /** Optional Node version range, e.g. `">=22.0.0"`. */
+  nodeVersion?: string
+}
+
+export interface PluginCommandSpec {
+  id: string
+  title: string
+  description?: string
+  supportsCancel: boolean
+  preview: boolean
+}
+
+export interface PluginPromptSpec {
+  id: string
+  title: string
+  file: string
+  role: "light" | "heavy" | "vision"
+  description?: string
+}
+
+export interface PluginConfigProperty {
+  type: PluginFieldType
+  title?: string
+  description?: string
+  default?: unknown
+  enum?: string[]
+  minimum?: number
+  maximum?: number
+  format?: PluginFieldFormat
+}
+
+export interface PluginConfigSchema {
+  type: "object"
+  properties: Record<string, PluginConfigProperty>
+  required: string[]
+}
+
+export interface PluginUiGroup {
+  title: string
+  fields: string[]
+}
+
+export interface PluginUiSchema {
+  groups: PluginUiGroup[]
+}
+
+export interface PluginManifest {
+  manifestVersion: 1
+  id: string
+  name: string
+  version: string
+  description?: string
+  protocolVersion: 1
+  kinds: PluginKind[]
+  runtime: PluginRuntimeSpec
+  commands: PluginCommandSpec[]
+  capabilities: string[]
+  resources: string[]
+  healthCheck: boolean
+  configuration?: {
+    schema?: string
+    uiSchema?: string
+    defaults: Record<string, unknown>
+  }
+  prompts: PluginPromptSpec[]
+  schemaAddendum?: string
+}
+
+export interface InstalledPluginSummary {
+  manifest: PluginManifest
+  enabled: boolean
+  installedAt: string
+  packageDir: string
+  configSchema: PluginConfigSchema | null
+  uiSchema: PluginUiSchema | null
+  defaultPrompts: Record<string, string>
+  promptWarnings: string[]
+}
+
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const ALLOWED_KINDS: readonly PluginKind[] = ["librarian", "importer", "tool"]
+const ALLOWED_RUNTIMES: readonly PluginRuntimeKind[] = ["node", "process", "python", "uv"]
+const ALLOWED_FIELD_TYPES: readonly PluginFieldType[] = ["string", "number", "integer", "boolean", "array"]
+const ALLOWED_FORMATS: readonly PluginFieldFormat[] = [
+  "secret",
+  "path",
+  "prompt",
+  "project",
+  "schedule",
+  "model-role",
+]
+
+export const KNOWN_PROMPT_PLACEHOLDERS = [
+  "project",
+  "projectPath",
+  "today",
+  "language",
+] as const
+
+function requireString(obj: Record<string, unknown>, key: string, context: string): string {
+  const val = obj[key]
+  if (typeof val !== "string" || val.trim() === "") {
+    throw new Error(`${context}: "${key}" must be a non-empty string`)
+  }
+  return val.trim()
+}
+
+export function assertSafePackageRelPath(relPath: string, label: string): string {
+  const normalized = relPath.replace(/\\/g, "/").trim()
+  if (normalized === ".") return "."
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized) ||
+    normalized.split("/").some((part) => part === ".." || part === "")
+  ) {
+    throw new Error(`Invalid ${label} "${relPath}": must stay inside the plugin folder`)
+  }
+  return normalized
+}
+
+function isPluginKind(val: unknown): val is PluginKind {
+  return typeof val === "string" && ALLOWED_KINDS.some((k) => k === val)
+}
+
+function isRuntimeKind(val: unknown): val is PluginRuntimeKind {
+  return typeof val === "string" && ALLOWED_RUNTIMES.some((k) => k === val)
+}
+
+function isFieldType(val: unknown): val is PluginFieldType {
+  return typeof val === "string" && ALLOWED_FIELD_TYPES.some((k) => k === val)
+}
+
+function isFieldFormat(val: unknown): val is PluginFieldFormat {
+  return typeof val === "string" && ALLOWED_FORMATS.some((k) => k === val)
+}
+
+function parseRuntime(raw: unknown): PluginRuntimeSpec {
+  if (!isRecord(raw)) {
+    throw new Error('Manifest "runtime" must be an object')
+  }
+  const kind = raw.kind
+  if (!isRuntimeKind(kind)) {
+    throw new Error('Manifest "runtime.kind" must be "node", "process", "python", or "uv"')
+  }
+  const args: string[] = []
+  if (raw.args !== undefined) {
+    if (!Array.isArray(raw.args) || !raw.args.every((item) => typeof item === "string")) {
+      throw new Error('Manifest "runtime.args" must be an array of strings')
+    }
+    for (const item of raw.args) {
+      if (typeof item === "string") args.push(item)
+    }
+  }
+  const workingDirectory = typeof raw.workingDirectory === "string"
+    ? assertSafePackageRelPath(raw.workingDirectory, "runtime.workingDirectory")
+    : "."
+
+  let nodeVersion: string | undefined
+  if (typeof raw.nodeVersion === "string" && raw.nodeVersion.trim()) {
+    nodeVersion = raw.nodeVersion.trim()
+  } else if (isRecord(raw.requirements) && typeof raw.requirements.node === "string") {
+    nodeVersion = raw.requirements.node.trim()
+  }
+
+  if (kind === "node") {
+    const entryRaw = typeof raw.entry === "string" ? raw.entry : args[0]
+    if (!entryRaw) {
+      throw new Error('Node plugin manifest requires "runtime.entry" (for example "worker.mjs")')
+    }
+    const entry = assertSafePackageRelPath(entryRaw, "runtime.entry")
+    const restArgs = typeof raw.entry === "string" ? args : args.slice(1)
+    return { kind, entry, args: restArgs, workingDirectory, nodeVersion }
+  }
+
+  const defaultExe = kind === "python" ? "python" : kind === "uv" ? "uv" : undefined
+  const executable = typeof raw.executable === "string" && raw.executable.trim()
+    ? raw.executable.trim()
+    : defaultExe
+  if (!executable) {
+    throw new Error(`Manifest "runtime.executable" is required for runtime "${kind}"`)
+  }
+  return { kind, executable, args, workingDirectory, nodeVersion }
+}
+
+function parseCommands(raw: unknown): PluginCommandSpec[] {
+  if (raw === undefined) {
+    return [{ id: "run", title: "Run now", supportsCancel: true, preview: false }]
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error('Manifest "commands" must be a non-empty array')
+  }
+  const seen = new Set<string>()
+  return raw.map((item, idx) => {
+    if (!isRecord(item)) throw new Error(`Manifest command at index ${idx} must be an object`)
+    const id = requireString(item, "id", `commands[${idx}]`)
+    if (!PLUGIN_ID_RE.test(id)) {
+      throw new Error(`Invalid command id "${id}"`)
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate command id "${id}"`)
+    }
+    seen.add(id)
+    const title = requireString(item, "title", `commands[${idx}]`)
+    return {
+      id,
+      title,
+      description: typeof item.description === "string" ? item.description.trim() : undefined,
+      supportsCancel: item.supportsCancel !== false,
+      preview: item.preview === true || id === "preview",
+    }
+  })
+}
+
+function parsePrompts(raw: unknown): PluginPromptSpec[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('Manifest "prompts" must be an array')
+  return raw.map((item, idx) => {
+    if (!isRecord(item)) throw new Error(`prompts[${idx}] must be an object`)
+    const id = requireString(item, "id", `prompts[${idx}]`)
+    const title = requireString(item, "title", `prompts[${idx}]`)
+    const file = assertSafePackageRelPath(requireString(item, "file", `prompts[${idx}]`), `prompts[${idx}].file`)
+    const roleRaw = item.role
+    const role: "light" | "heavy" | "vision" =
+      roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
+    return {
+      id,
+      title,
+      file,
+      role,
+      description: typeof item.description === "string" ? item.description.trim() : undefined,
+    }
+  })
+}
+
+function stringList(raw: unknown, field: string): string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) {
+    throw new Error(`Manifest "${field}" must be an array of strings`)
+  }
+  const out: string[] = []
+  for (const x of raw) {
+    if (typeof x === "string" && x.trim()) out.push(x.trim())
+  }
+  return out
+}
+
+export function parsePluginManifest(raw: unknown): PluginManifest {
+  if (!isRecord(raw)) {
+    throw new Error("Plugin manifest must be a JSON object")
+  }
+  if (raw.manifestVersion !== 1) {
+    throw new Error(`Unsupported manifestVersion "${String(raw.manifestVersion)}" (expected 1)`)
+  }
+  const id = requireString(raw, "id", "plugin.json")
+  if (id.includes(":")) {
+    throw new Error(`Plugin id "${id}" may not contain colons`)
+  }
+  if (!PLUGIN_ID_RE.test(id)) {
+    throw new Error(
+      `Invalid plugin id "${id}": use lowercase letters, digits, '.', '-', or '_' (up to 64 characters)`,
+    )
+  }
+  const name = requireString(raw, "name", "plugin.json")
+  const version = requireString(raw, "version", "plugin.json")
+
+  const protoMajor = typeof raw.protocolVersion === "number"
+    ? raw.protocolVersion
+    : isRecord(raw.pluginApi) && typeof raw.pluginApi.major === "number"
+      ? raw.pluginApi.major
+      : 1
+  if (protoMajor !== 1) {
+    throw new Error(
+      `Plugin "${id}" requires protocol version ${String(protoMajor)}, but this app speaks version 1`,
+    )
+  }
+
+  const rawKinds = Array.isArray(raw.kinds) ? raw.kinds : ["tool"]
+  const kinds: PluginKind[] = []
+  for (const k of rawKinds) {
+    if (!isPluginKind(k)) {
+      throw new Error(`Unknown plugin kind "${String(k)}"`)
+    }
+    kinds.push(k)
+  }
+  if (kinds.length === 0) kinds.push("tool")
+
+  const runtime = parseRuntime(raw.runtime)
+  const commands = parseCommands(raw.commands)
+  const capabilities = stringList(raw.capabilities, "capabilities")
+  const resources = stringList(raw.resources, "resources")
+  const healthCheck = raw.healthCheck === true
+  const prompts = parsePrompts(raw.prompts)
+
+  let configuration: PluginManifest["configuration"]
+  if (isRecord(raw.configuration)) {
+    const schema = typeof raw.configuration.schema === "string"
+      ? assertSafePackageRelPath(raw.configuration.schema, "configuration.schema")
+      : undefined
+    const uiSchema = typeof raw.configuration.uiSchema === "string"
+      ? assertSafePackageRelPath(raw.configuration.uiSchema, "configuration.uiSchema")
+      : undefined
+    const defaults = isRecord(raw.configuration.defaults)
+      ? { ...raw.configuration.defaults }
+      : {}
+    configuration = { schema, uiSchema, defaults }
+  }
+
+  const schemaAddendum = typeof raw.schemaAddendum === "string" && raw.schemaAddendum.trim()
+    ? assertSafePackageRelPath(raw.schemaAddendum, "schemaAddendum")
+    : undefined
+
+  return {
+    manifestVersion: 1,
+    id,
+    name,
+    version,
+    description: typeof raw.description === "string" ? raw.description.trim() : undefined,
+    protocolVersion: 1,
+    kinds,
+    runtime,
+    commands,
+    capabilities,
+    resources,
+    healthCheck,
+    configuration,
+    prompts,
+    schemaAddendum,
+  }
+}
+
+export function parsePluginConfigSchema(raw: unknown): PluginConfigSchema {
+  if (!isRecord(raw) || raw.type !== "object" || !isRecord(raw.properties)) {
+    throw new Error('Config schema must be a JSON Schema object with "type": "object" and "properties"')
+  }
+  const properties: Record<string, PluginConfigProperty> = {}
+  for (const [key, propRaw] of Object.entries(raw.properties)) {
+    if (!isRecord(propRaw)) continue
+    const fieldType = propRaw.type
+    if (!isFieldType(fieldType)) {
+      throw new Error(`Config field "${key}" has unsupported type "${String(fieldType)}"`)
+    }
+    let enumValues: string[] | undefined
+    if (Array.isArray(propRaw.enum) && propRaw.enum.every((v) => typeof v === "string")) {
+      enumValues = propRaw.enum.filter((v): v is string => typeof v === "string")
+    }
+    const format = isFieldFormat(propRaw.format) ? propRaw.format : undefined
+    properties[key] = {
+      type: fieldType,
+      title: typeof propRaw.title === "string" ? propRaw.title : undefined,
+      description: typeof propRaw.description === "string" ? propRaw.description : undefined,
+      default: propRaw.default,
+      enum: enumValues,
+      minimum: typeof propRaw.minimum === "number" ? propRaw.minimum : undefined,
+      maximum: typeof propRaw.maximum === "number" ? propRaw.maximum : undefined,
+      format,
+    }
+  }
+  const required = Array.isArray(raw.required)
+    ? raw.required.filter((r): r is string => typeof r === "string")
+    : []
+  return { type: "object", properties, required }
+}
+
+export function parsePluginUiSchema(raw: unknown): PluginUiSchema {
+  if (!isRecord(raw) || !Array.isArray(raw.groups)) {
+    return { groups: [] }
+  }
+  const groups: PluginUiGroup[] = []
+  for (const g of raw.groups) {
+    if (!isRecord(g) || typeof g.title !== "string" || !Array.isArray(g.fields)) continue
+    groups.push({
+      title: g.title,
+      fields: g.fields.filter((f): f is string => typeof f === "string"),
+    })
+  }
+  return { groups }
+}
+
+function parseSemverTuple(version: string): [number, number, number] | null {
+  const cleaned = version.trim().replace(/^v/i, "")
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(cleaned)
+  if (!m) return null
+  return [Number(m[1]), Number(m[2] ?? "0"), Number(m[3] ?? "0")]
+}
+
+function compareSemver(a: [number, number, number], b: [number, number, number]): number {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i]
+  }
+  return 0
+}
+
+export function checkNodeVersionRequirement(
+  requirement: string | undefined,
+  currentNodeVersion: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (!requirement) return { ok: true }
+  const current = parseSemverTuple(currentNodeVersion)
+  if (!current) return { ok: true }
+
+  const trimmed = requirement.trim()
+  const geMatch = /^>=\s*(.+)$/.exec(trimmed)
+  const caretMatch = /^\^\s*(.+)$/.exec(trimmed)
+  const minRaw = geMatch ? geMatch[1] : caretMatch ? caretMatch[1] : trimmed
+  const min = parseSemverTuple(minRaw)
+  if (!min) {
+    return { ok: false, reason: `Invalid Node version requirement "${requirement}"` }
+  }
+  if (compareSemver(current, min) < 0) {
+    return {
+      ok: false,
+      reason: `Needs Node ${requirement}, while this app ships Node ${currentNodeVersion}`,
+    }
+  }
+  if (caretMatch && current[0] !== min[0]) {
+    return {
+      ok: false,
+      reason: `Needs Node ${requirement}, while this app ships Node ${currentNodeVersion}`,
+    }
+  }
+  return { ok: true }
+}
+
+export function validatePromptPlaceholders(
+  promptText: string,
+  allowed: readonly string[] = KNOWN_PROMPT_PLACEHOLDERS,
+): string[] {
+  const allowedSet = new Set(allowed)
+  const unknown = new Set<string>()
+  for (const match of promptText.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)) {
+    const name = match[1]
+    if (!allowedSet.has(name)) unknown.add(name)
+  }
+  return Array.from(unknown).sort()
+}
+
+export function renderPromptTemplate(
+  template: string,
+  values: Record<string, string>,
+): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (full, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? values[key] : full,
+  )
+}
+
+export function secretFieldNames(schema: PluginConfigSchema | null): string[] {
+  if (!schema) return []
+  return Object.entries(schema.properties)
+    .filter(([, prop]) => prop.format === "secret")
+    .map(([key]) => key)
+}
+
+export function schemaDefaults(
+  manifest: PluginManifest,
+  schema: PluginConfigSchema | null,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (schema) {
+    for (const [key, prop] of Object.entries(schema.properties)) {
+      if (prop.format === "secret") continue
+      if (prop.default !== undefined) {
+        out[key] = prop.default
+      }
+    }
+  }
+  if (manifest.configuration?.defaults) {
+    for (const [key, val] of Object.entries(manifest.configuration.defaults)) {
+      if (schema?.properties[key]?.format === "secret") continue
+      out[key] = val
+    }
+  }
+  return out
+}
+
+export function validateSettingsAgainstSchema(
+  values: Record<string, unknown>,
+  schema: PluginConfigSchema | null,
+): string[] {
+  if (!schema) return []
+  const errors: string[] = []
+  for (const reqKey of schema.required) {
+    const prop = schema.properties[reqKey]
+    if (prop?.format === "secret") continue
+    const val = values[reqKey]
+    if (val === undefined || val === null || val === "") {
+      errors.push(`"${prop?.title ?? reqKey}" is required`)
+    }
+  }
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    if (prop.format === "secret") continue
+    const val = values[key]
+    if (val === undefined || val === null) continue
+    if (prop.type === "string" && typeof val !== "string") {
+      errors.push(`"${prop.title ?? key}" must be text`)
+    } else if ((prop.type === "number" || prop.type === "integer") && typeof val !== "number") {
+      errors.push(`"${prop.title ?? key}" must be a number`)
+    } else if (prop.type === "integer" && typeof val === "number" && !Number.isInteger(val)) {
+      errors.push(`"${prop.title ?? key}" must be a whole number`)
+    } else if (prop.type === "boolean" && typeof val !== "boolean") {
+      errors.push(`"${prop.title ?? key}" must be true or false`)
+    } else if (prop.type === "array" && !Array.isArray(val)) {
+      errors.push(`"${prop.title ?? key}" must be a list`)
+    }
+    if (typeof val === "number") {
+      if (prop.minimum !== undefined && val < prop.minimum) {
+        errors.push(`"${prop.title ?? key}" must be at least ${prop.minimum}`)
+      }
+      if (prop.maximum !== undefined && val > prop.maximum) {
+        errors.push(`"${prop.title ?? key}" must be at most ${prop.maximum}`)
+      }
+    }
+    if (typeof val === "string" && prop.enum && !prop.enum.includes(val)) {
+      errors.push(`"${prop.title ?? key}" must be one of: ${prop.enum.join(", ")}`)
+    }
+  }
+  return errors
+}
