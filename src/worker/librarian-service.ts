@@ -1,0 +1,56 @@
+import { runListBuilder } from "@/lib/list-builder"
+import { runSourceListLinker } from "@/lib/source-list-linker"
+import type { RpcPeer } from "@/rpc/peer"
+import { isRecord, stringParam } from "@/rpc/params"
+
+export type LibrarianId = "list-builder" | "source-list-linker" | "all"
+
+let activeController: AbortController | null = null
+
+export function stopLibrarian(): void {
+  activeController?.abort()
+}
+
+export async function runLibrarians(
+  projectPath: string,
+  id: LibrarianId = "all",
+  trigger?: string,
+): Promise<{
+  listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
+  sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
+}> {
+  if (activeController) {
+    throw new Error("A librarian run is already in progress")
+  }
+  const controller = new AbortController()
+  activeController = controller
+  try {
+    const out: {
+      listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
+      sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
+    } = {}
+    if (id === "list-builder" || id === "all") {
+      out.listBuilder = await runListBuilder(projectPath, { signal: controller.signal, trigger })
+    }
+    if (id === "source-list-linker" || id === "all") {
+      out.sourceListLinker = await runSourceListLinker(projectPath, { signal: controller.signal, trigger })
+    }
+    return out
+  } finally {
+    activeController = null
+  }
+}
+
+/** Built-in rule-based librarians run in the worker while it is on. */
+export function registerLibrarianService(peer: RpcPeer): void {
+  peer.handle("librarians.run", (params) => {
+    const rawId = isRecord(params) && typeof params.id === "string" ? params.id : "all"
+    const id: LibrarianId = rawId === "list-builder" || rawId === "source-list-linker" ? rawId : "all"
+    const trigger = isRecord(params) && typeof params.trigger === "string" ? params.trigger : undefined
+    return runLibrarians(stringParam(params, "projectPath"), id, trigger)
+  })
+  peer.handle("librarians.stop", () => {
+    stopLibrarian()
+    return { ok: true }
+  })
+}
