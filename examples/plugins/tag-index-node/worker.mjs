@@ -2451,6 +2451,20 @@ function startPluginWorker(definition) {
 			ready: true
 		};
 	});
+	peer.handle("events.evaluate", async (params) => {
+		const p = isRecord(params) ? params : {};
+		const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath;
+		const events = Array.isArray(p.events) ? p.events : [];
+		const paths = Array.isArray(p.paths) ? p.paths.filter((x) => typeof x === "string") : [];
+		const state = isRecord(p.state) ? p.state : {};
+		if (!definition.evaluateEvents) return { action: "run" };
+		return await definition.evaluateEvents({
+			projectPath,
+			events,
+			paths,
+			state
+		});
+	});
 	peer.handle("health.check", async (params) => {
 		const p = isRecord(params) ? params : {};
 		const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath;

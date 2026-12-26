@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { installWorkflowPorts, type WorkflowSettings } from "@/ports"
 import { pauseQueue } from "@/lib/ingest-queue"
 import { createLineSplitter } from "@/rpc/lines"
-import { recordParam } from "@/rpc/params"
+import { isRecord, recordParam } from "@/rpc/params"
 import { PROTOCOL_VERSION, RpcError, RpcErrorCode, RpcPeer } from "@/rpc/peer"
 import { registerIngestService } from "./ingest-service"
 import { createWorkerPorts } from "./ports"
@@ -42,7 +42,11 @@ export function runWorker(io: WorkerIo): RpcPeer {
   // Several runs work at once in the worker; each keeps its own author for the write gate.
   const writeAuthors = new AsyncLocalStorage<WriteAuthor>()
   setWriteContextStore({ run: (who, fn) => writeAuthors.run(who, fn), get: () => writeAuthors.getStore() })
-  const publish = (topic: string, payload: unknown) => peer.notify("event", { topic, payload })
+  let onDomainTopic: ((topic: string, payload: unknown) => void) | null = null
+  const publish = (topic: string, payload: unknown) => {
+    peer.notify("event", { topic, payload })
+    onDomainTopic?.(topic, payload)
+  }
   const reviewService = createReviewService(publish)
   const runLedger = createWorkerRunLedger(publish)
   const runStops = createRunStops()
@@ -61,7 +65,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research", "librarians", "plugins"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "dedupQueue", "lint", "research", "librarians", "plugins", "automation"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -69,14 +73,6 @@ export function runWorker(io: WorkerIo): RpcPeer {
     worker.setSettings(recordParam(params, "settings") as WorkflowSettings)
   })
   peer.handle("activity.list", () => worker.activityItems())
-  peer.handle("shutdown", async () => {
-    try {
-      await pauseQueue()
-      await runLedger.flush()
-    } finally {
-      setTimeout(() => io.exit(0), 0)
-    }
-  })
   registerIngestService(peer, publish)
   registerReviewService(peer, reviewService)
   registerRunService(peer, runLedger, runStops)
@@ -88,7 +84,27 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerResearchService(peer, worker)
   registerLintService(peer)
   registerLibrarianService(peer)
-  registerPluginService(peer, { publish })
+  const automation = registerPluginService(peer, { publish })
+  onDomainTopic = (topic, payload) => {
+    if (topic === "ingest.drained" && isRecord(payload) && typeof payload.projectPath === "string") {
+      automation.engine.emit({
+        type: "ingest.completed",
+        projectPath: payload.projectPath,
+        author: "ingest",
+        chainDepth: 0,
+        at: Date.now(),
+      })
+    }
+  }
+  peer.handle("shutdown", async () => {
+    try {
+      automation.engine.dispose()
+      await pauseQueue()
+      await runLedger.flush()
+    } finally {
+      setTimeout(() => io.exit(0), 0)
+    }
+  })
 
   io.onInput(createLineSplitter((line) => peer.receive(line), {
     onOversize: (length) => io.log("error", `Dropped a message of ${length} characters: longer than the limit`),

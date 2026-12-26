@@ -26,6 +26,7 @@ import {
   type InstalledPluginSummary,
   type PluginManifest,
 } from "@/lib/plugins/manifest"
+import type { EvaluationDecision, WikiDomainEvent } from "@/lib/plugins/automation"
 import { ResourceCoordinator } from "@/lib/plugins/resources"
 import type { RunRef } from "@/lib/runs"
 import { runs } from "@/ports"
@@ -293,6 +294,84 @@ export class PluginRunner {
       return { healthy: true }
     } finally {
       await this.hostBridge.releaseJob(runId, true).catch(() => undefined)
+      child.kill()
+      unpin()
+    }
+  }
+
+  async evaluateEvents(
+    pluginId: string,
+    projectPath: string,
+    events: readonly WikiDomainEvent[],
+    paths: readonly string[],
+  ): Promise<EvaluationDecision> {
+    await this.registry.ensureLoaded()
+    const summary = this.registry.get(pluginId)
+    if (!summary || !summary.enabled) return { action: "ignore" }
+
+    const normProject = normalizePath(projectPath)
+    const state = await this.registry.readState(pluginId, normProject)
+    const spec = resolveSpawnSpec(summary)
+    const evalId = `eval_${pluginId}_${Date.now()}`
+    const unpin = this.registry.pinPackageDir(summary.packageDir)
+    const child = spawnChild(spec)
+
+    try {
+      if (child.pid) {
+        await this.hostBridge.assignJob(evalId, child.pid).catch(() => undefined)
+      }
+      const peer = new RpcPeer({
+        send: (line) => {
+          if (!child.stdin.destroyed) child.stdin.write(`${line}\n`)
+        },
+      })
+      const splitter = createLineSplitter((line) => peer.receive(line))
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk: string) => splitter(chunk))
+
+      const spawnErr = new Promise<never>((_, reject) => {
+        child.once("error", (err) => reject(new Error(`Could not start "${spec.executable}": ${err.message}`)))
+      })
+
+      await Promise.race([
+        peer.request("initialize", {
+          protocolVersion: PROTOCOL_VERSION,
+          runId: evalId,
+          pluginId,
+          projectPath: normProject,
+          capabilities: ["state.read"],
+          mode: "evaluate",
+        }, { timeoutMs: 15_000 }),
+        spawnErr,
+      ])
+
+      const res = await Promise.race([
+        peer.request<unknown>(
+          "events.evaluate",
+          { projectPath: normProject, events, paths, state },
+          { timeoutMs: 15_000 },
+        ),
+        spawnErr,
+      ])
+      peer.notify("shutdown", {})
+      child.stdin.end()
+
+      if (isRecord(res)) {
+        if (res.action === "ignore") return { action: "ignore" }
+        if (res.action === "defer") {
+          const delayMs = typeof res.delayMs === "number" ? res.delayMs : 5_000
+          return { action: "defer", delayMs }
+        }
+        if (res.action === "run") {
+          return {
+            action: "run",
+            input: isRecord(res.input) ? res.input : undefined,
+          }
+        }
+      }
+      return { action: "run" }
+    } finally {
+      await this.hostBridge.releaseJob(evalId, true).catch(() => undefined)
       child.kill()
       unpin()
     }

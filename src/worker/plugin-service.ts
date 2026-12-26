@@ -1,6 +1,8 @@
 import { setSchemaAddendaProvider } from "@/lib/schema-addenda"
+import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 import { isRecord, stringParam } from "@/rpc/params"
 import type { RpcPeer } from "@/rpc/peer"
+import { createWorkerAutomation, registerAutomationService } from "./automation-service"
 import { PluginRegistry } from "./plugin-registry"
 import { PluginRunner, type HostBridge } from "./plugin-runner"
 
@@ -12,8 +14,9 @@ export interface PluginServiceOptions {
 export function registerPluginService(
   peer: RpcPeer,
   options: PluginServiceOptions = {},
-): void {
+): ReturnType<typeof createWorkerAutomation> {
   let registryPromise: Promise<PluginRegistry> | null = null
+  let runnerInstance: PluginRunner | null = null
 
   const getRegistry = (): Promise<PluginRegistry> => {
     if (!registryPromise) {
@@ -60,16 +63,23 @@ export function registerPluginService(
 
   const getRunner = async (): Promise<PluginRunner> => {
     const reg = await getRegistry()
-    return new PluginRunner(reg, hostBridge)
+    runnerInstance ??= new PluginRunner(reg, hostBridge)
+    return runnerInstance
   }
 
-  const notifyChanged = (list: unknown) => {
+  const automation = createWorkerAutomation({ getRegistry, getRunner })
+  registerAutomationService(peer, automation)
+
+  const notifyChanged = (list: InstalledPluginSummary[]) => {
+    automation.syncPlugins(list)
     options.publish?.("plugins.changed", { plugins: list })
   }
 
   peer.handle("plugins.list", async () => {
     const reg = await getRegistry()
-    return reg.list()
+    const list = reg.list()
+    automation.syncPlugins(list)
+    return list
   })
 
   peer.handle("plugins.reload", async () => {
@@ -97,7 +107,9 @@ export function registerPluginService(
 
   peer.handle("plugins.uninstall", async (params) => {
     const reg = await getRegistry()
-    await reg.uninstall(stringParam(params, "pluginId"))
+    const pluginId = stringParam(params, "pluginId")
+    await reg.uninstall(pluginId)
+    automation.engine.unregisterSubscriber(`plugin:${pluginId}`)
     notifyChanged(reg.list())
     return { ok: true }
   })
@@ -143,7 +155,7 @@ export function registerPluginService(
     const pluginId = stringParam(params, "pluginId")
     const projectPath = stringParam(params, "projectPath")
     const p = isRecord(params) ? params : {}
-    return runner.run({
+    const res = await runner.run({
       pluginId,
       projectPath,
       command: typeof p.command === "string" ? p.command : undefined,
@@ -154,10 +166,16 @@ export function registerPluginService(
       input: isRecord(p.input) ? p.input : undefined,
       overrides: isRecord(p.overrides) ? p.overrides : undefined,
     })
+    if (res.state === "stopped") {
+      automation.engine.notifyStopped(`plugin:${pluginId}`, projectPath)
+    }
+    return res
   })
 
   peer.handle("plugins.schemaAddenda", async () => {
     const reg = await getRegistry()
     return reg.readEnabledSchemaAddenda()
   })
+
+  return automation
 }

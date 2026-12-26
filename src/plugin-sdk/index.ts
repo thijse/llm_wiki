@@ -157,8 +157,19 @@ export interface PluginRunContext {
   }
 }
 
+export type PluginEvaluationDecision =
+  | { action: "ignore" }
+  | { action: "defer"; delayMs: number }
+  | { action: "run"; input?: Record<string, unknown> }
+
 export interface PluginDefinition {
   healthCheck?: (projectPath: string) => Promise<{ healthy: boolean; reason?: string }> | { healthy: boolean; reason?: string }
+  evaluateEvents?: (ctx: {
+    projectPath: string
+    events: unknown[]
+    paths: string[]
+    state: Record<string, unknown>
+  }) => Promise<PluginEvaluationDecision> | PluginEvaluationDecision
   commands: Record<string, (ctx: PluginRunContext) => Promise<PluginCommandOutput | void>>
 }
 
@@ -191,6 +202,18 @@ export function startPluginWorker(definition: PluginDefinition): void {
     boundPluginId = typeof p.pluginId === "string" ? p.pluginId : ""
     boundProjectPath = typeof p.projectPath === "string" ? p.projectPath : ""
     return { protocolVersion: PROTOCOL_VERSION, ready: true }
+  })
+
+  peer.handle("events.evaluate", async (params) => {
+    const p = isRecord(params) ? params : {}
+    const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath
+    const events = Array.isArray(p.events) ? p.events : []
+    const paths = Array.isArray(p.paths) ? p.paths.filter((x): x is string => typeof x === "string") : []
+    const state = isRecord(p.state) ? p.state : {}
+    if (!definition.evaluateEvents) {
+      return { action: "run" }
+    }
+    return await definition.evaluateEvents({ projectPath, events, paths, state })
   })
 
   peer.handle("health.check", async (params) => {

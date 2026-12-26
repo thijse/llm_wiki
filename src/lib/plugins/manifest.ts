@@ -67,6 +67,27 @@ export interface PluginUiSchema {
   groups: PluginUiGroup[]
 }
 
+export type WikiDomainEventType =
+  | "source.accepted"
+  | "ingest.completed"
+  | "pages.changed"
+  | "pages.searchable"
+  | "review.resolved"
+  | "timer.fired"
+
+export interface PluginSubscriptionSpec {
+  id: string
+  events: WikiDomainEventType[]
+  command: string
+  pathPrefixes: string[]
+  ignoreAuthors: string[]
+  debounceMs: number
+  minIntervalMs: number
+  everySeconds?: number
+  useDecisionStep: boolean
+  enabledByDefault: boolean
+}
+
 export interface PluginManifest {
   manifestVersion: 1
   id: string
@@ -86,6 +107,7 @@ export interface PluginManifest {
     defaults: Record<string, unknown>
   }
   prompts: PluginPromptSpec[]
+  subscriptions?: PluginSubscriptionSpec[]
   schemaAddendum?: string
 }
 
@@ -268,6 +290,67 @@ function stringList(raw: unknown, field: string): string[] {
   return out
 }
 
+const ALLOWED_DOMAIN_EVENTS: readonly WikiDomainEventType[] = [
+  "source.accepted",
+  "ingest.completed",
+  "pages.changed",
+  "pages.searchable",
+  "review.resolved",
+  "timer.fired",
+]
+
+function isDomainEvent(val: unknown): val is WikiDomainEventType {
+  return typeof val === "string" && ALLOWED_DOMAIN_EVENTS.some((e) => e === val)
+}
+
+function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('Manifest "subscriptions" must be an array')
+  return raw.map((item, idx) => {
+    if (!isRecord(item)) throw new Error(`subscriptions[${idx}] must be an object`)
+    const id = requireString(item, "id", `subscriptions[${idx}]`)
+    const rawEvents = Array.isArray(item.events) ? item.events : []
+    const events: WikiDomainEventType[] = []
+    for (const ev of rawEvents) {
+      if (!isDomainEvent(ev)) {
+        throw new Error(`Unknown subscription event "${String(ev)}" in "${id}"`)
+      }
+      events.push(ev)
+    }
+    if (events.length === 0) {
+      throw new Error(`Subscription "${id}" must list at least one event`)
+    }
+    const delivery = isRecord(item.delivery) ? item.delivery : null
+    const debounceMs = typeof item.debounceMs === "number"
+      ? Math.max(0, item.debounceMs)
+      : delivery && typeof delivery.debounceSeconds === "number"
+        ? Math.max(0, delivery.debounceSeconds * 1_000)
+        : 2_000
+    const minIntervalMs = typeof item.minIntervalMs === "number"
+      ? Math.max(0, item.minIntervalMs)
+      : 0
+    const timerObj = isRecord(item.timer) ? item.timer : null
+    const everySeconds = typeof item.everySeconds === "number"
+      ? item.everySeconds
+      : timerObj && typeof timerObj.everySeconds === "number"
+        ? timerObj.everySeconds
+        : undefined
+    const useDecisionStep = item.useDecisionStep === true || item.handler === "events.evaluate"
+    return {
+      id,
+      events,
+      command: typeof item.command === "string" && item.command.trim() ? item.command.trim() : "run",
+      pathPrefixes: stringList(item.pathPrefixes, `subscriptions[${idx}].pathPrefixes`),
+      ignoreAuthors: stringList(item.ignoreAuthors, `subscriptions[${idx}].ignoreAuthors`),
+      debounceMs,
+      minIntervalMs,
+      everySeconds,
+      useDecisionStep,
+      enabledByDefault: item.enabledByDefault !== false,
+    }
+  })
+}
+
 export function parsePluginManifest(raw: unknown): PluginManifest {
   if (!isRecord(raw)) {
     throw new Error("Plugin manifest must be a JSON object")
@@ -314,6 +397,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
   const resources = stringList(raw.resources, "resources")
   const healthCheck = raw.healthCheck === true
   const prompts = parsePrompts(raw.prompts)
+  const subscriptions = parseSubscriptions(raw.subscriptions)
 
   let configuration: PluginManifest["configuration"]
   if (isRecord(raw.configuration)) {
@@ -348,6 +432,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
     healthCheck,
     configuration,
     prompts,
+    subscriptions,
     schemaAddendum,
   }
 }

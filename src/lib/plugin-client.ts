@@ -101,3 +101,22 @@ export function subscribePluginChanges(listener: () => void): () => void {
     unlisten?.()
   }
 }
+
+export async function pauseAutomationTarget(targetId: string, projectPath: string): Promise<void> {
+  ensureWorkerEnabled()
+  await workerCall("automation.pause", { targetId, projectPath })
+}
+
+export async function resumeAutomationTarget(targetId: string, projectPath: string): Promise<void> {
+  ensureWorkerEnabled()
+  await workerCall("automation.resume", { targetId, projectPath })
+}
+
+export async function isAutomationTargetPaused(
+  targetId: string,
+  projectPath: string,
+): Promise<boolean> {
+  if (queueMode() !== "worker") return false
+  const res = await workerCall<{ paused?: boolean }>("automation.isPaused", { targetId, projectPath })
+  return res.paused === true
+}
