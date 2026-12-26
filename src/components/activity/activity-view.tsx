@@ -8,7 +8,6 @@ import {
   ChevronUp,
   CircleDashed,
   CircleSlash,
-  FolderOpen,
   Loader2,
   Pause,
   Play,
@@ -44,12 +43,6 @@ import {
   subscribeIngestQueue,
 } from "@/lib/ingest-queue-client"
 import { requestSettingsSection } from "@/lib/settings-nav"
-import {
-  DEFAULT_MAIL_IMPORT_CONFIG,
-  loadMailImportConfig,
-  saveMailImportConfig,
-  type MailImportConfig,
-} from "@/lib/project-store"
 import { workerRestart } from "@/commands/worker"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
@@ -287,25 +280,6 @@ export function ActivityView() {
   const workerStatus = useWorkerStatusStore((s) => s.status)
   const workerDownSince = useWorkerStatusStore((s) => s.downSince)
   const warning = workerWarning(workerStatus, workerDownSince)
-  const [mailConfigState, setMailConfigState] = useState<{ projectPath: string; config: MailImportConfig } | null>(null)
-  const projectPath = project?.path
-  const mailConfig = mailConfigState && mailConfigState.projectPath === projectPath ? mailConfigState.config : DEFAULT_MAIL_IMPORT_CONFIG
-  const setMailConfig = (config: MailImportConfig) => {
-    if (projectPath) setMailConfigState({ projectPath, config })
-  }
-
-  useEffect(() => {
-    if (!projectPath) return
-    let current = true
-    loadMailImportConfig(projectPath)
-      .then((config) => {
-        if (current) setMailConfigState({ projectPath, config })
-      })
-      .catch((err: unknown) => console.error("[Activity] Loading the mail folder failed:", err))
-    return () => {
-      current = false
-    }
-  }, [projectPath])
 
   useEffect(() => {
     markSeen()
@@ -347,28 +321,6 @@ export function ActivityView() {
   const retryStopped = () => {
     retryAllStoppedTasks().catch((err: unknown) => console.error("[Activity] Retry failed:", err))
   }
-  /** Asks for the mail folder and remembers it for this project; null when the user cancels. */
-  const chooseMailFolder = async (): Promise<MailImportConfig | null> => {
-    const { pickFolder } = await import("@/commands/dialog")
-    const folder = await pickFolder(t("activityPage.chooseMailFolder"))
-    if (!folder) return null
-    const next = { ...mailConfig, folder }
-    await saveMailImportConfig(project.path, next)
-    setMailConfig(next)
-    return next
-  }
-  const importMailNow = () => {
-    const start = async () => {
-      const config = mailConfig.folder ? mailConfig : await chooseMailFolder()
-      if (!config) return
-      const { importMail } = await import("@/lib/mail/mail-import-client")
-      await importMail(project, config)
-    }
-    start().catch((err: unknown) => console.error("[Activity] Mail import failed:", err))
-  }
-  const changeMailFolder = () => {
-    chooseMailFolder().catch((err: unknown) => console.error("[Activity] Choosing the mail folder failed:", err))
-  }
 
   const controls = queueControls(queue)
   const queueNote = controls.line
@@ -409,14 +361,6 @@ export function ActivityView() {
       extraButtons: watchedButtons,
     },
     lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint"), openLabelKey: "activityPage.openFindings" },
-    "mail-import": {
-      onRunNow: importMailNow,
-      runNowLabelKey: mailConfig.folder ? "activityPage.importMail" : "activityPage.chooseMailFolder",
-      notes: [mailConfig.folder ? t("activityPage.mailFolder", { folder: mailConfig.folder }) : t("activityPage.noMailFolder")],
-      extraButtons: mailConfig.folder
-        ? [{ key: "folder", label: t("activityPage.changeMailFolder"), onClick: changeMailFolder, icon: <FolderOpen className="mr-1 h-3.5 w-3.5" /> }]
-        : [],
-    },
     "duplicate-scan": {
       onRunNow: scanDuplicates,
       runNowDisabled: !hasUsableLlm(llmConfig),

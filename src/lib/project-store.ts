@@ -360,34 +360,6 @@ function scheduledImportKey(projectPath: string): string {
   return `${SCHEDULED_IMPORT_KEY_PREFIX}${normalizePath(projectPath)}`
 }
 
-export interface MailImportConfig {
-  /** The folder with the mail files (.eml); empty until the user picks one. */
-  folder: string
-  /** Also import mail sent to lists or by machines. */
-  includeMassMail: boolean
-}
-
-export const DEFAULT_MAIL_IMPORT_CONFIG: MailImportConfig = { folder: "", includeMassMail: false }
-
-function mailImportKey(projectPath: string): string {
-  return `mailImport:${normalizePath(projectPath)}`
-}
-
-export async function loadMailImportConfig(projectPath: string): Promise<MailImportConfig> {
-  const store = await getStore()
-  const saved = await store.get<Partial<MailImportConfig>>(mailImportKey(projectPath))
-  return {
-    folder: typeof saved?.folder === "string" ? saved.folder : "",
-    includeMassMail: saved?.includeMassMail === true,
-  }
-}
-
-export async function saveMailImportConfig(projectPath: string, config: MailImportConfig): Promise<void> {
-  const store = await getStore()
-  await store.set(mailImportKey(projectPath), config)
-  await store.save()
-}
-
 const SCHEDULED_IMPORT_GLOBAL_KEY = "scheduledImportConfig"
 
 export async function saveScheduledImportConfig(projectPath: string, config: ScheduledImportConfig): Promise<void> {

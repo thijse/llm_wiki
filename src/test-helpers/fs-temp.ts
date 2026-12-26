@@ -92,9 +92,6 @@ export const realFs = {
   getFileSize: async (p: string): Promise<number> => {
     return (await fs.stat(p)).size
   },
-  readFileAsBase64: async (p: string): Promise<{ base64: string; mimeType: string }> => {
-    return { base64: (await fs.readFile(p)).toString("base64"), mimeType: "application/octet-stream" }
-  },
   findRelatedWikiPages: async (): Promise<string[]> => {
     return []
   },

@@ -11,7 +11,6 @@ import { createWorkerRunLedger, registerRunService } from "./run-service"
 import { registerScheduledImportService } from "./scheduled-import-service"
 import { registerFileSyncService } from "./file-sync-service"
 import { registerClipService } from "./clip-service"
-import { registerMailService } from "./mail-service"
 import { registerDedupService } from "./dedup-service"
 import { registerLintService } from "./lint-service"
 import { createRunStops } from "@/lib/runs"
@@ -53,7 +52,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
       protocolVersion: PROTOCOL_VERSION,
       workerVersion: __APP_VERSION__,
       nodeVersion: process.version,
-      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "mail", "dedup", "lint"],
+      services: ["ingest", "reviews", "runs", "scheduledImport", "fileSync", "clips", "dedup", "lint"],
     }
   })
   peer.onNotification("settings.update", (params) => {
@@ -75,7 +74,6 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerScheduledImportService(peer)
   registerFileSyncService(peer)
   registerClipService(peer)
-  registerMailService(peer)
   registerDedupService(peer, publish)
   registerLintService(peer)
 

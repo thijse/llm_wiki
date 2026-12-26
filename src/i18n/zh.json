@@ -1130,11 +1130,6 @@
     "timerOff": "定时已关闭；只有“立即运行”会检查文件夹。",
     "needsFolder": "请先在设置的“定时导入”中选择一个文件夹。",
     "needsModel": "请先在设置中配置 AI 模型。",
-    "importMail": "导入邮件",
-    "chooseMailFolder": "选择邮件文件夹",
-    "changeMailFolder": "更换文件夹",
-    "mailFolder": "邮件文件夹：{{folder}}",
-    "noMailFolder": "尚未选择邮件文件夹。请将邮件保存或导出为 .eml 文件放入一个文件夹，然后在此选择。",
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
     "workerDown": {
@@ -1158,12 +1153,7 @@
       "warnings": "警告",
       "info": "提示",
       "groups": "找到的组",
-      "changed": "新增、修改或删除",
-      "mails": "已读取邮件",
-      "conversations": "会话",
-      "written": "已写入文件",
-      "skipped": "已略过的列表邮件",
-      "failed": "无法读取"
+      "changed": "新增、修改或删除"
     },
     "activities": {
       "ingest": {
@@ -1173,10 +1163,6 @@
       "scheduled-import": {
         "name": "监视文件夹",
         "description": "定时检查 wiki 之外的一个文件夹，并把新的或修改过的文件复制进来作为来源。"
-      },
-      "mail-import": {
-        "name": "邮件导入",
-        "description": "从文件夹读取已保存的邮件（.eml 文件），按会话分组并作为来源添加。"
       },
       "lint": {
         "name": "检查",

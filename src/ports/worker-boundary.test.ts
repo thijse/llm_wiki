@@ -112,10 +112,6 @@ describe("worker boundary", () => {
     expect(findViolations(["src/lib/sweep-reviews.ts"])).toEqual([])
   })
 
-  it("keeps the mail import ready to run in the worker", () => {
-    expect(findViolations(["src/lib/mail/mail-import.ts"])).toEqual([])
-  })
-
   it("keeps lint ready to run in the worker", () => {
     expect(findViolations(["src/lib/lint-pass.ts"])).toEqual([])
   })

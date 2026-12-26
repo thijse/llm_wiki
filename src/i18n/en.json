@@ -1130,11 +1130,6 @@
     "timerOff": "The timer is off; only Run now checks the folder.",
     "needsFolder": "Choose a folder in Settings, Scheduled import first.",
     "needsModel": "Set up an AI model in Settings first.",
-    "importMail": "Import mail",
-    "chooseMailFolder": "Choose mail folder",
-    "changeMailFolder": "Change folder",
-    "mailFolder": "Mail folder: {{folder}}",
-    "noMailFolder": "No mail folder chosen yet. Save or export mails as .eml files into a folder, then choose it here.",
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
     "workerDown": {
@@ -1158,12 +1153,7 @@
       "warnings": "Warnings",
       "info": "Notes",
       "groups": "Groups found",
-      "changed": "New, changed or removed",
-      "mails": "Mails read",
-      "conversations": "Conversations",
-      "written": "Files written",
-      "skipped": "List mail left out",
-      "failed": "Could not be read"
+      "changed": "New, changed or removed"
     },
     "activities": {
       "ingest": {
@@ -1173,10 +1163,6 @@
       "scheduled-import": {
         "name": "Watched folder",
         "description": "Checks a folder outside the wiki on a timer and copies new or changed files in as sources."
-      },
-      "mail-import": {
-        "name": "Mail import",
-        "description": "Reads saved mails (.eml files) from a folder, groups them into conversations and adds them as sources."
       },
       "lint": {
         "name": "Lint",
