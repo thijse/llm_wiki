@@ -21,6 +21,27 @@ export {
   stripOwnedSectionMarkers,
 }
 
+export function slugify(value: string): string {
+  const s = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "")
+  return s || "item"
+}
+
+export async function contentVersionHex(content: string): Promise<string> {
+  const bytes = new TextEncoder().encode(content)
+  const digest = await crypto.subtle.digest("SHA-256", bytes)
+  const view = new Uint8Array(digest, 0, 16)
+  let hex = ""
+  for (let i = 0; i < view.length; i += 1) {
+    hex += view[i].toString(16).padStart(2, "0")
+  }
+  return hex
+}
+
 export function upsertOwnedSection(
   existingContent: string | null,
   pluginId: string,

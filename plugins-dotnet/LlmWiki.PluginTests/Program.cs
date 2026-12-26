@@ -1,0 +1,155 @@
+using System.Text.Json;
+using LlmWiki.Mail;
+using LlmWiki.OutlookConnector;
+using LlmWiki.PluginSdk;
+
+static void AssertEqual<T>(T actual, T expected, string label)
+{
+    if (!EqualityComparer<T>.Default.Equals(actual, expected))
+    {
+        throw new InvalidOperationException($"FAIL [{label}]: expected '{expected}', got '{actual}'");
+    }
+}
+
+static void AssertTrue(bool condition, string label)
+{
+    if (!condition)
+    {
+        throw new InvalidOperationException($"FAIL [{label}]");
+    }
+}
+
+var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+var casesPath = Path.Combine(repoRoot, "src", "plugin-sdk", "shared-sdk-cases.json");
+using var casesDoc = JsonDocument.Parse(await File.ReadAllTextAsync(casesPath));
+
+// 1. Verify cross-language SDK parity against src/plugin-sdk/shared-sdk-cases.json.
+foreach (var item in casesDoc.RootElement.GetProperty("slugify").EnumerateArray())
+{
+    var input = item.GetProperty("input").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    AssertEqual(WikiTextHelpers.Slugify(input), expected, $"Slugify({input})");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("versionHex").EnumerateArray())
+{
+    var input = item.GetProperty("input").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    AssertEqual(WikiTextHelpers.ContentVersionHex(input), expected, "ContentVersionHex");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("upsertOwnedSection").EnumerateArray())
+{
+    var existing = item.GetProperty("existing").ValueKind == JsonValueKind.Null
+        ? null
+        : item.GetProperty("existing").GetString();
+    var pluginId = item.GetProperty("pluginId").GetString()!;
+    var sectionName = item.GetProperty("sectionName").GetString()!;
+    var body = item.GetProperty("body").GetString()!;
+    var header = item.GetProperty("header").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    var actual = WikiTextHelpers.UpsertOwnedSection(existing, pluginId, sectionName, body, header);
+    AssertEqual(actual, expected, $"UpsertOwnedSection({pluginId}:{sectionName})");
+}
+Console.WriteLine("ok  shared cross-SDK JSON test cases");
+
+// 2. Verify MailCleaner strips reply chains and prefixes.
+AssertEqual(MailCleaner.NormalizeSubject("Re: FW: Q4 Architecture Plan"), "Q4 Architecture Plan", "NormalizeSubject");
+var dirtyBody = "Agreed on the timeline.\r\n\r\n-----Original Message-----\r\nFrom: Someone\r\nOld quoted text";
+AssertEqual(MailCleaner.CleanBody(dirtyBody), "Agreed on the timeline.", "CleanBody");
+Console.WriteLine("ok  MailCleaner subject and reply stripping");
+
+// 3. Verify MailGrouping monthly conversation buckets, noise filtering, weekly digests, and deterministic output.
+var sampleMessages = new List<MailMessageItem>
+{
+    new(
+        EntryId: "m1",
+        InternetMessageId: "<msg1@example.org>",
+        ConversationId: "conv-arch",
+        Subject: "Architecture Review",
+        SenderName: "Jan Jansen",
+        SenderEmail: "jan@example.org",
+        Recipients: new[] { "Sara Lind" },
+        ReceivedUtc: DateTimeOffset.Parse("2026-10-28T09:00:00Z"),
+        FolderName: "Inbox",
+        BodyText: "Initial October proposal."),
+    new(
+        EntryId: "m2",
+        InternetMessageId: "<msg2@example.org>",
+        ConversationId: "conv-arch",
+        Subject: "Re: Architecture Review",
+        SenderName: "Sara Lind",
+        SenderEmail: "sara@example.org",
+        Recipients: new[] { "Jan Jansen" },
+        ReceivedUtc: DateTimeOffset.Parse("2026-11-02T14:30:00Z"),
+        FolderName: "Inbox",
+        BodyText: "November follow-up notes.\n\nOn 2026-10-28 Jan wrote:\n> Initial October proposal."),
+    new(
+        EntryId: "m3",
+        InternetMessageId: "<msg3@example.org>",
+        ConversationId: "conv-news",
+        Subject: "Weekly Engineering Newsletter",
+        SenderName: "Internal Comms",
+        SenderEmail: "comms@example.org",
+        Recipients: Array.Empty<string>(),
+        ReceivedUtc: DateTimeOffset.Parse("2026-11-04T08:00:00Z"),
+        FolderName: "Inbox",
+        BodyText: "Highlights from this week."),
+    new(
+        EntryId: "m4",
+        InternetMessageId: "<msg4@example.org>",
+        ConversationId: "conv-noise",
+        Subject: "Automated alert",
+        SenderName: "Bot",
+        SenderEmail: "noreply@example.org",
+        Recipients: Array.Empty<string>(),
+        ReceivedUtc: DateTimeOffset.Parse("2026-11-04T09:00:00Z"),
+        FolderName: "Inbox",
+        BodyText: "Ignored automated email.")
+};
+
+var rules = new MailFilterRules(
+    SkipSenderPatterns: new[] { "noreply@" },
+    DigestSubjectPatterns: new[] { "newsletter" });
+
+var built1 = MailGrouping.BuildSourceRecords(sampleMessages, rules);
+var built2 = MailGrouping.BuildSourceRecords(sampleMessages, rules);
+
+// Expect 3 source files: 2026-10 thread bucket, 2026-11 thread bucket, and 2026-W45 digest (noreply skipped!).
+AssertEqual(built1.Count, 3, "BuildSourceRecords count");
+AssertTrue(built1[0].RelativePath!.StartsWith("mail/2026-10/mail-2026-10-28-architecture-review-", StringComparison.Ordinal), "Oct bucket path");
+AssertTrue(built1[1].RelativePath!.StartsWith("mail/2026-11/mail-2026-11-02-architecture-review-", StringComparison.Ordinal), "Nov bucket path");
+AssertEqual(built1[2].RelativePath, "mail/digests/mail-digest-2026-w45.md", "Digest path");
+AssertEqual(built1[1].Content, built2[1].Content, "Deterministic byte-identical output");
+AssertTrue(!built1[1].Content.Contains("Initial October proposal", StringComparison.Ordinal), "Quoted reply stripped");
+Console.WriteLine("ok  MailGrouping monthly buckets, weekly digest, and deterministic output");
+
+// 4. Verify OutlookConnectorPlugin end-to-end over FakePluginHost JSON-RPC pipes with cursor checkpointing.
+var fakeReader = new FakeMailReader(sampleMessages);
+var connector = new OutlookConnectorPlugin(fakeReader);
+var fakeHost = new FakePluginHost();
+
+var finish1 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+AssertEqual(fakeHost.SubmittedBatches.Count, 1, "First sync submits one batch");
+AssertEqual(fakeHost.SubmittedBatches[0].Records.Count, 3, "First sync submits 3 records");
+AssertTrue(fakeHost.SavedState.ContainsKey("lastReceivedUtc"), "Checkpoint saved to state");
+
+// Second run with the saved cursor sees 0 newer messages and submits nothing!
+var finish2 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+AssertEqual(fakeHost.SubmittedBatches.Count, 1, "Second sync with unchanged mailbox submits nothing");
+AssertTrue(finish1.GetProperty("summary").GetString()!.Contains("Synced 4 message(s)", StringComparison.Ordinal), "Summary 1");
+AssertEqual(finish2.GetProperty("summary").GetString(), "No new Outlook messages since last sync", "Summary 2");
+Console.WriteLine("ok  OutlookConnectorPlugin JSON-RPC protocol and checkpoint sync");
+
+return 0;
+
+sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceReader
+{
+    public HealthStatus CheckHealth() => new(true);
+
+    public IReadOnlyList<MailMessageItem> ReadMessagesSince(
+        IReadOnlyList<string> folderNames,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken) =>
+        all.Where(m => m.ReceivedUtc > sinceUtc).ToList();
+}

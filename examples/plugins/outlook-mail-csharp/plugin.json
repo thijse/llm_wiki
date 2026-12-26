@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 1,
+  "id": "outlook-mail",
+  "name": "Outlook Mail Connector",
+  "version": "0.1.0",
+  "description": "Imports new emails automatically from a running Classic Outlook desktop client into monthly threads and weekly digests.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "runtime": {
+    "kind": "process",
+    "executable": "bin/LlmWiki.OutlookConnector.exe",
+    "args": []
+  },
+  "healthCheck": true,
+  "resources": ["outlook-com"],
+  "capabilities": [
+    "sources.submit",
+    "sources.status",
+    "models.generate",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync new Outlook mail",
+      "description": "Read messages newer than the last checkpoint from Classic Outlook.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview new mail count",
+      "description": "Count new messages and grouped source files without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "periodic-mail-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 900,
+      "enabledByDefault": false
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "folders": "Inbox, Sent Items",
+      "lookbackDays": 30,
+      "skipSenderPatterns": "noreply@, no-reply@, notifications@",
+      "digestSubjectPatterns": "newsletter, digest, notification",
+      "useAiTriage": false,
+      "dataClass": "internal"
+    }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "Mail triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used when AI triage is turned on to skip noise emails."
+    }
+  ]
+}

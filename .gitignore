@@ -16,6 +16,11 @@ dist-rc/
 # Rust build artifacts
 src-tauri/target/
 
+# .NET plugin build artifacts
+plugins-dotnet/**/bin/
+plugins-dotnet/**/obj/
+examples/plugins/outlook-mail-csharp/bin/
+
 # Tauri generated files
 src-tauri/gen/
 

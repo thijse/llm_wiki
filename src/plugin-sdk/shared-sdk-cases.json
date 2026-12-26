@@ -1,0 +1,29 @@
+{
+  "slugify": [
+    { "input": "Q4 Budget & Review (v2)!", "expected": "q4-budget-review-v2" },
+    { "input": "   ---   ", "expected": "item" },
+    { "input": "Re: FW: Weekly Architecture Sync 2026-11-03", "expected": "re-fw-weekly-architecture-sync-2026-11-03" }
+  ],
+  "versionHex": [
+    { "input": "", "expected": "e3b0c44298fc1c149afbf4c8996fb924" },
+    { "input": "# Hello Wiki\n", "expected": "0c71078f76fd7d1c656c082f11091f46" }
+  ],
+  "upsertOwnedSection": [
+    {
+      "existing": null,
+      "pluginId": "people-linker",
+      "sectionName": "aliases",
+      "body": "Also known as: J. Jansen",
+      "header": "# Jan Jansen",
+      "expected": "# Jan Jansen\n\n<!-- people-linker:aliases:start -->\nAlso known as: J. Jansen\n<!-- people-linker:aliases:end -->\n"
+    },
+    {
+      "existing": "# Jan Jansen\n\nIntro.\n\n<!-- people-linker:aliases:start -->\nOld alias\n<!-- people-linker:aliases:end -->\n\nFooter.\n",
+      "pluginId": "people-linker",
+      "sectionName": "aliases",
+      "body": "Also known as: J. Jansen, Jan",
+      "header": "",
+      "expected": "# Jan Jansen\n\nIntro.\n\n<!-- people-linker:aliases:start -->\nAlso known as: J. Jansen, Jan\n<!-- people-linker:aliases:end -->\n\nFooter.\n"
+    }
+  ]
+}
