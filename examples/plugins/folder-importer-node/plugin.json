@@ -42,5 +42,12 @@
       "dataClass": "internal",
       "confirmLargeDelete": false
     }
-  }
+  },
+  "panels": [
+    {
+      "id": "folder-preview",
+      "title": "Import Setup & Preview",
+      "entry": "ui/panel.html"
+    }
+  ]
 }

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Folder Source Importer</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        margin: 14px;
+        font-size: 13px;
+        color: #1f2937;
+        background: transparent;
+      }
+      .dark body {
+        color: #e5e7eb;
+      }
+      .row {
+        margin-bottom: 10px;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      input[type="text"], select {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border: 1px solid #9ca3af;
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+      }
+      .chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 4px;
+      }
+      button {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid #6b7280;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+      #status {
+        margin-top: 10px;
+        padding: 8px;
+        border-radius: 6px;
+        border: 1px dashed #9ca3af;
+        min-height: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <label for="folder">External source folder</label>
+      <input id="folder" type="text" placeholder="D:/Notes/Inbox" />
+    </div>
+    <div class="row">
+      <label for="exts">File extensions</label>
+      <input id="exts" type="text" placeholder=".md, .txt" />
+      <div class="chips">
+        <button type="button" data-preset=".md">Markdown only (.md)</button>
+        <button type="button" data-preset=".md, .txt">Markdown + Text (.md, .txt)</button>
+        <button type="button" data-preset=".md, .txt, .html">Include HTML (.md, .txt, .html)</button>
+      </div>
+    </div>
+    <div class="row">
+      <label for="dataClass">Data class</label>
+      <select id="dataClass">
+        <option value="public">public</option>
+        <option value="internal">internal</option>
+        <option value="restricted">restricted</option>
+      </select>
+    </div>
+    <div class="chips">
+      <button id="saveBtn" type="button" class="primary">Save settings</button>
+      <button id="previewBtn" type="button">Run dry-run preview</button>
+    </div>
+    <div id="status">Connecting to host...</div>
+
+    <script>
+      (async function () {
+        const panel = await window.WikiPanel.connect();
+        const themeInfo = await panel.call("ui.getTheme", {});
+        if (themeInfo && themeInfo.theme === "dark") {
+          document.documentElement.classList.add("dark");
+        }
+
+        const folderInput = document.getElementById("folder");
+        const extsInput = document.getElementById("exts");
+        const dataClassSelect = document.getElementById("dataClass");
+        const statusEl = document.getElementById("status");
+
+        const snap = await panel.call("configuration.read", {});
+        const vals = (snap && snap.values) || {};
+        folderInput.value = vals.sourceFolder || "";
+        extsInput.value = vals.extensions || ".md, .txt";
+        dataClassSelect.value = vals.dataClass || "internal";
+        statusEl.textContent = "Ready. Changes here stay in sync with the standard form.";
+
+        async function syncPatch(patch) {
+          try {
+            const res = await panel.call("configuration.patchDraft", { patch: patch });
+            if (res.validationErrors && res.validationErrors.length > 0) {
+              statusEl.textContent = res.validationErrors.join("; ");
+            }
+          } catch (err) {
+            statusEl.textContent = String(err.message || err);
+          }
+        }
+
+        folderInput.addEventListener("input", function () {
+          syncPatch({ sourceFolder: folderInput.value });
+        });
+        extsInput.addEventListener("input", function () {
+          syncPatch({ extensions: extsInput.value });
+        });
+        dataClassSelect.addEventListener("change", function () {
+          syncPatch({ dataClass: dataClassSelect.value });
+        });
+
+        document.querySelectorAll("[data-preset]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const preset = btn.getAttribute("data-preset") || ".md";
+            extsInput.value = preset;
+            syncPatch({ extensions: preset });
+          });
+        });
+
+        document.getElementById("saveBtn").addEventListener("click", async function () {
+          try {
+            await panel.call("configuration.save", {});
+            statusEl.textContent = "Saved settings.";
+          } catch (err) {
+            statusEl.textContent = "Save error: " + String(err.message || err);
+          }
+        });
+
+        document.getElementById("previewBtn").addEventListener("click", async function () {
+          statusEl.textContent = "Running dry-run preview...";
+          try {
+            await panel.call("configuration.save", {});
+            const out = await panel.call("actions.invoke", { command: "preview" });
+            statusEl.textContent = (out && out.summary) ? out.summary : "Preview finished.";
+          } catch (err) {
+            statusEl.textContent = "Preview error: " + String(err.message || err);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

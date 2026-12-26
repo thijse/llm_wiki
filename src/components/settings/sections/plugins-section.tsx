@@ -31,6 +31,7 @@ import type {
 } from "@/lib/plugins/manifest"
 import { takeRequestedPluginId } from "@/lib/settings-nav"
 import { useWikiStore } from "@/stores/wiki-store"
+import { PluginCustomPanel } from "./plugin-custom-panel"
 
 function orderedFields(
   schema: PluginConfigSchema,
@@ -316,6 +317,7 @@ function PluginDetailPanel({
 }) {
   const { t } = useTranslation()
   const [scope, setScope] = useState<"global" | "project">(projectPath ? "project" : "global")
+  const [viewMode, setViewMode] = useState<"form" | "panel">("form")
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [prompts, setPrompts] = useState<Record<string, string>>({})
   const [defaultPrompts, setDefaultPrompts] = useState<Record<string, string>>({})
@@ -323,6 +325,12 @@ function PluginDetailPanel({
   const [savedMsg, setSavedMsg] = useState(false)
   const [healthText, setHealthText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const firstPanel = plugin.manifest.panels?.[0] ?? null
+
+  useEffect(() => {
+    setViewMode("form")
+  }, [plugin.manifest.id])
 
   const loadSnapshot = useCallback(async () => {
     setError(null)
@@ -339,17 +347,21 @@ function PluginDetailPanel({
     loadSnapshot().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }, [loadSnapshot])
 
-  const handleSave = () => {
-    setSaving(true)
-    setError(null)
-    setSavedMsg(false)
-    savePluginSettings({
+  const persistDraft = useCallback(async () => {
+    await savePluginSettings({
       pluginId: plugin.manifest.id,
       scope: scope === "project" && projectPath ? "project" : "global",
       projectPath,
       values,
       prompts,
     })
+  }, [plugin.manifest.id, scope, projectPath, values, prompts])
+
+  const handleSave = () => {
+    setSaving(true)
+    setError(null)
+    setSavedMsg(false)
+    persistDraft()
       .then(() => {
         setSavedMsg(true)
         setTimeout(() => setSavedMsg(false), 2000)
@@ -437,38 +449,68 @@ function PluginDetailPanel({
         </div>
       )}
 
-      {plugin.configSchema && groups.map((group, gIdx) => (
-        <div key={group.groupTitle ?? `group-${gIdx}`} className="space-y-3">
-          {group.groupTitle && (
-            <h5 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {group.groupTitle}
-            </h5>
-          )}
-          {group.keys.map((key) => {
-            const prop = plugin.configSchema?.properties[key]
-            if (!prop) return null
-            if (prop.format === "secret") {
+      {firstPanel && (
+        <div className="flex gap-1 rounded-md bg-muted p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setViewMode("form")}
+            className={`flex-1 rounded py-1 ${viewMode === "form" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+          >
+            {t("settings.sections.plugins.viewForm")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("panel")}
+            className={`flex-1 rounded py-1 ${viewMode === "panel" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+          >
+            {firstPanel.title || t("settings.sections.plugins.viewCustomPanel")}
+          </button>
+        </div>
+      )}
+
+      {viewMode === "panel" && firstPanel ? (
+        <PluginCustomPanel
+          plugin={plugin}
+          panelId={firstPanel.id}
+          projectPath={projectPath}
+          values={values}
+          onPatchValues={(patch) => setValues((prev) => ({ ...prev, ...patch }))}
+          onSaveDraft={persistDraft}
+        />
+      ) : (
+        plugin.configSchema && groups.map((group, gIdx) => (
+          <div key={group.groupTitle ?? `group-${gIdx}`} className="space-y-3">
+            {group.groupTitle && (
+              <h5 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {group.groupTitle}
+              </h5>
+            )}
+            {group.keys.map((key) => {
+              const prop = plugin.configSchema?.properties[key]
+              if (!prop) return null
+              if (prop.format === "secret") {
+                return (
+                  <CredentialFieldRow
+                    key={key}
+                    pluginId={plugin.manifest.id}
+                    fieldKey={key}
+                    prop={prop}
+                  />
+                )
+              }
               return (
-                <CredentialFieldRow
+                <SchemaFieldInput
                   key={key}
-                  pluginId={plugin.manifest.id}
                   fieldKey={key}
                   prop={prop}
+                  value={values[key]}
+                  onChange={(next) => setValues((prev) => ({ ...prev, [key]: next }))}
                 />
               )
-            }
-            return (
-              <SchemaFieldInput
-                key={key}
-                fieldKey={key}
-                prop={prop}
-                value={values[key]}
-                onChange={(next) => setValues((prev) => ({ ...prev, [key]: next }))}
-              />
-            )
-          })}
-        </div>
-      ))}
+            })}
+          </div>
+        ))
+      )}
 
       {plugin.manifest.prompts.length > 0 && (
         <div className="space-y-3 border-t pt-3">

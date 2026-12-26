@@ -16,6 +16,7 @@ import {
   type PluginManifest,
   type PluginUiSchema,
 } from "@/lib/plugins/manifest"
+import { buildIsolatedPanelSrcDoc } from "@/lib/plugins/panel-bridge"
 import { isRecord } from "@/rpc/params"
 
 interface RegistryEntry {
@@ -472,6 +473,26 @@ export class PluginRegistry {
       }
     }
     return out
+  }
+
+  /** Reads a declared custom HTML panel, verifies its path stays inside the package, and wraps it with CSP + bridge. */
+  async readPanelSrcDoc(pluginId: string, panelId?: string): Promise<string> {
+    await this.ensureLoaded()
+    const summary = this.loaded.get(pluginId)
+    if (!summary) throw new Error(`Plugin "${pluginId}" is not installed`)
+    const panels = summary.manifest.panels ?? []
+    const spec = panelId ? panels.find((p) => p.id === panelId) : panels[0]
+    if (!spec) {
+      throw new Error(`Plugin "${summary.manifest.name}" does not declare a custom panel`)
+    }
+    const rel = assertSafePackageRelPath(spec.entry, "panel.entry")
+    const pkgReal = await fs.realpath(summary.packageDir)
+    const entryFull = await fs.realpath(path.join(pkgReal, rel))
+    if (!entryFull.startsWith(`${pkgReal}${path.sep}`) && entryFull !== pkgReal) {
+      throw new Error("Panel entry escapes the plugin package folder")
+    }
+    const rawHtml = await fs.readFile(entryFull, "utf8")
+    return buildIsolatedPanelSrcDoc(rawHtml)
   }
 }
 

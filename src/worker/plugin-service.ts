@@ -177,5 +177,13 @@ export function registerPluginService(
     return reg.readEnabledSchemaAddenda()
   })
 
+  peer.handle("plugins.readPanel", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const panelId = isRecord(params) && typeof params.panelId === "string" ? params.panelId : undefined
+    const srcDoc = await reg.readPanelSrcDoc(pluginId, panelId)
+    return { srcDoc }
+  })
+
   return automation
 }

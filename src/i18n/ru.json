@@ -548,7 +548,9 @@
         "credentialNotSet": "Не задано",
         "credentialPlaceholder": "Введите новое секретное значение...",
         "credentialSave": "Сохранить секрет",
-        "credentialClear": "Очистить"
+        "credentialClear": "Очистить",
+        "viewForm": "Обычная форма",
+        "viewCustomPanel": "Собственный экран"
       },
       "skills": {
         "title": "Навыки",

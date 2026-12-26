@@ -548,7 +548,9 @@
         "credentialNotSet": "Not set",
         "credentialPlaceholder": "Enter new secret value...",
         "credentialSave": "Save secret",
-        "credentialClear": "Clear"
+        "credentialClear": "Clear",
+        "viewForm": "Standard form",
+        "viewCustomPanel": "Custom screen"
       },
       "skills": {
         "title": "Skills",

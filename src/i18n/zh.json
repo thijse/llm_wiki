@@ -548,7 +548,9 @@
         "credentialNotSet": "未设置",
         "credentialPlaceholder": "输入新的密钥内容...",
         "credentialSave": "保存密钥",
-        "credentialClear": "清除"
+        "credentialClear": "清除",
+        "viewForm": "标准表单",
+        "viewCustomPanel": "自定义面板"
       },
       "skills": {
         "title": "Skills",

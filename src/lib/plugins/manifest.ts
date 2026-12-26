@@ -88,6 +88,12 @@ export interface PluginSubscriptionSpec {
   enabledByDefault: boolean
 }
 
+export interface PluginPanelSpec {
+  id: string
+  title: string
+  entry: string
+}
+
 export interface PluginManifest {
   manifestVersion: 1
   id: string
@@ -108,6 +114,7 @@ export interface PluginManifest {
   }
   prompts: PluginPromptSpec[]
   subscriptions?: PluginSubscriptionSpec[]
+  panels?: PluginPanelSpec[]
   schemaAddendum?: string
 }
 
@@ -351,6 +358,21 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
   })
 }
 
+function parsePanels(raw: unknown): PluginPanelSpec[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('Manifest "panels" must be an array')
+  return raw.map((item, idx) => {
+    if (!isRecord(item)) throw new Error(`panels[${idx}] must be an object`)
+    const id = requireString(item, "id", `panels[${idx}]`)
+    const title = requireString(item, "title", `panels[${idx}]`)
+    const entry = assertSafePackageRelPath(
+      requireString(item, "entry", `panels[${idx}]`),
+      `panels[${idx}].entry`,
+    )
+    return { id, title, entry }
+  })
+}
+
 export function parsePluginManifest(raw: unknown): PluginManifest {
   if (!isRecord(raw)) {
     throw new Error("Plugin manifest must be a JSON object")
@@ -398,6 +420,12 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
   const healthCheck = raw.healthCheck === true
   const prompts = parsePrompts(raw.prompts)
   const subscriptions = parseSubscriptions(raw.subscriptions)
+  const rawPanels = raw.panels !== undefined
+    ? raw.panels
+    : isRecord(raw.contributes)
+      ? raw.contributes.panels
+      : undefined
+  const panels = parsePanels(rawPanels)
 
   let configuration: PluginManifest["configuration"]
   if (isRecord(raw.configuration)) {
@@ -433,6 +461,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
     configuration,
     prompts,
     subscriptions,
+    panels,
     schemaAddendum,
   }
 }

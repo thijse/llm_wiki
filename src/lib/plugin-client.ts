@@ -102,6 +102,18 @@ export function subscribePluginChanges(listener: () => void): () => void {
   }
 }
 
+export async function readPluginPanelSrcDoc(
+  pluginId: string,
+  panelId?: string,
+): Promise<string> {
+  ensureWorkerEnabled()
+  const res = await workerCall<{ srcDoc?: string }>("plugins.readPanel", { pluginId, panelId })
+  if (typeof res.srcDoc !== "string") {
+    throw new Error("Plugin panel HTML could not be loaded")
+  }
+  return res.srcDoc
+}
+
 export async function pauseAutomationTarget(targetId: string, projectPath: string): Promise<void> {
   ensureWorkerEnabled()
   await workerCall("automation.pause", { targetId, projectPath })

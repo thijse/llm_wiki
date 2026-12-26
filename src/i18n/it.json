@@ -548,7 +548,9 @@
         "credentialNotSet": "Non impostato",
         "credentialPlaceholder": "Inserisci nuovo valore segreto...",
         "credentialSave": "Salva segreto",
-        "credentialClear": "Cancella"
+        "credentialClear": "Cancella",
+        "viewForm": "Modulo standard",
+        "viewCustomPanel": "Schermata personalizzata"
       },
       "skills": {
         "title": "Skill",
