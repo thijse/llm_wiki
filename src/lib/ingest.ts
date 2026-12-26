@@ -24,6 +24,7 @@ import {
 import { parseSources, writeSources } from "@/lib/sources-merge"
 import { checkIngestCache, saveIngestCache } from "@/lib/ingest-cache"
 import { sanitizeIngestedFileContent } from "@/lib/ingest-sanitize"
+import { isProtectedFromIngest } from "@/lib/owned-sections"
 import { mergePageContent, type MergeFn } from "@/lib/page-merge"
 import { withProjectLock } from "@/lib/project-mutex"
 import { parseFrontmatter } from "@/lib/frontmatter"
@@ -2324,6 +2325,10 @@ async function writeFileBlocks(
         // body + array-field union" with a best-effort backup.
         // See page-merge.ts.
         const existing = await tryReadFile(fullPath)
+        if (existing && isProtectedFromIngest(existing)) {
+          warnings.push(`Skipped "${relativePath}" because it is protected from automated edits.`)
+          continue
+        }
         // Re-ingesting a corrected source must replace pages owned solely by
         // that source. Merging the old body back into the new generation kept
         // retracted wording alive indefinitely. Multi-source pages still use

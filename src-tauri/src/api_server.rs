@@ -997,6 +997,7 @@ fn handle_file_content(app: &AppHandle, project_id: &str, query: &str) -> ApiRes
             "projectId": project.id,
             "path": rel,
             "content": content,
+            "version": crate::write_gate::version_of(&content),
         })),
         Err(_) => err(415, "File is not valid UTF-8 text"),
     }

@@ -1310,7 +1310,11 @@ pub async fn write_file(
 }
 
 #[tauri::command]
-pub async fn write_file_base64(path: String, base64: String) -> Result<(), String> {
+pub async fn write_file_base64(
+    path: String,
+    base64: String,
+    who: Option<WriteAuthor>,
+) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -1319,16 +1323,12 @@ pub async fn write_file_base64(path: String, base64: String) -> Result<(), Strin
             let bytes = B64
                 .decode(base64.as_bytes())
                 .map_err(|e| format!("Invalid base64 for '{}': {}", path, e))?;
-            let p = Path::new(&path);
-            if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
-            }
-            file_sync::mark_app_write_path(p);
-            fs::write(&path, bytes)
-                .map_err(|e| format!("Failed to write binary file '{}': {}", path, e))?;
-            file_sync::mark_app_write_path(p);
-            Ok(())
+            gate_write(
+                Path::new(&path),
+                crate::write_gate::Change::Bytes(bytes),
+                who.unwrap_or_default(),
+                "ui.write_file_base64",
+            )
         })
     })
     .await
@@ -1679,19 +1679,22 @@ fn build_tree(
 }
 
 #[tauri::command]
-pub async fn copy_file(source: String, destination: String) -> Result<(), String> {
+pub async fn copy_file(
+    source: String,
+    destination: String,
+    who: Option<WriteAuthor>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_guarded("copy_file", || {
             let dest = Path::new(&destination);
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create parent dirs: {}", e))?;
-            }
-            file_sync::mark_app_write_path(dest);
-            fs::copy(&source, &destination)
+            let bytes = fs::read(&source)
                 .map_err(|e| format!("Failed to copy '{}' to '{}': {}", source, destination, e))?;
-            file_sync::mark_app_write_path(dest);
-            Ok(())
+            gate_write(
+                dest,
+                crate::write_gate::Change::Bytes(bytes),
+                who.unwrap_or_default(),
+                "ui.copy_file",
+            )
         })
     })
     .await
@@ -2490,12 +2493,12 @@ mod tests {
         ));
         let path_str = path.to_string_lossy().to_string();
 
-        write_file_base64(path_str.clone(), "AAECA/8=".to_string())
+        write_file_base64(path_str.clone(), "AAECA/8=".to_string(), None)
             .await
             .unwrap();
 
         let bytes = fs::read(&path).unwrap();
-        let _ = fs::remove_file(&path);
+        let _removed = fs::remove_file(&path);
         assert_eq!(bytes, vec![0, 1, 2, 3, 255]);
     }
 
@@ -2507,12 +2510,14 @@ mod tests {
                 .to_string_lossy()
                 .to_string(),
             "not!!base64".to_string(),
+            None,
         )
         .await;
         assert!(invalid.is_err());
         assert!(invalid.unwrap_err().contains("Invalid base64"));
 
-        let relative = write_file_base64("relative.bin".to_string(), "AA==".to_string()).await;
+        let relative =
+            write_file_base64("relative.bin".to_string(), "AA==".to_string(), None).await;
         assert!(relative.is_err());
         assert!(relative.unwrap_err().contains("requires an absolute path"));
     }

@@ -8,6 +8,7 @@ import {
   readFile,
   writeFile,
 } from "@/commands/fs"
+import { currentWriteAuthor, withWriteAuthor } from "@/commands/write-context"
 import type { WikiProject, FileNode } from "@/types/wiki"
 import type { LlmConfig } from "@/stores/wiki-store"
 import { enqueueBatch } from "@/lib/ingest-queue-client"
@@ -193,17 +194,21 @@ export async function migrateSourcePath(
 
   const completedWrites: typeof writes = []
   let newSummaryCreated = false
+  const lifecycleAuthor = currentWriteAuthor() ?? {
+    author: "maintenance:source-lifecycle",
+    reason: `Updated source references after moving ${oldIdentity} to ${newIdentity}`,
+  }
   try {
     for (const write of writes) {
-      await writeFile(write.path, write.migrated)
+      await withWriteAuthor(lifecycleAuthor, () => writeFile(write.path, write.migrated))
       completedWrites.push(write)
     }
     if (shouldMoveSummary) {
       const migratedSummary = writes.find((write) => write.path === oldSummaryPath)?.migrated
         ?? await readFile(oldSummaryPath)
-      await writeFile(newSummaryPath, migratedSummary)
+      await withWriteAuthor(lifecycleAuthor, () => writeFile(newSummaryPath, migratedSummary))
       newSummaryCreated = true
-      await deleteFile(oldSummaryPath)
+      await withWriteAuthor(lifecycleAuthor, () => deleteFile(oldSummaryPath))
       summaryMoves.set(oldSummaryRel, newSummaryRel)
     }
     await moveIngestCacheEntry(pp, oldIdentity, newIdentity, summaryMoves)
@@ -216,14 +221,14 @@ export async function migrateSourcePath(
   } catch (err) {
     if (newSummaryCreated) {
       try {
-        await deleteFile(newSummaryPath)
+        await withWriteAuthor(lifecycleAuthor, () => deleteFile(newSummaryPath))
       } catch {
         // Best-effort rollback; preserve the original error.
       }
     }
     for (const write of completedWrites.reverse()) {
       try {
-        await writeFile(write.path, write.original)
+        await withWriteAuthor(lifecycleAuthor, () => writeFile(write.path, write.original))
       } catch {
         // Best-effort rollback; preserve the original error.
       }
@@ -547,7 +552,13 @@ export async function deleteSourceFiles(
       pagesToDelete.push(file.path)
     } else {
       try {
-        await writeFile(file.path, writeSources(content, survivors))
+        await withWriteAuthor(
+          currentWriteAuthor() ?? {
+            author: "maintenance:source-lifecycle",
+            reason: "Removed deleted source references",
+          },
+          () => writeFile(file.path, writeSources(content, survivors)),
+        )
         rewrittenSourcePages++
       } catch (err) {
         console.warn(`[source-lifecycle] failed to rewrite sources for ${file.path}:`, err)
@@ -654,7 +665,13 @@ export async function cleanupDeletedWikiPages(
 
     if (updated !== content) {
       try {
-        await writeFile(file.path, updated)
+        await withWriteAuthor(
+          currentWriteAuthor() ?? {
+            author: "maintenance:source-lifecycle",
+            reason: "Removed links to deleted source pages",
+          },
+          () => writeFile(file.path, updated),
+        )
       } catch (err) {
         console.warn(`[source-lifecycle] failed to rewrite ${file.path}:`, err)
       }
@@ -701,7 +718,13 @@ async function appendSourceDeleteLog(
     const subject = names.length === 1 ? names[0] : `${names.length} source files`
     const listed = names.length === 1 ? "" : `\n\nSources:\n${names.map((name) => `- ${name}`).join("\n")}`
     const logEntry = `\n## [${date}] ${detail.reason} | ${subject}\n\nDeleted ${names.length} source file${names.length === 1 ? "" : "s"} and ${detail.deletedWikiCount} wiki pages.${detail.keptWikiCount > 0 ? ` ${detail.keptWikiCount} shared pages kept (have other sources).` : ""}${listed}\n`
-    await writeFile(logPath, logContent.trimEnd() + logEntry)
+    await withWriteAuthor(
+      currentWriteAuthor() ?? {
+        author: "maintenance:source-lifecycle",
+        reason: `Logged deletion of ${subject}`,
+      },
+      () => writeFile(logPath, logContent.trimEnd() + logEntry),
+    )
   } catch (err) {
     console.warn("[source-lifecycle] failed to append delete log:", err)
   }

@@ -3,6 +3,7 @@
 //! writes safely (temporary file, then rename), keeps the old version in the file history,
 //! and appends a change record with the author and the reason.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,7 @@ pub enum BaseVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Content(String),
+    Bytes(Vec<u8>),
     Delete,
 }
 
@@ -81,7 +83,12 @@ pub struct ChangeRecord {
 
 /// The content hash used as a page's version.
 pub fn version_of(content: &str) -> String {
-    let digest = Sha256::digest(content.as_bytes());
+    version_of_bytes(content.as_bytes())
+}
+
+/// The content hash of raw bytes (used for binary files like images).
+pub fn version_of_bytes(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -134,7 +141,7 @@ pub fn is_project_content(relative: &str) -> bool {
 
 fn read_version(path: &Path) -> Result<Option<String>, String> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(version_of(&String::from_utf8_lossy(&bytes)))),
+        Ok(bytes) => Ok(Some(version_of_bytes(&bytes))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Failed to read '{}': {e}", path.display())),
     }
@@ -192,7 +199,7 @@ impl Drop for ProjectLock {
     }
 }
 
-fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create folders for '{}': {e}", path.display()))?;
@@ -203,23 +210,60 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
         .unwrap_or_else(|| "llm-wiki-file".to_string());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
     file_sync::mark_app_write_path(&tmp);
-    fs::write(&tmp, contents).map_err(|e| format!("Failed to write '{}': {e}", tmp.display()))?;
+    fs::write(&tmp, bytes).map_err(|e| format!("Failed to write '{}': {e}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|e| {
         let _removed = fs::remove_file(&tmp).is_ok();
         format!("Failed to write '{}': {e}", path.display())
     })
 }
 
-fn records_path(root: &Path, relative: &str) -> PathBuf {
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    write_atomic_bytes(path, contents.as_bytes())
+}
+
+fn records_hash(relative: &str) -> u64 {
     // FNV-1a, like the file history: stable across Rust versions.
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in relative.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
+    hash
+}
+
+fn records_path(root: &Path, relative: &str) -> PathBuf {
     root.join(".llm-wiki")
         .join("changes")
-        .join(format!("{hash:016x}.jsonl"))
+        .join(format!("{:016x}.jsonl", records_hash(relative)))
+}
+
+fn section_owners_path(root: &Path, relative: &str) -> PathBuf {
+    root.join(".llm-wiki")
+        .join("section-owners")
+        .join(format!("{:016x}.json", records_hash(relative)))
+}
+
+fn load_section_hashes(root: &Path, relative: &str) -> BTreeMap<String, String> {
+    fs::read_to_string(section_owners_path(root, relative))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_section_hashes(
+    root: &Path,
+    relative: &str,
+    hashes: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let path = section_owners_path(root, relative);
+    if hashes.is_empty() {
+        if path.exists() {
+            let _removed = fs::remove_file(&path).is_ok();
+        }
+        return Ok(());
+    }
+    let json = serde_json::to_string_pretty(hashes).map_err(|e| e.to_string())?;
+    write_atomic(&path, &format!("{json}\n"))
 }
 
 fn append_record(root: &Path, record: &ChangeRecord) -> Result<(), String> {
@@ -264,6 +308,252 @@ pub async fn get_change_records(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedSection {
+    key: String,
+    owner: String,
+    start: usize,
+    end: usize,
+    block: String,
+    body: String,
+}
+
+fn frontmatter_block(content: &str) -> Option<&str> {
+    let rest = content
+        .strip_prefix("---\n")
+        .or_else(|| content.strip_prefix("---\r\n"))?;
+    let end = rest.find("\n---").or_else(|| rest.find("\r\n---"))?;
+    Some(&rest[..end])
+}
+
+fn protected_from_list(content: &str) -> Vec<String> {
+    let Some(fm) = frontmatter_block(content) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    let mut in_list = false;
+    for raw_line in fm.lines() {
+        let line = raw_line.trim();
+        if in_list {
+            if let Some(item) = line.strip_prefix('-') {
+                let cleaned = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                if !cleaned.is_empty() {
+                    entries.push(cleaned.to_string());
+                }
+                continue;
+            }
+            if !line.is_empty() {
+                in_list = false;
+            }
+        }
+        if let Some(after) = line.strip_prefix("protected_from:") {
+            let value = after.trim();
+            if value.is_empty() {
+                in_list = true;
+            } else if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                for item in inner.split(',') {
+                    let cleaned = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if !cleaned.is_empty() {
+                        entries.push(cleaned.to_string());
+                    }
+                }
+            } else {
+                let cleaned = value.trim_matches(|c| c == '"' || c == '\'');
+                if !cleaned.is_empty() {
+                    entries.push(cleaned.to_string());
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Returns `true` when an existing page forbids edits by `author`.
+/// Human (`user`) and outside-the-app (`external`) edits are never blocked here.
+pub fn is_protected_from(content: &str, author: &str) -> bool {
+    if matches!(author, "user" | "external") {
+        return false;
+    }
+    let has_no_agents = content
+        .match_indices("<!--")
+        .filter_map(|(start, _)| {
+            content[start..]
+                .find("-->")
+                .map(|rel_end| content[start + 4..start + rel_end].trim())
+        })
+        .any(|inner| inner.eq_ignore_ascii_case("llm-wiki:no-agents"));
+    if has_no_agents {
+        return true;
+    }
+    let author_kind = author.split_once(':').map(|(k, _)| k);
+    protected_from_list(content).iter().any(|entry| {
+        entry == "all"
+            || entry == author
+            || entry
+                .strip_suffix(":*")
+                .is_some_and(|kind| author_kind == Some(kind))
+    })
+}
+
+fn is_section_owner(author: &str, owner: &str) -> bool {
+    if owner == "llm-wiki" {
+        author == "ingest"
+    } else {
+        author == format!("plugin:{owner}") || author == format!("librarian:{owner}")
+    }
+}
+
+fn parse_marker_comment(inner: &str) -> Option<(String, String, bool)> {
+    let trimmed = inner.trim();
+    if trimmed.eq_ignore_ascii_case("llm-wiki:recent-start") {
+        return Some(("llm-wiki:recent".to_string(), "llm-wiki".to_string(), true));
+    }
+    if trimmed.eq_ignore_ascii_case("llm-wiki:recent-end") {
+        return Some(("llm-wiki:recent".to_string(), "llm-wiki".to_string(), false));
+    }
+    let (name, edge) = if let Some(n) = trimmed.strip_suffix(":start") {
+        (n.trim(), true)
+    } else if let Some(n) = trimmed.strip_suffix(":end") {
+        (n.trim(), false)
+    } else {
+        return None;
+    };
+    let (owner, section) = name.split_once(':')?;
+    if owner.is_empty()
+        || section.is_empty()
+        || owner.chars().any(char::is_whitespace)
+        || section.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some((format!("{owner}:{section}"), owner.to_string(), edge))
+}
+
+fn find_owned_sections(content: &str) -> Vec<OwnedSection> {
+    struct CommentSpan {
+        start: usize,
+        end: usize,
+        inner: String,
+    }
+    let mut comments = Vec::new();
+    let mut cursor = 0;
+    while let Some(rel_start) = content[cursor..].find("<!--") {
+        let start = cursor + rel_start;
+        let Some(rel_end) = content[start + 4..].find("-->") else {
+            break;
+        };
+        let end = start + 4 + rel_end + 3;
+        comments.push(CommentSpan {
+            start,
+            end,
+            inner: content[start + 4..start + 4 + rel_end].to_string(),
+        });
+        cursor = end;
+    }
+
+    let mut sections = Vec::new();
+    let mut i = 0;
+    while i < comments.len() {
+        let c = &comments[i];
+        if c.inner
+            .trim()
+            .eq_ignore_ascii_case("llm-wiki:embedded-images")
+        {
+            let block_end = content.len();
+            sections.push(OwnedSection {
+                key: "llm-wiki:embedded-images".to_string(),
+                owner: "llm-wiki".to_string(),
+                start: c.start,
+                end: block_end,
+                block: content[c.start..block_end].to_string(),
+                body: content[c.end..block_end].to_string(),
+            });
+            break;
+        }
+        if let Some((key, owner, true)) = parse_marker_comment(&c.inner) {
+            if let Some(end_idx) = comments[i + 1..].iter().position(|other| {
+                parse_marker_comment(&other.inner)
+                    .is_some_and(|(other_key, _, is_start)| !is_start && other_key == key)
+            }) {
+                let end_comment = &comments[i + 1 + end_idx];
+                sections.push(OwnedSection {
+                    key,
+                    owner,
+                    start: c.start,
+                    end: end_comment.end,
+                    block: content[c.start..end_comment.end].to_string(),
+                    body: content[c.end..end_comment.start].to_string(),
+                });
+                i += 1 + end_idx + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    sections
+}
+
+fn replace_or_append_section(content: &str, existing: &OwnedSection) -> String {
+    if let Some(target) = find_owned_sections(content)
+        .into_iter()
+        .find(|s| s.key == existing.key)
+    {
+        let mut out = String::with_capacity(content.len() + existing.block.len());
+        out.push_str(&content[..target.start]);
+        out.push_str(&existing.block);
+        out.push_str(&content[target.end..]);
+        return out;
+    }
+    let had_trailing_newline = content.ends_with('\n');
+    let trimmed = content.trim_end_matches(['\r', '\n']);
+    let mut out = if trimmed.is_empty() {
+        existing.block.clone()
+    } else {
+        format!("{trimmed}\n\n{}", existing.block)
+    };
+    if had_trailing_newline && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn protect_owned_sections(
+    existing_text: &str,
+    mut new_content: String,
+    author: &str,
+    stored_hashes: &BTreeMap<String, String>,
+) -> (String, BTreeMap<String, String>) {
+    let mut updated_hashes = stored_hashes.clone();
+    if matches!(author, "user" | "external") {
+        return (new_content, updated_hashes);
+    }
+
+    let existing_sections = find_owned_sections(existing_text);
+    let mut overridden_keys = Vec::new();
+
+    for sec in &existing_sections {
+        if !is_section_owner(author, &sec.owner) {
+            if !new_content.contains(&sec.block) {
+                new_content = replace_or_append_section(&new_content, sec);
+            }
+        } else if let Some(last_owner_hash) = stored_hashes.get(&sec.key) {
+            // User (or an external program) edited this owned section since the owner last wrote it:
+            // keep the user's version instead of overwriting it.
+            if &version_of(&sec.body) != last_owner_hash && !new_content.contains(&sec.block) {
+                new_content = replace_or_append_section(&new_content, sec);
+                overridden_keys.push(sec.key.clone());
+            }
+        }
+    }
+
+    for sec in find_owned_sections(&new_content) {
+        if is_section_owner(author, &sec.owner) && !overridden_keys.contains(&sec.key) {
+            updated_hashes.insert(sec.key, version_of(&sec.body));
+        }
+    }
+    (new_content, updated_hashes)
+}
+
 /// Applies one change to project content. Paths outside project content (or outside a project)
 /// are written as before, without a version check or a change record.
 pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
@@ -296,8 +586,44 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
     if conflict {
         return Ok(WriteOutcome::Conflict { current });
     }
-    let new_version = match &request.change {
+
+    let existing_text = if gated && current.is_some() {
+        fs::read_to_string(path).ok()
+    } else {
+        None
+    };
+
+    if let (Some(existing), Some(rel)) = (&existing_text, &relative) {
+        if is_protected_from(existing, &request.author) {
+            return Err(format!(
+                "'{rel}' is protected from automated edits by \"{}\"",
+                request.author
+            ));
+        }
+    }
+
+    let mut next_hashes: Option<BTreeMap<String, String>> = None;
+    let change = match request.change {
+        Change::Content(content) => {
+            if let (Some(root), Some(rel), true) = (&root, &relative, gated) {
+                let stored = load_section_hashes(root, rel);
+                let existing = existing_text.as_deref().unwrap_or("");
+                let (protected, updated) =
+                    protect_owned_sections(existing, content, &request.author, &stored);
+                if updated != stored {
+                    next_hashes = Some(updated);
+                }
+                Change::Content(protected)
+            } else {
+                Change::Content(content)
+            }
+        }
+        other => other,
+    };
+
+    let new_version = match &change {
         Change::Content(content) => Some(version_of(content)),
+        Change::Bytes(bytes) => Some(version_of_bytes(bytes)),
         Change::Delete => None,
     };
     if new_version == current {
@@ -308,9 +634,18 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
     if current.is_some() {
         file_history::record_file_version(path, "baseline", &format!("before.{}", request.tool));
     }
-    let action = match (&request.change, &current) {
+    let action = match (&change, &current) {
         (Change::Content(content), _) => {
             write_atomic(path, content)?;
+            file_history::record_file_version(path, &request.author, &request.tool);
+            if current.is_some() {
+                "update"
+            } else {
+                "create"
+            }
+        }
+        (Change::Bytes(bytes), _) => {
+            write_atomic_bytes(path, bytes)?;
             file_history::record_file_version(path, &request.author, &request.tool);
             if current.is_some() {
                 "update"
@@ -327,6 +662,11 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
     file_sync::mark_app_write_path(path);
 
     if let (Some(root), Some(relative), true) = (&root, &relative, gated) {
+        if let Some(hashes) = next_hashes {
+            if let Err(e) = save_section_hashes(root, relative, &hashes) {
+                eprintln!("[write-gate] could not save section hashes of {relative}: {e}");
+            }
+        }
         let record = ChangeRecord {
             time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             path: relative.clone(),
@@ -607,5 +947,146 @@ mod tests {
         ))
         .is_ok());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn protects_owned_sections_and_legacy_markers_from_other_authors() {
+        let dir = project();
+        let page = dir.path().join("wiki/person.md");
+        let initial = "\
+# Jan Jansen
+
+<!-- people-linker:aliases:start -->
+Also known as: J. Jansen
+<!-- people-linker:aliases:end -->
+
+<!-- llm-wiki:recent-start -->
+- 2026-12-01
+<!-- llm-wiki:recent-end -->
+
+<!-- llm-wiki:embedded-images -->
+![photo](img.png)
+";
+        write(request(
+            page.clone(),
+            initial,
+            BaseVersion::Any,
+            "plugin:people-linker",
+            Some("Add alias section"),
+        ))
+        .unwrap();
+
+        // A non-owner (link enrichment) tries to rewrite the page and drops all marked sections.
+        write(request(
+            page.clone(),
+            "# Jan Jansen\n\nUpdated intro.\n",
+            BaseVersion::Any,
+            "maintenance:link-enrichment",
+            Some("Added links"),
+        ))
+        .unwrap();
+        let after = fs::read_to_string(&page).unwrap();
+        assert!(after.contains("Updated intro."));
+        assert!(after.contains("Also known as: J. Jansen"));
+        assert!(after.contains("<!-- llm-wiki:recent-start -->"));
+        assert!(after.contains("![photo](img.png)"));
+    }
+
+    #[test]
+    fn keeps_user_overrides_on_owned_sections_when_the_owner_writes_again() {
+        let dir = project();
+        let page = dir.path().join("wiki/person.md");
+        let owner_v1 = "# Jan\n\n<!-- people-linker:aliases:start -->\nJ. Jansen\n<!-- people-linker:aliases:end -->\n";
+        write(request(
+            page.clone(),
+            owner_v1,
+            BaseVersion::Any,
+            "plugin:people-linker",
+            Some("Add aliases"),
+        ))
+        .unwrap();
+
+        // The user edits the owned section.
+        let user_edit = "# Jan\n\n<!-- people-linker:aliases:start -->\nJan J.\n<!-- people-linker:aliases:end -->\n";
+        write(request(
+            page.clone(),
+            user_edit,
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+
+        // The owner tries to overwrite it; the user's edit must win.
+        let owner_v2 = "# Jan\n\n<!-- people-linker:aliases:start -->\nJ. Jansen, Johnny\n<!-- people-linker:aliases:end -->\n";
+        write(request(
+            page.clone(),
+            owner_v2,
+            BaseVersion::Any,
+            "plugin:people-linker",
+            Some("Refresh aliases"),
+        ))
+        .unwrap();
+        let after = fs::read_to_string(&page).unwrap();
+        assert!(after.contains("Jan J."));
+        assert!(!after.contains("Johnny"));
+    }
+
+    #[test]
+    fn blocks_automated_writes_to_no_agents_and_protected_from_pages() {
+        let dir = project();
+        let page = dir.path().join("wiki/pinned.md");
+        write(request(
+            page.clone(),
+            "# Pinned\n\n<!-- llm-wiki:no-agents -->\n",
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+
+        let err = write(request(
+            page.clone(),
+            "# Changed\n",
+            BaseVersion::Any,
+            "ingest",
+            Some("Merge"),
+        ))
+        .unwrap_err();
+        assert!(err.contains("protected from automated edits"));
+        assert!(write(request(
+            page.clone(),
+            "# Edited by user\n",
+            BaseVersion::Any,
+            "user",
+            None
+        ))
+        .is_ok());
+
+        let fm_page = dir.path().join("wiki/fm.md");
+        write(request(
+            fm_page.clone(),
+            "---\nprotected_from: [plugin:compressor, ingest]\n---\n# Keep\n",
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+        assert!(write(request(
+            fm_page.clone(),
+            "# Overwrite\n",
+            BaseVersion::Any,
+            "plugin:compressor",
+            Some("Compress"),
+        ))
+        .is_err());
+        assert!(write(request(
+            fm_page,
+            "---\nprotected_from: [plugin:compressor, ingest]\n---\n# Keep\n\nLink added.\n",
+            BaseVersion::Any,
+            "maintenance:link-enrichment",
+            Some("Add link"),
+        ))
+        .is_ok());
     }
 }

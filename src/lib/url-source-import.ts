@@ -1,4 +1,5 @@
 import { writeFile } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import type { LlmConfig, SourceWatchConfig } from "@/stores/wiki-store"
 import type { WikiProject } from "@/types/wiki"
 import { getHttpFetch } from "@/lib/tauri-fetch"
@@ -188,7 +189,10 @@ export async function importSourceUrls(
       const body = new TextDecoder().decode(bytes)
       const fileName = urlSourceFileName(url, contentType, body)
       const path = await getUniqueDestPath(sourceRoot, fileName)
-      await writeFile(path, attachSourceUrl(url, contentType, body))
+      await withWriteAuthor(
+        { author: "plugin:url-import", reason: `Imported web page from ${url}` },
+        () => writeFile(path, attachSourceUrl(url, contentType, body)),
+      )
       importedPaths.push(path)
       results.push({ url, path })
     } catch (error) {

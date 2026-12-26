@@ -116,9 +116,10 @@ pub async fn host_invoke<R: Runtime>(
             )
             .await,
         ),
-        "write_file_base64" => {
-            to_json(fs::write_file_base64(arg(a, "path")?, arg(a, "base64")?).await)
-        }
+        "write_file_base64" => to_json(
+            fs::write_file_base64(arg(a, "path")?, arg(a, "base64")?, Some(worker_author(a)?))
+                .await,
+        ),
         "read_file_as_base64" => to_json(fs::read_file_as_base64(arg(a, "path")?).await),
         "list_directory" => to_json(
             fs::list_directory(
@@ -128,7 +129,14 @@ pub async fn host_invoke<R: Runtime>(
             )
             .await,
         ),
-        "copy_file" => to_json(fs::copy_file(arg(a, "source")?, arg(a, "destination")?).await),
+        "copy_file" => to_json(
+            fs::copy_file(
+                arg(a, "source")?,
+                arg(a, "destination")?,
+                Some(worker_author(a)?),
+            )
+            .await,
+        ),
         "copy_directory" => {
             to_json(fs::copy_directory(arg(a, "source")?, arg(a, "destination")?).await)
         }

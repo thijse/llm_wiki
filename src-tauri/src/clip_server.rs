@@ -646,7 +646,17 @@ fn handle_clip(body: &str) -> String {
         content,
     );
 
-    if let Err(e) = std::fs::write(&file_path, &markdown) {
+    let write_result = crate::write_gate::write(crate::write_gate::WriteRequest {
+        path: std::path::PathBuf::from(&file_path),
+        change: crate::write_gate::Change::Content(markdown),
+        base: crate::write_gate::BaseVersion::New,
+        author: "plugin:web-clipper".to_string(),
+        reason: Some(format!("Saved web clip from {url}")),
+        evidence: Vec::new(),
+        run: None,
+        tool: "clip_server.save_clip".to_string(),
+    });
+    if let Err(e) = write_result {
         return format!(r#"{{"ok":false,"error":"Failed to write file: {}"}}"#, e);
     }
 

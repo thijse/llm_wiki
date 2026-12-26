@@ -1,3 +1,5 @@
+import { stripOwnedSectionMarkers } from "./owned-sections"
+
 /**
  * Clean up an LLM-generated wiki page body before it hits disk.
  *
@@ -88,6 +90,9 @@ export function sanitizeIngestedFileContent(content: string): string {
   // (4) Normalize recurring malformed body links emitted by generation and
   // synthesis models. Frontmatter and code examples remain byte-identical.
   cleaned = normalizeMalformedWikilinks(cleaned)
+
+  // (5) Remove owned-section or no-agents markers copied from a source document.
+  cleaned = stripOwnedSectionMarkers(cleaned)
 
   return cleaned
 }

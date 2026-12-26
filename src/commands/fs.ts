@@ -27,7 +27,7 @@ export async function writeFile(path: string, contents: string): Promise<void> {
 
 export async function writeFileBase64(path: string, base64: string): Promise<void> {
   assertAbsoluteFsPath("writeFileBase64", path)
-  return invoke<void>("write_file_base64", { path, base64 })
+  return invoke<void>("write_file_base64", { path, base64, who: currentWriteAuthor() })
 }
 
 export async function writeFileAtomic(path: string, contents: string): Promise<void> {
@@ -96,7 +96,7 @@ export async function copyFile(
   source: string,
   destination: string
 ): Promise<void> {
-  return invoke("copy_file", { source, destination })
+  return invoke("copy_file", { source, destination, who: currentWriteAuthor() })
 }
 
 export async function copyDirectory(

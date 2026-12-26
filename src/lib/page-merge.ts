@@ -24,6 +24,7 @@
  * an optional backup of the existing content for user recovery.
  */
 import { parseFrontmatter } from "./frontmatter"
+import { extractOwnedSections, restoreOwnedSections } from "./owned-sections"
 import { mergeArrayFieldsIntoContent } from "./sources-merge"
 import { normalizeMalformedWikilinks } from "./ingest-sanitize"
 
@@ -118,6 +119,11 @@ export async function mergePageContent(
   // skip the LLM.
   const oldParsed = parseFrontmatter(existingContent)
   const arrayMergedParsed = parseFrontmatter(arrayMerged)
+  const { stripped: existingForMerge, sections: ownedSections } =
+    extractOwnedSections(existingContent)
+  const restore = (text: string) =>
+    normalizeMalformedWikilinks(restoreOwnedSections(text, ownedSections))
+
   if (opts.replaceExistingBody) {
     await tryBackup(opts, existingContent)
     let replacement = arrayMerged
@@ -127,14 +133,14 @@ export async function mergePageContent(
         replacement = setFrontmatterScalar(replacement, field, existingValue)
       }
     }
-    return normalizeMalformedWikilinks(setFrontmatterScalar(
+    return restore(setFrontmatterScalar(
       replacement,
       "updated",
       (opts.today ?? defaultToday)(),
     ))
   }
   if (oldParsed.body.trim() === arrayMergedParsed.body.trim()) {
-    return normalizeMalformedWikilinks(arrayMerged)
+    return restore(arrayMerged)
   }
 
   // Step 2 — ask the merger to produce a unified body. Failures fall
@@ -142,7 +148,7 @@ export async function mergePageContent(
   let llmOutput: string
   try {
     llmOutput = await merger(
-      existingContent,
+      existingForMerge,
       arrayMerged,
       opts.sourceFileName,
       opts.signal,
@@ -152,7 +158,7 @@ export async function mergePageContent(
       `[page-merge] LLM merge failed for ${opts.pagePath}, falling back to incoming + array-field union: ${err instanceof Error ? err.message : err}`,
     )
     await tryBackup(opts, existingContent)
-    return normalizeMalformedWikilinks(arrayMerged)
+    return restore(arrayMerged)
   }
 
   // Sanity 1: LLM output must parse as a frontmatter-bearing wiki
@@ -163,7 +169,7 @@ export async function mergePageContent(
       `[page-merge] LLM output for ${opts.pagePath} has no frontmatter — rejecting, falling back`,
     )
     await tryBackup(opts, existingContent)
-    return normalizeMalformedWikilinks(arrayMerged)
+    return restore(arrayMerged)
   }
 
   // Sanity 2: body length. Reject obvious truncation / lazy summary.
@@ -176,7 +182,7 @@ export async function mergePageContent(
       `[page-merge] LLM merge for ${opts.pagePath} produced body ${llmBodyLen} chars, below threshold ${minThreshold.toFixed(0)} (max input was ${Math.max(oldBodyLen, newBodyLen)}) — rejecting, falling back`,
     )
     await tryBackup(opts, existingContent)
-    return normalizeMalformedWikilinks(arrayMerged)
+    return restore(arrayMerged)
   }
 
   llmOutput = removeIntroducedReservedExampleUrls(
@@ -205,9 +211,9 @@ export async function mergePageContent(
   const todayFn = opts.today ?? defaultToday
   final = setFrontmatterScalar(final, "updated", todayFn())
 
-  return normalizeMalformedWikilinks(
+  return restore(
     stripBodyWikilinkPathPrefixes(
-      stripMergeScaffolding(final, [existingContent, arrayMerged]),
+      stripMergeScaffolding(final, [existingForMerge, arrayMerged]),
     ),
   )
 }

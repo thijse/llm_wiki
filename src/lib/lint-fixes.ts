@@ -1,4 +1,5 @@
 import { createDirectory, fileExists, writeFile } from "@/commands/fs"
+import { withWriteAuthor } from "@/commands/write-context"
 import { getFileName, normalizePath } from "@/lib/path-utils"
 import { makeQuerySlug } from "@/lib/wiki-filename"
 import { inferWikiTypeFromPath } from "@/lib/wiki-page-types"
@@ -97,6 +98,9 @@ export async function ensureBrokenLinkStub(
     "Created by Wiki Lint as a placeholder for a missing wikilink target.",
     "",
   ].join("\n")
-  await writeFile(fullPath, content)
+  await withWriteAuthor(
+    { author: "maintenance:lint-fix", reason: `Created stub page for missing link [[${brokenTarget}]]` },
+    () => writeFile(fullPath, content),
+  )
   return { fullPath, relativePath, created: true }
 }

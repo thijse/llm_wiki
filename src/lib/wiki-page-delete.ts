@@ -20,6 +20,7 @@
  * next file in a batch, or surface to the user via toast).
  */
 import { deleteFile, listDirectory, readFile, writeFile } from "@/commands/fs"
+import { currentWriteAuthor, withWriteAuthor } from "@/commands/write-context"
 import { getFileStem, normalizePath } from "@/lib/path-utils"
 import { removePageEmbedding, wikiPageIdFromPath } from "@/lib/embedding"
 import {
@@ -70,7 +71,11 @@ export async function cascadeDeleteWikiPage(
   projectPath: string,
   pagePath: string,
 ): Promise<void> {
-  await deleteFile(pagePath)
+  const author = currentWriteAuthor() ?? {
+    author: "maintenance:page-delete",
+    reason: `Removed deleted wiki page ${pagePath}`,
+  }
+  await withWriteAuthor(author, () => deleteFile(pagePath))
   const slug = getFileStem(pagePath)
   const pageId = wikiPageIdFromPath(projectPath, pagePath)
   if (pageId.length > 0) {
@@ -245,7 +250,11 @@ export async function cascadeDeleteWikiPagesWithRefs(
 
     if (updated !== content) {
       try {
-        await writeFile(file.path, updated)
+        const author = currentWriteAuthor() ?? {
+          author: "maintenance:page-delete",
+          reason: "Removed links to deleted wiki pages",
+        }
+        await withWriteAuthor(author, () => writeFile(file.path, updated))
         result.rewrittenFiles++
       } catch (err) {
         console.warn(`[wiki-delete] failed to rewrite ${file.path}:`, err)
