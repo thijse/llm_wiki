@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "maxPages": {
+      "type": "integer",
+      "title": "Maximum pages per run",
+      "description": "Caps how many changed pages are checked in one run.",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 200
+    },
+    "publication": {
+      "type": "string",
+      "title": "Publication mode",
+      "description": "Choose 'propose' to send links to Review, or 'apply' to write an owned Related Connections section.",
+      "enum": ["propose", "apply"],
+      "default": "propose"
+    },
+    "modelRole": {
+      "type": "string",
+      "format": "model-role",
+      "title": "Model role",
+      "default": "light"
+    }
+  },
+  "required": ["maxPages", "publication"]
+}

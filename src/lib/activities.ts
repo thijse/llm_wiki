@@ -12,6 +12,7 @@ export type ActivityId =
   | "duplicate-scan"
   | "list-builder"
   | "source-list-linker"
+  | "people-name-resolver"
 
 /** In the order the page shows them. */
 export const ACTIVITY_IDS: ActivityId[] = [
@@ -21,6 +22,7 @@ export const ACTIVITY_IDS: ActivityId[] = [
   "duplicate-scan",
   "list-builder",
   "source-list-linker",
+  "people-name-resolver",
 ]
 
 /** The parts of the ingest queue's summary the ingest card uses. */

@@ -1,9 +1,10 @@
 import { runListBuilder } from "@/lib/list-builder"
+import { runPeopleNameResolver } from "@/lib/people-name-resolver"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
 
-export type LibrarianId = "list-builder" | "source-list-linker" | "all"
+export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
 
 let activeController: AbortController | null = null
 
@@ -18,6 +19,7 @@ export async function runLibrarians(
 ): Promise<{
   listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
   sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
+  peopleNameResolver?: Awaited<ReturnType<typeof runPeopleNameResolver>>
 }> {
   if (activeController) {
     throw new Error("A librarian run is already in progress")
@@ -28,12 +30,16 @@ export async function runLibrarians(
     const out: {
       listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
       sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
+      peopleNameResolver?: Awaited<ReturnType<typeof runPeopleNameResolver>>
     } = {}
     if (id === "list-builder" || id === "all") {
       out.listBuilder = await runListBuilder(projectPath, { signal: controller.signal, trigger })
     }
     if (id === "source-list-linker" || id === "all") {
       out.sourceListLinker = await runSourceListLinker(projectPath, { signal: controller.signal, trigger })
+    }
+    if (id === "people-name-resolver" || id === "all") {
+      out.peopleNameResolver = await runPeopleNameResolver(projectPath, { signal: controller.signal, trigger })
     }
     return out
   } finally {
@@ -45,7 +51,12 @@ export async function runLibrarians(
 export function registerLibrarianService(peer: RpcPeer): void {
   peer.handle("librarians.run", (params) => {
     const rawId = isRecord(params) && typeof params.id === "string" ? params.id : "all"
-    const id: LibrarianId = rawId === "list-builder" || rawId === "source-list-linker" ? rawId : "all"
+    const id: LibrarianId =
+      rawId === "list-builder" ||
+      rawId === "source-list-linker" ||
+      rawId === "people-name-resolver"
+        ? rawId
+        : "all"
     const trigger = isRecord(params) && typeof params.trigger === "string" ? params.trigger : undefined
     return runLibrarians(stringParam(params, "projectPath"), id, trigger)
   })

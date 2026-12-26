@@ -1,0 +1,46 @@
+{
+  "manifestVersion": 1,
+  "id": "folder-importer",
+  "name": "Folder Source Importer",
+  "version": "0.1.0",
+  "description": "Imports Markdown and text files from an external folder using stable IDs, checkpoints, and deletion safety.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs",
+    "nodeVersion": ">=22.0.0"
+  },
+  "healthCheck": true,
+  "resources": ["folder-importer:{{project}}"],
+  "capabilities": [
+    "sources.submit",
+    "sources.status",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Import folder",
+      "description": "Scan the configured folder and submit new or changed files.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview folder scan",
+      "description": "Count matching files without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "sourceFolder": "",
+      "extensions": ".md, .txt",
+      "dataClass": "internal",
+      "confirmLargeDelete": false
+    }
+  }
+}

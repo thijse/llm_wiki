@@ -1213,6 +1213,10 @@
       "source-list-linker": {
         "name": "Source-list linker",
         "description": "Adds and updates a sorted list of related sources on person, concept, and project pages."
+      },
+      "people-name-resolver": {
+        "name": "People-name resolver",
+        "description": "Links full names, initials, email addresses, and partial names to the right person pages."
       }
     }
   },

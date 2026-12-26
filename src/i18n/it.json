@@ -1213,6 +1213,10 @@
       "source-list-linker": {
         "name": "Collegamento elenchi fonti",
         "description": "Aggiunge e aggiorna un elenco ordinato per data delle fonti correlate nelle pagine di persone, concetti e progetti."
+      },
+      "people-name-resolver": {
+        "name": "Risoluzione nomi persone",
+        "description": "Collega nomi completi, iniziali, indirizzi email e nomi parziali alle pagine corrette delle persone."
       }
     }
   },

@@ -1213,6 +1213,10 @@
       "source-list-linker": {
         "name": "来源列表链接器",
         "description": "在人物、概念和项目页面上添加并维护按日期排序的相关来源列表。"
+      },
+      "people-name-resolver": {
+        "name": "人名解析器",
+        "description": "将全名、缩写、电子邮箱和简称链接到对应的人物页面。"
       }
     }
   },

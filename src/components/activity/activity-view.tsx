@@ -324,7 +324,7 @@ export function ActivityView() {
       .then(({ runLintPass }) => runLintPass(project.path))
       .catch((err: unknown) => console.error("[Activity] Lint failed:", err))
   }
-  const runBuiltInLibrarian = (id: "list-builder" | "source-list-linker") => () => {
+  const runBuiltInLibrarian = (id: "list-builder" | "source-list-linker" | "people-name-resolver") => () => {
     import("@/lib/librarian-client")
       .then(({ runLibrarian }) => runLibrarian(project.path, id, "manual"))
       .catch((err: unknown) => console.error(`[Activity] Librarian ${id} failed:`, err))
@@ -404,6 +404,9 @@ export function ActivityView() {
     },
     "source-list-linker": {
       onRunNow: runBuiltInLibrarian("source-list-linker"),
+    },
+    "people-name-resolver": {
+      onRunNow: runBuiltInLibrarian("people-name-resolver"),
     },
   }
 

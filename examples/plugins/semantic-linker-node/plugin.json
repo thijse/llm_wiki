@@ -1,0 +1,58 @@
+{
+  "manifestVersion": 1,
+  "id": "semantic-linker",
+  "name": "Semantic Linker",
+  "version": "0.1.0",
+  "description": "Finds meaningful connections between pages that share no obvious identifiers, using search and AI.",
+  "protocolVersion": 1,
+  "kinds": ["librarian"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs",
+    "nodeVersion": ">=22.0.0"
+  },
+  "resources": ["semantic-linker:{{project}}"],
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "wiki.search",
+    "wiki.graph",
+    "models.generate",
+    "changes.submit",
+    "changes.propose",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Find semantic connections",
+      "description": "Analyze changed wiki pages and propose or add meaningful connections.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview scope",
+      "description": "Show how many changed pages would be analyzed.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "maxPages": 15,
+      "publication": "propose",
+      "modelRole": "light"
+    }
+  },
+  "prompts": [
+    {
+      "id": "linker",
+      "title": "Connection finder prompt",
+      "file": "prompts/linker.md",
+      "role": "light",
+      "description": "Instructions sent to the AI model when evaluating candidate connections."
+    }
+  ]
+}
