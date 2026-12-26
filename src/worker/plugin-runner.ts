@@ -2,10 +2,22 @@ import { spawn, type ChildProcessByStdio } from "node:child_process"
 import { createHash } from "node:crypto"
 import * as path from "node:path"
 import type { Readable, Writable } from "node:stream"
-import { createDirectory, deleteFile, listDirectory, readFile, writeFile } from "@/commands/fs"
+import { listDirectory, readFile } from "@/commands/fs"
 import { invoke } from "@/commands/host"
-import { withWriteAuthor } from "@/commands/write-context"
+import { submitChangeset, type ChangeMode, type SubmittedChange } from "@/lib/change-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
+import {
+  generateWithModelRole,
+  getWikiPageGraph,
+  getWikiReadiness,
+  type DataClass,
+  type ModelRole,
+} from "@/lib/platform-services"
+import {
+  getSourceSubmissionStatus,
+  submitSourceBatch,
+  type SourceSubmissionRecord,
+} from "@/lib/source-submission"
 import {
   assertSafePackageRelPath,
   checkNodeVersionRequirement,
@@ -457,13 +469,58 @@ export class PluginRunner {
         peer.handle("wiki.search", async (params) => {
           requireCapability(summary.manifest, "wiki.search")
           const query = stringParam(params, "query")
-          const topK = isRecord(params) && typeof params.topK === "number" ? params.topK : 20
-          const includeContent = isRecord(params) && params.includeContent === true
+          const p = isRecord(params) ? params : {}
+          const topK = typeof p.topK === "number" ? p.topK : 20
+          const includeContent = p.includeContent === true
+          const searchOptions = {
+            method: typeof p.method === "string" ? p.method : undefined,
+            types: Array.isArray(p.types) ? p.types.filter((x): x is string => typeof x === "string") : [],
+            folders: Array.isArray(p.folders) ? p.folders.filter((x): x is string => typeof x === "string") : [],
+            dateFrom: typeof p.dateFrom === "string" ? p.dateFrom : undefined,
+            dateTo: typeof p.dateTo === "string" ? p.dateTo : undefined,
+          }
           return invoke("search_project", {
             projectPath,
             query,
             topK,
             includeContent,
+            options: searchOptions,
+          })
+        })
+
+        peer.handle("wiki.graph", async (params) => {
+          requireCapability(summary.manifest, "wiki.graph", "wiki.read")
+          const rel = assertSafeProjectRelPath(stringParam(params, "path"))
+          return getWikiPageGraph(projectPath, rel)
+        })
+
+        peer.handle("wiki.readiness", async (params) => {
+          requireCapability(summary.manifest, "wiki.readiness", "wiki.read")
+          const rawPaths = isRecord(params) && Array.isArray(params.paths)
+            ? params.paths.filter((x): x is string => typeof x === "string")
+            : []
+          const cleanPaths = rawPaths.map((rp) => assertSafeProjectRelPath(rp))
+          return getWikiReadiness(projectPath, cleanPaths)
+        })
+
+        peer.handle("models.generate", async (params) => {
+          requireCapability(summary.manifest, "models.generate")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          const userPrompt = stringParam(params, "userPrompt")
+          const role: ModelRole = p.role === "heavy" || p.role === "vision" ? p.role : "light"
+          const dataClass: DataClass =
+            p.dataClass === "restricted" || p.dataClass === "public" ? p.dataClass : "internal"
+          return generateWithModelRole({
+            projectPath,
+            role,
+            systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : undefined,
+            userPrompt,
+            dataClass,
+            maxTokens: typeof p.maxTokens === "number" ? p.maxTokens : undefined,
+            signal: abortController.signal,
           })
         })
 
@@ -493,59 +550,133 @@ export class PluginRunner {
           if (!isRecord(params) || !Array.isArray(params.changes)) {
             throw new RpcError(RpcErrorCode.InvalidRequest, 'changes.submit requires a "changes" array')
           }
-          const results: Array<{ path: string; outcome: string }> = []
-          for (const item of params.changes) {
+          const hasOnlyPropose =
+            !hasCapability(summary.manifest, "changes.submit") &&
+            hasCapability(summary.manifest, "changes.propose")
+          const rawDefaultMode = params.defaultMode
+          const defaultMode: ChangeMode = hasOnlyPropose
+            ? "propose"
+            : rawDefaultMode === "propose" || rawDefaultMode === "discussion"
+              ? rawDefaultMode
+              : "apply"
+
+          const parsedChanges: SubmittedChange[] = params.changes.map((item) => {
             if (!isRecord(item) || typeof item.path !== "string") {
               throw new RpcError(RpcErrorCode.InvalidRequest, "Each change must include a path")
             }
             const rel = assertSafeProjectRelPath(item.path)
-            if (!rel.startsWith("wiki/")) {
-              throw new RpcError(RpcErrorCode.InvalidRequest, `Plugins may only edit pages under wiki/ (got "${rel}")`)
-            }
             const reason = typeof item.reason === "string" ? item.reason.trim() : ""
             if (!reason) {
               throw new RpcError(RpcErrorCode.InvalidRequest, `Change to "${rel}" requires a non-empty reason`)
             }
-            const action = item.action === "delete" ? "delete" : "write"
-            const evidence = Array.isArray(item.evidence)
-              ? item.evidence.filter((e): e is string => typeof e === "string")
-              : undefined
-            const baseVersion = typeof item.baseVersion === "string" ? item.baseVersion : undefined
-
-            if (dryRun) {
-              previewedChanges += 1
-              runs().log(run, `Preview: would ${action} ${rel} — ${reason}`, {
-                refs: [{ kind: "page", path: rel }],
-              })
-              results.push({ path: rel, outcome: "preview" })
-              continue
-            }
-
-            const fullPath = `${projectPath}/${rel}`
-            const who = {
-              author: `plugin:${summary.manifest.id}`,
+            const itemMode: ChangeMode | undefined = hasOnlyPropose
+              ? (item.mode === "discussion" ? "discussion" : "propose")
+              : item.mode === "propose" || item.mode === "discussion" || item.mode === "apply"
+                ? item.mode
+                : undefined
+            return {
+              path: rel,
+              action: item.action === "delete" ? "delete" : "write",
+              mode: itemMode,
+              section: typeof item.section === "string" ? item.section : undefined,
+              content: typeof item.content === "string" ? item.content : undefined,
+              baseVersion: typeof item.baseVersion === "string" ? item.baseVersion : undefined,
               reason,
-              evidence,
-              run,
-              baseVersion,
+              evidence: Array.isArray(item.evidence)
+                ? item.evidence.filter((e): e is string => typeof e === "string")
+                : undefined,
             }
-            if (action === "delete") {
-              await withWriteAuthor(who, () => deleteFile(fullPath))
-            } else {
-              if (typeof item.content !== "string") {
-                throw new RpcError(RpcErrorCode.InvalidRequest, `Write to "${rel}" requires string content`)
-              }
-              const dir = fullPath.split("/").slice(0, -1).join("/")
-              await createDirectory(dir)
-              await withWriteAuthor(who, () => writeFile(fullPath, String(item.content)))
+          })
+
+          const results = await submitChangeset({
+            projectPath,
+            author: `plugin:${summary.manifest.id}`,
+            runId: run,
+            dryRun,
+            defaultMode,
+            changes: parsedChanges,
+          })
+
+          for (const rec of results) {
+            if (rec.outcome === "preview") {
+              previewedChanges += 1
+              runs().log(run, `Preview: would change ${rec.path}`, {
+                refs: [{ kind: "page", path: rec.path }],
+              })
+            } else if (rec.outcome === "written") {
+              pagesChanged += 1
+              runs().log(run, `Updated ${rec.path}`, {
+                refs: [{ kind: "page", path: rec.path }],
+              })
+            } else if (rec.outcome === "proposed" || rec.outcome === "discussion") {
+              runs().log(run, `${rec.outcome === "discussion" ? "Discussion" : "Proposal"} queued for ${rec.path}`, {
+                refs: [{ kind: "page", path: rec.path }],
+              })
             }
-            pagesChanged += 1
-            runs().log(run, `${action === "delete" ? "Deleted" : "Updated"} ${rel}: ${reason}`, {
-              refs: [{ kind: "page", path: rel }],
-            })
-            results.push({ path: rel, outcome: "written" })
           }
           return { results }
+        })
+
+        peer.handle("sources.submit", async (params) => {
+          requireCapability(summary.manifest, "sources.submit")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          if (!Array.isArray(p.records)) {
+            throw new RpcError(RpcErrorCode.InvalidRequest, 'sources.submit requires a "records" array')
+          }
+          const records: SourceSubmissionRecord[] = p.records.map((item, idx) => {
+            if (!isRecord(item) || typeof item.id !== "string" || typeof item.title !== "string" || typeof item.content !== "string") {
+              throw new RpcError(RpcErrorCode.InvalidRequest, `sources.submit record[${idx}] requires id, title, and content`)
+            }
+            const dc: DataClass | undefined =
+              item.dataClass === "public" || item.dataClass === "internal" || item.dataClass === "restricted"
+                ? item.dataClass
+                : undefined
+            return {
+              id: item.id,
+              title: item.title,
+              content: item.content,
+              date: typeof item.date === "string" ? item.date : undefined,
+              relativePath: typeof item.relativePath === "string" ? item.relativePath : undefined,
+              dataClass: dc,
+              tags: Array.isArray(item.tags) ? item.tags.filter((x): x is string => typeof x === "string") : undefined,
+              people: Array.isArray(item.people) ? item.people.filter((x): x is string => typeof x === "string") : undefined,
+              projects: Array.isArray(item.projects) ? item.projects.filter((x): x is string => typeof x === "string") : undefined,
+            }
+          })
+          if (dryRun) {
+            previewedChanges += records.length
+            return {
+              receipts: records.map((r) => ({ id: r.id, path: r.relativePath ?? r.id, status: "unchanged" })),
+              deletedPaths: [],
+              heldDeletions: [],
+              warnings: [],
+            }
+          }
+          return submitSourceBatch({
+            projectPath,
+            importerId: summary.manifest.id,
+            runId: run,
+            records,
+            checkpoint: typeof p.checkpoint === "string" ? p.checkpoint : undefined,
+            listingMode: p.listingMode === "full" ? "full" : "cursor",
+            completeListing: p.completeListing === true,
+            deletedIds: Array.isArray(p.deletedIds)
+              ? p.deletedIds.filter((x): x is string => typeof x === "string")
+              : undefined,
+            confirmLargeDelete: p.confirmLargeDelete === true,
+          })
+        })
+
+        peer.handle("sources.status", async (params) => {
+          requireCapability(summary.manifest, "sources.submit", "sources.status", "wiki.read")
+          return getSourceSubmissionStatus({
+            projectPath,
+            pathOrId: stringParam(params, "path"),
+            importerId: summary.manifest.id,
+          })
         })
 
         peer.handle("run.finish", (params) => {

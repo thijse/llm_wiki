@@ -47,6 +47,10 @@ pub struct ProjectSearchResult {
     pub content: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graph_related_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub match_reasons: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,18 +116,34 @@ pub async fn search_project(
     include_content: Option<bool>,
     query_embedding: Option<Vec<f32>>,
     embedding_config: Option<SearchEmbeddingConfig>,
+    options: Option<crate::commands::search_methods::SearchOptions>,
 ) -> Result<ProjectSearchResponse, String> {
     run_guarded_async("search_project", async move {
+        let limit = top_k.unwrap_or(DEFAULT_RESULTS);
+        let inc = include_content.unwrap_or(false);
+        if let Some(opts) = options {
+            let method = opts.normalized_method();
+            if method != "hybrid" || opts.has_filters() {
+                let needs_vector = matches!(method, "vector" | "hybrid");
+                let emb = if needs_vector {
+                    resolve_query_embedding(&query, query_embedding, embedding_config).await?
+                } else {
+                    None
+                };
+                return crate::commands::search_methods::run_selectable_search(
+                    project_path,
+                    query,
+                    limit,
+                    inc,
+                    emb,
+                    opts,
+                )
+                .await;
+            }
+        }
         let query_embedding =
             resolve_query_embedding(&query, query_embedding, embedding_config).await?;
-        search_project_inner(
-            project_path,
-            query,
-            top_k.unwrap_or(DEFAULT_RESULTS),
-            include_content.unwrap_or(false),
-            query_embedding,
-        )
-        .await
+        search_project_inner(project_path, query, limit, inc, query_embedding).await
     })
     .await
 }
@@ -725,6 +745,8 @@ fn blend_graph_results(
             images: extract_image_refs(&page.content),
             content: include_content.then(|| page.content.clone()),
             graph_related_to: related_titles,
+            matched_by: None,
+            match_reasons: Vec::new(),
         });
     }
     *ranked_results = base_results;
@@ -941,6 +963,8 @@ fn materialize_vector_only_results(
                 images: extract_image_refs(&content),
                 content: include_content.then_some(content),
                 graph_related_to: Vec::new(),
+                matched_by: None,
+                match_reasons: Vec::new(),
             });
             known_paths.insert(normalized_rel);
         }
@@ -1028,6 +1052,8 @@ fn score_file(
         images: extract_image_refs(content),
         content: include_content.then_some(content.to_string()),
         graph_related_to: Vec::new(),
+        matched_by: None,
+        match_reasons: Vec::new(),
     })
 }
 
@@ -1848,6 +1874,8 @@ mod tests {
             images: vec![],
             content: None,
             graph_related_to: Vec::new(),
+            matched_by: None,
+            match_reasons: Vec::new(),
         }
     }
 

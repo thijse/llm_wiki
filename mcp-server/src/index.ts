@@ -114,7 +114,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "llm_wiki_search",
-      description: "Search a project using the same backend keyword/vector retrieval used by the desktop API.",
+      description: "Search a project using selectable retrieval methods (hybrid, exact, bm25, fuzzy, phonetic, vector) and optional filters.",
       inputSchema: {
         type: "object",
         properties: {
@@ -122,6 +122,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           query: { type: "string", description: "Search query." },
           top_k: { type: "number", description: "Maximum results. The local API clamps to its configured maximum." },
           include_content: { type: "boolean", description: "Include full page content in results when supported by the API." },
+          method: { type: "string", enum: ["hybrid", "exact", "bm25", "fuzzy", "phonetic", "vector"], description: "Search method. Defaults to hybrid." },
+          types: { type: "array", items: { type: "string" }, description: "Optional frontmatter type filter, for example ['person']." },
+          folders: { type: "array", items: { type: "string" }, description: "Optional wiki folder prefixes, for example ['people']." },
+          date_from: { type: "string", description: "Optional inclusive start date (YYYY-MM-DD)." },
+          date_to: { type: "string", description: "Optional inclusive end date (YYYY-MM-DD)." },
         },
         required: ["query"],
         additionalProperties: false,
@@ -282,6 +287,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const search = await client.search(scope.id, query, {
           topK: numberArg(args.top_k),
           includeContent: boolArg(args.include_content, false),
+          method: optionalStringArg(args.method),
+          types: stringArrayArg(args.types),
+          folders: stringArrayArg(args.folders),
+          dateFrom: optionalStringArg(args.date_from),
+          dateTo: optionalStringArg(args.date_to),
         })
         return textResult(withActiveProject(formatSearchResults(query, search), scope.project, scope.id))
       }

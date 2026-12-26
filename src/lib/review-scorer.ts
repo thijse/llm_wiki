@@ -36,7 +36,7 @@ export const TIER_DROP_MAX = 39
  */
 export function tierForItem(type: ReviewItem["type"], score: number): ReviewTier {
   if (score >= TIER_KEEP_MIN) return "keep"
-  if (score <= TIER_DROP_MAX && type !== "contradiction") return "drop"
+  if (score <= TIER_DROP_MAX && type !== "contradiction" && type !== "discussion") return "drop"
   return "maybe"
 }
 

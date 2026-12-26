@@ -17,7 +17,7 @@ export interface ReviewScore {
 
 export interface ReviewItem {
   id: string
-  type: "contradiction" | "duplicate" | "missing-page" | "confirm" | "suggestion"
+  type: "contradiction" | "duplicate" | "missing-page" | "confirm" | "suggestion" | "discussion"
   title: string
   description: string
   sourcePath?: string

@@ -148,13 +148,48 @@ impl ToolRegistry for BuiltinToolRegistry {
                         .get("includeContent")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
+                    let search_opts = crate::commands::search_methods::SearchOptions {
+                        method: input
+                            .get("method")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        types: input
+                            .get("types")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        folders: input
+                            .get("folders")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        date_from: input
+                            .get("dateFrom")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        date_to: input
+                            .get("dateTo")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    };
                     serde_json::to_value(
-                        run_wiki_search(
+                        run_wiki_search_with_options(
                             context.project_path.to_string(),
                             query,
                             top_k,
                             include_content,
                             context.embedding_config,
+                            Some(search_opts),
                         )
                         .await?,
                     )
@@ -440,14 +475,19 @@ pub fn builtin_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "wiki.search".to_string(),
-            description: "Search generated LLM Wiki pages using backend keyword/vector retrieval."
+            description: "Search generated LLM Wiki pages using selectable retrieval methods (hybrid, exact, bm25, fuzzy, phonetic, vector)."
                 .to_string(),
             effects: vec![ToolEffect::Read],
             parameters: Some(serde_json::json!({
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "topK": { "type": "integer", "minimum": 1, "maximum": 10 }
+                    "topK": { "type": "integer", "minimum": 1, "maximum": 10 },
+                    "method": { "type": "string", "enum": ["hybrid", "exact", "bm25", "fuzzy", "phonetic", "vector"] },
+                    "types": { "type": "array", "items": { "type": "string" } },
+                    "folders": { "type": "array", "items": { "type": "string" } },
+                    "dateFrom": { "type": "string" },
+                    "dateTo": { "type": "string" }
                 },
                 "required": ["query"]
             })),
@@ -992,22 +1032,45 @@ fn resolve_workspace_write_target(
     Ok((rel, path))
 }
 
-pub async fn run_wiki_search(
+pub async fn run_wiki_search_with_options(
     project_path: String,
     query: &str,
     top_k: usize,
     include_content: bool,
     embedding_config: Option<SearchEmbeddingConfig>,
+    options: Option<crate::commands::search_methods::SearchOptions>,
 ) -> Result<WikiSearchToolOutput, String> {
-    let query_embedding = search::resolve_query_embedding(query, None, embedding_config).await?;
-    let search = search::search_project_inner(
-        project_path.clone(),
-        query.to_string(),
-        top_k,
-        include_content,
-        query_embedding,
-    )
-    .await?;
+    let use_selectable = options
+        .as_ref()
+        .is_some_and(|opts| opts.normalized_method() != "hybrid" || opts.has_filters());
+    let needs_vector = options.as_ref().map_or(true, |opts| {
+        matches!(opts.normalized_method(), "vector" | "hybrid")
+    });
+    let query_embedding = if needs_vector {
+        search::resolve_query_embedding(query, None, embedding_config).await?
+    } else {
+        None
+    };
+    let search = if let (true, Some(opts)) = (use_selectable, options) {
+        crate::commands::search_methods::run_selectable_search(
+            project_path.clone(),
+            query.to_string(),
+            top_k,
+            include_content,
+            query_embedding,
+            opts,
+        )
+        .await?
+    } else {
+        search::search_project_inner(
+            project_path.clone(),
+            query.to_string(),
+            top_k,
+            include_content,
+            query_embedding,
+        )
+        .await?
+    };
     let project_for_context = project_path.clone();
     let context_index =
         tokio::task::spawn_blocking(move || build_knowledge_context_index(&project_for_context))

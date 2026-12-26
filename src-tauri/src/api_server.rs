@@ -1863,6 +1863,16 @@ struct SearchRequest {
     top_k: Option<usize>,
     include_content: Option<bool>,
     query_embedding: Option<Vec<f32>>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    types: Vec<String>,
+    #[serde(default)]
+    folders: Vec<String>,
+    #[serde(default)]
+    date_from: Option<String>,
+    #[serde(default)]
+    date_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2026,7 +2036,17 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
     }
     let top_k = req.top_k.unwrap_or(10).clamp(1, MAX_SEARCH_RESULTS);
     let query = req.query;
-    let query_embedding =
+    let inc = req.include_content.unwrap_or(false);
+    let opts = commands::search_methods::SearchOptions {
+        method: req.method,
+        types: req.types,
+        folders: req.folders,
+        date_from: req.date_from,
+        date_to: req.date_to,
+    };
+    let use_selectable = opts.normalized_method() != "hybrid" || opts.has_filters();
+    let needs_vector = matches!(opts.normalized_method(), "vector" | "hybrid");
+    let query_embedding = if needs_vector {
         match tauri::async_runtime::block_on(commands::search::resolve_query_embedding(
             &query,
             req.query_embedding,
@@ -2034,14 +2054,29 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
         )) {
             Ok(embedding) => embedding,
             Err(e) => return err(400, e),
-        };
-    match tauri::async_runtime::block_on(commands::search::search_project_inner(
-        project.path.clone(),
-        query,
-        top_k,
-        req.include_content.unwrap_or(false),
-        query_embedding,
-    )) {
+        }
+    } else {
+        None
+    };
+    let search_outcome = if use_selectable {
+        tauri::async_runtime::block_on(commands::search_methods::run_selectable_search(
+            project.path.clone(),
+            query,
+            top_k,
+            inc,
+            query_embedding,
+            opts,
+        ))
+    } else {
+        tauri::async_runtime::block_on(commands::search::search_project_inner(
+            project.path.clone(),
+            query,
+            top_k,
+            inc,
+            query_embedding,
+        ))
+    };
+    match search_outcome {
         Ok(search) => ok(json!({
             "ok": true,
             "projectId": project.id,

@@ -88,6 +88,8 @@ async function fakeCommand(
     case "take_pending_clips":
       clipChecks += 1
       return []
+    case "plugin_data_dir":
+      return path.join(buildDir, "plugins")
     default:
       unsupported.push(command)
       throw new Error(`Fake Rust core: unsupported command ${command}`)

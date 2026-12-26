@@ -37,6 +37,7 @@ const typeConfig: Record<ReviewItem["type"], { icon: typeof AlertTriangle; color
   "missing-page": { icon: FileQuestion, color: "text-purple-500" },
   confirm: { icon: MessageSquare, color: "text-foreground" },
   suggestion: { icon: Lightbulb, color: "text-emerald-500" },
+  discussion: { icon: MessageSquare, color: "text-indigo-500" },
 }
 
 export function ReviewView() {

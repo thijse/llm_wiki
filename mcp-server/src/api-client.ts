@@ -28,6 +28,8 @@ export interface ApiSearchResult {
   titleMatch?: boolean
   images?: Array<{ url: string; alt: string }>
   vectorScore?: number | null
+  matchedBy?: string
+  matchReasons?: string[]
 }
 
 export interface ApiSearchResponse {
@@ -256,13 +258,30 @@ export class LlmWikiApiClient {
     }
   }
 
-  async search(projectId = "current", query: string, options: { topK?: number; includeContent?: boolean } = {}): Promise<ApiSearchResponse> {
+  async search(
+    projectId = "current",
+    query: string,
+    options: {
+      topK?: number
+      includeContent?: boolean
+      method?: string
+      types?: string[]
+      folders?: string[]
+      dateFrom?: string
+      dateTo?: string
+    } = {},
+  ): Promise<ApiSearchResponse> {
     const json = await this.request(`/projects/${encodeURIComponent(projectId)}/search`, {
       method: "POST",
       body: {
         query,
         topK: options.topK,
         includeContent: options.includeContent,
+        ...(options.method !== undefined ? { method: options.method } : {}),
+        ...(options.types !== undefined ? { types: options.types } : {}),
+        ...(options.folders !== undefined ? { folders: options.folders } : {}),
+        ...(options.dateFrom !== undefined ? { dateFrom: options.dateFrom } : {}),
+        ...(options.dateTo !== undefined ? { dateTo: options.dateTo } : {}),
       },
     })
     return {
@@ -476,6 +495,10 @@ function parseSearchResult(value: unknown): ApiSearchResult {
       return { url: String(item.url ?? ""), alt: String(item.alt ?? "") }
     }) : [],
     vectorScore: numberOrUndefined(obj.vectorScore) ?? null,
+    matchedBy: typeof obj.matchedBy === "string" ? obj.matchedBy : undefined,
+    matchReasons: Array.isArray(obj.matchReasons)
+      ? obj.matchReasons.filter((r): r is string => typeof r === "string")
+      : undefined,
   }
 }
 

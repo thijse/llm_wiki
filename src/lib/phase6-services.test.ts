@@ -1,0 +1,387 @@
+import * as fs from "node:fs/promises"
+import * as os from "node:os"
+import * as path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { currentWriteAuthor, setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
+import { detectEditConflictPattern, submitChangeset } from "@/lib/change-service"
+import {
+  contentVersionHex,
+  generateWithModelRole,
+  getWikiReadiness,
+  isProviderAllowedForDataClass,
+} from "@/lib/platform-services"
+import type { NewReviewItem } from "@/lib/review-items"
+import { loadCombinedSchema, setSchemaAddendaProvider } from "@/lib/schema-addenda"
+import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
+import { getSourceSubmissionStatus, submitSourceBatch } from "@/lib/source-submission"
+import { installWorkflowPorts } from "@/ports"
+import { createWorkerPorts } from "@/worker/ports"
+import { createReviewService } from "@/worker/review-service"
+import { createRunStops } from "@/lib/runs"
+
+const mockStreamChat = vi.hoisted(() => vi.fn())
+const mockInvoke = vi.hoisted(() => vi.fn())
+const mockEnqueueInactive = vi.hoisted(() => vi.fn(async () => ["task_1"]))
+const changeRecordsByFile = new Map<string, Array<{ time: string; path: string; author: string; action: "create" | "update" | "delete"; version?: string }>>()
+
+vi.mock("@/lib/llm-client", () => ({
+  streamChat: mockStreamChat,
+}))
+
+vi.mock("@/commands/host", () => ({
+  invoke: mockInvoke,
+  loadStore: async () => ({ get: async () => ({}) }),
+}))
+
+vi.mock("@/commands/change-records", () => ({
+  getChangeRecords: async (_projectPath: string, filePath: string) =>
+    changeRecordsByFile.get(filePath.replace(/\\/g, "/")) ?? [],
+}))
+
+vi.mock("@/lib/ingest-queue", () => ({
+  enqueueInactiveProjectBatch: mockEnqueueInactive,
+  getQueue: () => [{ id: "task_1", projectId: "proj-1", sourcePath: "raw/sources/mail-sync/2026-11-03-budget-update-a0f982.md", status: "pending" }],
+  getQueueProjectId: () => "proj-1",
+}))
+
+vi.mock("@/commands/fs", () => ({
+  createDirectory: async (dir: string) => {
+    await fs.mkdir(dir, { recursive: true })
+  },
+  fileExists: async (p: string) => {
+    try {
+      await fs.access(p)
+      return true
+    } catch {
+      return false
+    }
+  },
+  readFile: async (p: string) => fs.readFile(p, "utf8"),
+  writeFile: async (p: string, content: string) => {
+    await fs.mkdir(path.dirname(p), { recursive: true })
+    await fs.writeFile(p, content, "utf8")
+  },
+  writeFileAtomic: async (p: string, content: string) => {
+    await fs.mkdir(path.dirname(p), { recursive: true })
+    await fs.writeFile(p, content, "utf8")
+  },
+  deleteFile: async (p: string) => {
+    await fs.rm(p, { force: true })
+  },
+  listDirectory: async () => [],
+}))
+
+describe("Phase 6 shared platform services", () => {
+  let projectDir = ""
+  let addedReviews: NewReviewItem[] = []
+
+  beforeEach(async () => {
+    changeRecordsByFile.clear()
+    addedReviews = []
+    mockStreamChat.mockReset()
+    mockInvoke.mockReset()
+    mockInvoke.mockResolvedValue(0)
+    mockEnqueueInactive.mockClear()
+
+    projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-p6-"))
+    await fs.mkdir(path.join(projectDir, ".llm-wiki"), { recursive: true })
+    await fs.writeFile(
+      path.join(projectDir, ".llm-wiki/project.json"),
+      JSON.stringify({ id: "proj-1", createdAt: 1 }),
+      "utf8",
+    )
+
+    let currentWho: WriteAuthor | undefined
+    setWriteContextStore({
+      run: (who, fn) => {
+        const prev = currentWho
+        currentWho = who
+        try {
+          return fn()
+        } finally {
+          currentWho = prev
+        }
+      },
+      get: () => currentWho,
+    })
+
+    const publish = () => {}
+    const reviewSvc = createReviewService(publish)
+    const worker = createWorkerPorts(
+      publish,
+      {
+        apply: async (_pp, ops) => {
+          for (const op of ops) {
+            if (op.kind === "add") addedReviews.push(...op.items)
+          }
+          return { items: [], notFound: [] }
+        },
+        list: () => reviewSvc.list(projectDir),
+      },
+      () => {},
+      createRunStops(),
+    )
+    worker.setSettings({
+      project: { id: "proj-1", name: "Test", path: projectDir },
+      llmConfig: {
+        provider: "openai",
+        apiKey: "sk-test",
+        model: "gpt-heavy",
+        ollamaUrl: "http://localhost:11434",
+        customEndpoint: "",
+        maxContextSize: 120_000,
+      },
+      providerConfigs: {},
+      taskModelRouting: { chatPresetId: null, ingestPresetId: null },
+      projectLlmOverride: { enabled: false, presetId: null, model: "" },
+      customLlmPresets: [],
+      embeddingConfig: {
+        enabled: true,
+        endpoint: "http://localhost:11434/v1/embeddings",
+        apiKey: "",
+        model: "embed",
+        maxChunkChars: 1000,
+        overlapChunkChars: 100,
+        concurrency: 1,
+        batchSize: 8,
+      },
+      multimodalConfig: {
+        enabled: false,
+        useMainLlm: true,
+        provider: "openai",
+        apiKey: "",
+        model: "",
+        ollamaUrl: "",
+        customEndpoint: "",
+        concurrency: 2,
+      },
+      mineruConfig: {
+        enabled: false,
+        backend: "local",
+        localEndpoint: "",
+        localToken: "",
+        localBackend: "pipeline",
+        localEffort: undefined,
+        localParseMethod: "auto",
+        localLanguage: "en",
+        localFormulaEnabled: true,
+        localTableEnabled: true,
+        localImageAnalysis: false,
+        localServerUrl: "",
+        token: "",
+        modelVersion: "vlm",
+      },
+      outputLanguage: "auto",
+      sourceWatchConfig: normalizeSourceWatchConfig({}),
+      proxyConfig: {
+        enabled: false,
+        url: "",
+        bypassLocal: true,
+        acceptInvalidCerts: false,
+      },
+      searchApiConfig: {
+        provider: "searxng",
+        searxngUrl: "",
+        apiKey: "",
+        anytxtEnabled: false,
+        anytxtUrl: "",
+        anytxtApiKey: "",
+      },
+    } as Parameters<typeof worker.setSettings>[0])
+    installWorkflowPorts(worker.ports)
+  })
+
+  afterEach(async () => {
+    setSchemaAddendaProvider(null)
+    if (projectDir) {
+      await fs.rm(projectDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })
+
+  it("enforces data-class policy on models.generate and routes by role", async () => {
+    expect(isProviderAllowedForDataClass("openai", "internal", {})).toBe(true)
+    expect(isProviderAllowedForDataClass("openai", "restricted", {})).toBe(false)
+    expect(isProviderAllowedForDataClass("ollama", "restricted", {})).toBe(true)
+
+    await expect(
+      generateWithModelRole({
+        projectPath: projectDir,
+        role: "heavy",
+        userPrompt: "Secret summary",
+        dataClass: "restricted",
+      }),
+    ).rejects.toThrow(/Refused to send "restricted" data/)
+
+    await fs.writeFile(
+      path.join(projectDir, ".llm-wiki/data-policy.json"),
+      JSON.stringify({ allowedRestrictedProviders: ["openai"] }),
+      "utf8",
+    )
+    mockStreamChat.mockImplementationOnce(async (_cfg, _msgs, cb) => {
+      cb.onToken("Approved answer")
+      cb.onDone()
+    })
+    const res = await generateWithModelRole({
+      projectPath: projectDir,
+      role: "heavy",
+      userPrompt: "Secret summary",
+      dataClass: "restricted",
+    })
+    expect(res.text).toBe("Approved answer")
+    expect(res.provider).toBe("openai")
+  })
+
+  it("checks wiki readiness (written, linked, searchable)", async () => {
+    const pageFull = path.join(projectDir, "wiki/concepts/alpha.md")
+    await fs.mkdir(path.dirname(pageFull), { recursive: true })
+    await fs.writeFile(pageFull, "# Alpha\n\nLinks to [[beta]].\n", "utf8")
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "vector_count_chunks") return 12
+      if (cmd === "get_page_links") {
+        return { outgoing: [{ title: "Beta", path: "wiki/concepts/beta.md" }], backlinks: [], missing: [] }
+      }
+      return null
+    })
+
+    const readiness = await getWikiReadiness(projectDir, [
+      "wiki/concepts/alpha.md",
+      "wiki/concepts/missing.md",
+    ])
+    expect(readiness.allReady).toBe(false)
+    expect(readiness.pages[0]).toMatchObject({
+      path: "wiki/concepts/alpha.md",
+      written: true,
+      linked: true,
+      searchable: true,
+    })
+    expect(readiness.pages[1]?.written).toBe(false)
+  })
+
+  it("applies valid changes, queues proposals, and turns protected or re-reverted edits into discussions", async () => {
+    const receipts1 = await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:linker",
+      changes: [
+        {
+          path: "wiki/concepts/one.md",
+          content: "# One\n\n<!-- other-plugin:notes:start -->\nOwned text\n<!-- other-plugin:notes:end -->\n",
+          reason: "Initial concept page",
+        },
+        {
+          path: "wiki/concepts/two.md",
+          mode: "propose",
+          content: "# Two\n",
+          reason: "Suggest new related concept",
+        },
+      ],
+    })
+    expect(receipts1[0]?.outcome).toBe("written")
+    expect(receipts1[1]?.outcome).toBe("proposed")
+    expect(addedReviews.some((r) => r.type === "suggestion")).toBe(true)
+
+    // Non-owner trying to remove other-plugin's owned section becomes a discussion item.
+    const receipts2 = await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:compressor",
+      changes: [
+        {
+          path: "wiki/concepts/one.md",
+          content: "# One\n\nShortened without owned section.\n",
+          reason: "Shorten page",
+        },
+      ],
+    })
+    expect(receipts2[0]?.outcome).toBe("discussion")
+    expect(addedReviews.some((r) => r.type === "discussion")).toBe(true)
+
+    // Re-revert detection: reverting a change just made by another author becomes a discussion.
+    const v1 = await contentVersionHex("# Reverted\n")
+    const v2 = await contentVersionHex("# Current\n")
+    expect(
+      detectEditConflictPattern(
+        [
+          { time: new Date().toISOString(), path: "wiki/a.md", author: "user", action: "update", version: v2 },
+          { time: new Date().toISOString(), path: "wiki/a.md", author: "plugin:linker", action: "update", version: v1 },
+        ],
+        "plugin:linker",
+        v1,
+      )?.kind,
+    ).toBe("re-revert")
+  })
+
+  it("submits source batches with receipts, skips unchanged items, enforces stable paths, and holds back bulk deletes", async () => {
+    const records = Array.from({ length: 6 }, (_, i) => ({
+      id: `msg-${i + 1}`,
+      title: `Message ${i + 1}`,
+      date: "2026-11-03",
+      content: `Body of message ${i + 1}.`,
+    }))
+
+    const batch1 = await submitSourceBatch({
+      projectPath: projectDir,
+      projectId: "proj-1",
+      importerId: "mail-sync",
+      records,
+      checkpoint: "cursor_v1",
+    })
+    expect(batch1.receipts.every((r) => r.status === "accepted")).toBe(true)
+    expect(batch1.checkpoint).toBe("cursor_v1")
+    expect(mockEnqueueInactive).toHaveBeenCalledTimes(1)
+
+    // Second submission with identical content does zero writes and returns "unchanged".
+    const batch2 = await submitSourceBatch({
+      projectPath: projectDir,
+      projectId: "proj-1",
+      importerId: "mail-sync",
+      records,
+      checkpoint: "cursor_v2",
+    })
+    expect(batch2.receipts.every((r) => r.status === "unchanged")).toBe(true)
+    expect(mockEnqueueInactive).toHaveBeenCalledTimes(1)
+
+    // Changing relativePath for an existing source id is rejected.
+    const badRename = await submitSourceBatch({
+      projectPath: projectDir,
+      projectId: "proj-1",
+      importerId: "mail-sync",
+      records: [{ ...records[0], relativePath: "mail/renamed.md" }],
+    })
+    expect(badRename.receipts[0]?.status).toBe("rejected")
+
+    // Full listing missing 2 of 6 items (>10%) holds back deletions unless confirmed.
+    const heldBatch = await submitSourceBatch({
+      projectPath: projectDir,
+      projectId: "proj-1",
+      importerId: "mail-sync",
+      listingMode: "full",
+      completeListing: true,
+      records: records.slice(0, 4),
+    })
+    expect(heldBatch.heldDeletions).toHaveLength(2)
+    expect(heldBatch.deletedPaths).toHaveLength(0)
+
+    const status = await getSourceSubmissionStatus({
+      projectPath: projectDir,
+      pathOrId: "msg-1",
+      importerId: "mail-sync",
+    })
+    expect(status.accepted).toBe(true)
+  })
+
+  it("appends enabled plugin schema addenda to the base schema for ingest prompts", async () => {
+    setSchemaAddendaProvider(async () => [
+      {
+        pluginId: "tag-index",
+        pluginName: "Tag Index Builder",
+        content: "Keep wiki/lists/tags-index.md intact.",
+      },
+    ])
+    const combined = await loadCombinedSchema("# Base Wiki Schema")
+    expect(combined).toContain("# Base Wiki Schema")
+    expect(combined).toContain("### Plugin Schema Addendum: Tag Index Builder (tag-index)")
+    expect(combined).toContain("Keep wiki/lists/tags-index.md intact.")
+
+    expect(currentWriteAuthor()).toBeUndefined()
+  })
+})

@@ -52,9 +52,23 @@ export interface PluginPageRead {
   version: string
 }
 
+export type SearchMethod = "hybrid" | "exact" | "bm25" | "fuzzy" | "phonetic" | "vector"
+
+export interface PluginSearchOptions {
+  topK?: number
+  includeContent?: boolean
+  method?: SearchMethod
+  types?: string[]
+  folders?: string[]
+  dateFrom?: string
+  dateTo?: string
+}
+
 export interface PluginChange {
   path: string
   action?: "write" | "delete"
+  mode?: "apply" | "propose" | "discussion"
+  section?: string
   content?: string
   baseVersion?: string
   reason: string
@@ -64,6 +78,29 @@ export interface PluginChange {
 export interface PluginChangeReceipt {
   path: string
   outcome: string
+  reviewId?: string
+  note?: string
+}
+
+export interface PluginSourceRecord {
+  id: string
+  title: string
+  content: string
+  date?: string
+  relativePath?: string
+  dataClass?: "public" | "internal" | "restricted"
+  tags?: string[]
+  people?: string[]
+  projects?: string[]
+}
+
+export interface PluginSourceBatchRequest {
+  records: PluginSourceRecord[]
+  checkpoint?: string
+  listingMode?: "cursor" | "full"
+  completeListing?: boolean
+  deletedIds?: string[]
+  confirmLargeDelete?: boolean
 }
 
 export interface PluginCommandOutput {
@@ -94,10 +131,25 @@ export interface PluginRunContext {
   wiki: {
     list(): Promise<string[]>
     read(path: string): Promise<PluginPageRead>
-    search(query: string, options?: { topK?: number; includeContent?: boolean }): Promise<unknown>
+    search(query: string, options?: PluginSearchOptions): Promise<unknown>
+    graph(path: string): Promise<unknown>
+    readiness(paths: string[]): Promise<unknown>
+  }
+  models: {
+    generate(options: {
+      role?: "light" | "heavy" | "vision"
+      systemPrompt?: string
+      userPrompt: string
+      dataClass?: "public" | "internal" | "restricted"
+      maxTokens?: number
+    }): Promise<{ text: string; role: string; provider: string; model: string }>
   }
   changes: {
-    submit(changes: PluginChange[]): Promise<PluginChangeReceipt[]>
+    submit(changes: PluginChange[], defaultMode?: "apply" | "propose" | "discussion"): Promise<PluginChangeReceipt[]>
+  }
+  sources: {
+    submit(batch: PluginSourceBatchRequest): Promise<unknown>
+    status(pathOrId: string): Promise<unknown>
   }
   state: {
     read(): Promise<Record<string, unknown>>
@@ -241,26 +293,68 @@ export function startPluginWorker(definition: PluginDefinition): void {
         search: (query, opts) =>
           peer.request(
             "wiki.search",
-            { query, topK: opts?.topK, includeContent: opts?.includeContent },
+            {
+              query,
+              topK: opts?.topK,
+              includeContent: opts?.includeContent,
+              method: opts?.method,
+              types: opts?.types,
+              folders: opts?.folders,
+              dateFrom: opts?.dateFrom,
+              dateTo: opts?.dateTo,
+            },
             { signal: cancelController.signal },
           ),
+        graph: (relPath) =>
+          peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
+        readiness: (paths) =>
+          peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+      },
+      models: {
+        generate: async (opts) => {
+          const res = await peer.request<unknown>(
+            "models.generate",
+            opts,
+            { signal: cancelController.signal },
+          )
+          if (!isRecord(res) || typeof res.text !== "string") {
+            throw new Error("Invalid models.generate reply")
+          }
+          return {
+            text: res.text,
+            role: typeof res.role === "string" ? res.role : (opts.role ?? "light"),
+            provider: typeof res.provider === "string" ? res.provider : "",
+            model: typeof res.model === "string" ? res.model : "",
+          }
+        },
       },
       changes: {
-        submit: async (changes) => {
+        submit: async (changes, defaultMode) => {
           const res = await peer.request<unknown>(
             "changes.submit",
-            { changes },
+            { changes, defaultMode },
             { signal: cancelController.signal },
           )
           if (isRecord(res) && Array.isArray(res.results)) {
             return res.results.flatMap((r) =>
               isRecord(r) && typeof r.path === "string" && typeof r.outcome === "string"
-                ? [{ path: r.path, outcome: r.outcome }]
+                ? [{
+                    path: r.path,
+                    outcome: r.outcome,
+                    reviewId: typeof r.reviewId === "string" ? r.reviewId : undefined,
+                    note: typeof r.note === "string" ? r.note : undefined,
+                  }]
                 : [],
             )
           }
           return []
         },
+      },
+      sources: {
+        submit: (batch) =>
+          peer.request("sources.submit", batch, { signal: cancelController.signal }),
+        status: (pathOrId) =>
+          peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
       },
       state: {
         read: async () => {

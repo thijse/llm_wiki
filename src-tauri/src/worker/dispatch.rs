@@ -37,6 +37,8 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "preprocess_file",
     "find_related_wiki_pages",
     "search_project",
+    "get_page_links",
+    "get_change_records",
     "embedding_fetch",
     "embedding_fetch_batch",
     "vector_upsert_chunks",
@@ -168,8 +170,16 @@ pub async fn host_invoke<R: Runtime>(
                 arg(a, "includeContent")?,
                 arg(a, "queryEmbedding")?,
                 arg(a, "embeddingConfig")?,
+                arg(a, "options")?,
             )
             .await,
+        ),
+        "get_page_links" => {
+            to_json(search::get_page_links(arg(a, "projectPath")?, arg(a, "filePath")?).await)
+        }
+        "get_change_records" => to_json(
+            crate::write_gate::get_change_records(arg(a, "projectPath")?, arg(a, "filePath")?)
+                .await,
         ),
         "embedding_fetch" => to_json(
             search::embedding_fetch(arg(a, "text")?, arg(a, "cfg")?, arg(a, "maxRetries")?).await,

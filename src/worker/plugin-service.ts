@@ -1,3 +1,4 @@
+import { setSchemaAddendaProvider } from "@/lib/schema-addenda"
 import { isRecord, stringParam } from "@/rpc/params"
 import type { RpcPeer } from "@/rpc/peer"
 import { PluginRegistry } from "./plugin-registry"
@@ -29,6 +30,11 @@ export function registerPluginService(
     }
     return registryPromise
   }
+
+  setSchemaAddendaProvider(async () => {
+    const reg = await getRegistry()
+    return reg.readEnabledSchemaAddenda()
+  })
 
   const hostBridge: HostBridge = {
     assignJob: async (runId, pid) => {

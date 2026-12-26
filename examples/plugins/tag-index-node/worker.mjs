@@ -2530,17 +2530,43 @@ function startPluginWorker(definition) {
 				search: (query, opts) => peer.request("wiki.search", {
 					query,
 					topK: opts?.topK,
-					includeContent: opts?.includeContent
-				}, { signal: cancelController.signal })
+					includeContent: opts?.includeContent,
+					method: opts?.method,
+					types: opts?.types,
+					folders: opts?.folders,
+					dateFrom: opts?.dateFrom,
+					dateTo: opts?.dateTo
+				}, { signal: cancelController.signal }),
+				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
 			},
-			changes: { submit: async (changes) => {
-				const res = await peer.request("changes.submit", { changes }, { signal: cancelController.signal });
+			models: { generate: async (opts) => {
+				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
+				if (!isRecord(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
+				return {
+					text: res.text,
+					role: typeof res.role === "string" ? res.role : opts.role ?? "light",
+					provider: typeof res.provider === "string" ? res.provider : "",
+					model: typeof res.model === "string" ? res.model : ""
+				};
+			} },
+			changes: { submit: async (changes, defaultMode) => {
+				const res = await peer.request("changes.submit", {
+					changes,
+					defaultMode
+				}, { signal: cancelController.signal });
 				if (isRecord(res) && Array.isArray(res.results)) return res.results.flatMap((r) => isRecord(r) && typeof r.path === "string" && typeof r.outcome === "string" ? [{
 					path: r.path,
-					outcome: r.outcome
+					outcome: r.outcome,
+					reviewId: typeof r.reviewId === "string" ? r.reviewId : void 0,
+					note: typeof r.note === "string" ? r.note : void 0
 				}] : []);
 				return [];
 			} },
+			sources: {
+				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
+				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
+			},
 			state: {
 				read: async () => {
 					const res = await peer.request("state.read", {}, { signal: cancelController.signal });

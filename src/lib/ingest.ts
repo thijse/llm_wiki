@@ -25,6 +25,7 @@ import { parseSources, writeSources } from "@/lib/sources-merge"
 import { checkIngestCache, saveIngestCache } from "@/lib/ingest-cache"
 import { sanitizeIngestedFileContent } from "@/lib/ingest-sanitize"
 import { isProtectedFromIngest } from "@/lib/owned-sections"
+import { loadCombinedSchema } from "@/lib/schema-addenda"
 import { mergePageContent, type MergeFn } from "@/lib/page-merge"
 import { withProjectLock } from "@/lib/project-mutex"
 import { parseFrontmatter } from "@/lib/frontmatter"
@@ -795,13 +796,14 @@ async function autoIngestImpl(
     }
   }
 
-  const [sourceContent, schema, purpose, index, overview] = await Promise.all([
+  const [sourceContent, rawSchema, purpose, index, overview] = await Promise.all([
     tryReadSourceTextFile(sp),
     tryReadFile(`${pp}/schema.md`),
     tryReadFile(`${pp}/purpose.md`),
     tryReadFile(`${pp}/wiki/index.md`),
     tryReadFile(`${pp}/wiki/overview.md`),
   ])
+  const schema = await loadCombinedSchema(rawSchema)
   if (settings().sourceWatchConfig.persistExtractedMarkdown) {
     try {
       await persistParsedMarkdown(pp, sp, sourceContent)
@@ -3872,12 +3874,13 @@ export async function startIngest(
     )
   })
 
-  const [sourceContent, schema, purpose, index] = await Promise.all([
+  const [sourceContent, rawSchema, purpose, index] = await Promise.all([
     tryReadSourceTextFile(sp),
     tryReadFile(`${pp}/wiki/schema.md`),
     tryReadFile(`${pp}/wiki/purpose.md`),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
+  const schema = await loadCombinedSchema(rawSchema)
 
   const systemPrompt = [
     "You are a knowledgeable assistant helping to build a wiki from source documents.",
@@ -3961,10 +3964,11 @@ async function executeIngestWritesImpl(
     ? `wiki/sources/${activeSourceSummarySlug}.md`
     : null
 
-  const [schema, index] = await Promise.all([
+  const [rawSchema, index] = await Promise.all([
     tryReadFile(`${pp}/wiki/schema.md`),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
+  const schema = await loadCombinedSchema(rawSchema)
 
   const conversationHistory = store.messages
     .filter((m) => m.role !== "system")
