@@ -190,10 +190,13 @@ function shouldRetryWithoutTemperature(
   errorDetail: string,
   requestOverrides?: RequestOverrides,
 ): boolean {
-  if (config.provider !== "custom" || requestOverrides?.temperature === undefined) return false
+  // Anthropic too, for Claude models newer than rejectsAnthropicSamplingParams knows.
+  if (config.provider !== "custom" && config.provider !== "anthropic") return false
+  if (requestOverrides?.temperature === undefined) return false
   if (status !== 400 && status !== 422) return false
   const detail = errorDetail.toLowerCase()
   return detail.includes("temperature") && (
+    detail.includes("deprecated") ||
     detail.includes("unsupported") ||
     detail.includes("not support") ||
     detail.includes("unknown") ||

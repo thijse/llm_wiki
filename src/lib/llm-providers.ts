@@ -10,6 +10,7 @@ import {
   isGeminiThinkingLevelModel,
   isOpenRouterEndpoint,
   normalizeReasoningForProvider,
+  rejectsAnthropicSamplingParams,
 } from "@/lib/reasoning-capabilities"
 
 /**
@@ -640,6 +641,12 @@ function buildAnthropicBodyWithReasoning(
   streaming = true,
 ): Record<string, unknown> {
   const body = buildAnthropicBody(messages, overrides, streaming)
+  // These models answer HTTP 400 even with thinking off, and ingest always sends temperature.
+  if (rejectsAnthropicSamplingParams(config)) {
+    delete body.temperature
+    delete body.top_p
+    delete body.top_k
+  }
   const reasoning = effectiveReasoning(config, overrides)
   if (reasoning.mode === "auto" || reasoning.mode === "off") return body
 

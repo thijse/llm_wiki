@@ -37,8 +37,26 @@ function capabilities(
   }
 }
 
+type ClaudeVersion = { family: string; major: number; minor: number }
+
+/** `claude-sonnet-4-6` is 4.6; in `claude-sonnet-4-20250514` the date is not a minor version. */
+function parseClaudeVersion(model: string): ClaudeVersion | null {
+  const match = /claude-(?:(opus|sonnet|haiku)-(\d+)(?:[-_.](\d{1,2})(?!\d))?|(fable|mythos))(?:[-_.]|$)/i.exec(model)
+  if (!match) return null
+  if (match[4]) return { family: match[4].toLowerCase(), major: Number.POSITIVE_INFINITY, minor: 0 }
+  return { family: match[1].toLowerCase(), major: Number(match[2]), minor: Number(match[3] ?? 0) }
+}
+
+/** Thinking is only `{type: "adaptive"}` plus effort: 4.6 and later, all 5.x, Fable and Mythos. */
 function isClaude46OrLater(model: string): boolean {
-  return /claude-(?:opus|sonnet|haiku)-4[-_.]?(?:[6-9]|\d{2,})(?:[-_.]|$)/i.test(model)
+  const v = parseClaudeVersion(model)
+  return v !== null && (v.major >= 5 || (v.major === 4 && v.minor >= 6))
+}
+
+/** Rejects non-default temperature, top_p and top_k on every request: Opus 4.7 and later, all 5.x. */
+function isClaudeWithoutSamplingParams(model: string): boolean {
+  const v = parseClaudeVersion(model)
+  return v !== null && (v.major >= 5 || (v.family === "opus" && v.major === 4 && v.minor >= 7))
 }
 
 function isGemini25Pro(model: string): boolean {
@@ -142,6 +160,10 @@ export function resolveIngestReasoning(config: LlmConfig): ReasoningConfig {
 
 export function isAdaptiveAnthropicModel(config: LlmConfig): boolean {
   return config.provider === "anthropic" && isClaude46OrLater(config.model)
+}
+
+export function rejectsAnthropicSamplingParams(config: LlmConfig): boolean {
+  return config.provider === "anthropic" && isClaudeWithoutSamplingParams(config.model)
 }
 
 export function isGeminiThinkingLevelModel(config: LlmConfig): boolean {
