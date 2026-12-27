@@ -10,6 +10,7 @@ import {
   listDirectory,
 } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
+import { streamIngestChat } from "@/lib/ingest-llm-stream"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
 import { activity as activityPort, chat, reviews, runs, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
@@ -1129,7 +1130,7 @@ async function autoIngestImpl(
   if (!analysis) {
     let analysisTruncated = false
     const analysisRequest = ingestAnalysisRequest(llmConfig)
-    await streamChat(
+    await streamIngestChat(
       llmConfig,
       [
         { role: "system", content: buildAnalysisPrompt(purpose, index, sourceContext, schema) },
@@ -1193,7 +1194,7 @@ async function autoIngestImpl(
   let generationTruncated = false
 
   try {
-    await streamChat(
+    await streamIngestChat(
       llmConfig,
       [
         { role: "system", content: buildGenerationPrompt(schema, purpose, index, sourceIdentity, overview, sourceContext, sourceSummaryPath, await listPagesFromSource(pp, sourceIdentity), await listPagesMentioned(pp, sourceIdentity, analysis)) },
@@ -1274,7 +1275,7 @@ async function autoIngestImpl(
   if (!generationError && !generationTruncated && !signal?.aborted && shouldRunDedicatedReviewStage(generation)) {
     let reviewStageHadError = false
     try {
-      await streamChat(
+      await streamIngestChat(
         llmConfig,
         [
           {
@@ -1354,7 +1355,7 @@ async function autoIngestImpl(
     let repairOutput = ""
     let repairFailed = false
     try {
-      await streamChat(
+      await streamIngestChat(
         llmConfig,
         [
           {
@@ -3582,7 +3583,7 @@ async function analyzeLongSourceInChunks(
     let raw = ""
     let hadError = false
     let analysisTruncated = false
-    await streamChat(
+    await streamIngestChat(
       llmConfig,
       [
         { role: "system", content: systemPrompt },
