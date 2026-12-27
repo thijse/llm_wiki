@@ -1,10 +1,11 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read as IoRead;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use calamine::{open_workbook_auto, Data, ExcelDateTime, Reader};
+use calamine::{open_workbook_auto, Data, ExcelDateTime, ExcelDateTimeType, Reader};
 use office_oxide::Document;
 
 use crate::commands::file_sync;
@@ -1107,6 +1108,12 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path)
         .map_err(|e| format!("Failed to open spreadsheet '{}': {}", path, e))?;
 
+    let cjk_dates = if is_xlsx_path(path) {
+        xlsx_cjk_date_cells(path)
+    } else {
+        CjkDateCells::default()
+    };
+
     let mut result = String::new();
     let sheet_names = workbook.sheet_names().to_vec();
 
@@ -1120,15 +1127,32 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
                 result.push_str(&format!("## {}\n\n", sheet_name));
             }
 
+            let sheet_dates = cjk_dates.cells.get(sheet_name);
+            let (start_row, start_col) = range.start().unwrap_or((0, 0));
             let mut rows: Vec<Vec<String>> = Vec::new();
             let mut max_cols = 0;
 
-            for row in range.rows() {
+            for (row_idx, row) in range.rows().enumerate() {
                 let cells: Vec<String> = row
                     .iter()
-                    .map(|cell| match cell {
+                    .enumerate()
+                    .map(|(col_idx, cell)| match cell {
                         Data::Empty => String::new(),
                         Data::String(s) => s.clone(),
+                        Data::Float(f)
+                            if sheet_dates.is_some_and(|cells| {
+                                cells.contains(&(
+                                    start_row + row_idx as u32,
+                                    start_col + col_idx as u32,
+                                ))
+                            }) =>
+                        {
+                            format_excel_datetime(&ExcelDateTime::new(
+                                *f,
+                                ExcelDateTimeType::DateTime,
+                                cjk_dates.is_1904,
+                            ))
+                        }
                         Data::Float(f) => {
                             if *f == (*f as i64) as f64 {
                                 format!("{}", *f as i64)
@@ -1181,6 +1205,175 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
     } else {
         Ok(result)
     }
+}
+
+fn is_xlsx_path(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "xlsx" | "xlsm"))
+}
+
+#[derive(Default)]
+struct CjkDateCells {
+    is_1904: bool,
+    /// Sheet name to zero-based (row, column) of cells with a CJK built-in date style.
+    cells: HashMap<String, HashSet<(u32, u32)>>,
+}
+
+/// calamine 0.34 only knows the English built-in date formats, so cells
+/// styled with ECMA-376 IDs 27-36 (Chinese, Japanese and Korean dates)
+/// arrive as raw serial numbers. Find those cells in the xlsx parts.
+fn xlsx_cjk_date_cells(path: &str) -> CjkDateCells {
+    let mut out = CjkDateCells::default();
+    let Ok(file) = fs::File::open(path) else {
+        return out;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return out;
+    };
+    let Some(styles_xml) = read_zip_file(&mut zip, "xl/styles.xml") else {
+        return out;
+    };
+    let style_ids = parse_cjk_date_cellxf_ids(&styles_xml);
+    if style_ids.is_empty() {
+        return out;
+    }
+
+    let workbook_xml = read_zip_file(&mut zip, "xl/workbook.xml").unwrap_or_default();
+    out.is_1904 =
+        workbook_xml.contains("date1904=\"1\"") || workbook_xml.contains("date1904=\"true\"");
+    let rels_xml = read_zip_file(&mut zip, "xl/_rels/workbook.xml.rels").unwrap_or_default();
+    for (sheet_name, sheet_path) in parse_workbook_sheet_paths(&workbook_xml, &rels_xml) {
+        let Some(sheet_xml) = read_zip_file(&mut zip, &sheet_path) else {
+            continue;
+        };
+        let cells: HashSet<(u32, u32)> = iter_opening_tags(&sheet_xml, "c")
+            .filter(|tag| {
+                xml_attr(tag, "s")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .is_some_and(|s| style_ids.contains(&s))
+            })
+            .filter_map(|tag| xml_attr(tag, "r").and_then(|r| parse_a1_cell_ref(&r)))
+            .collect();
+        if !cells.is_empty() {
+            out.cells.insert(sheet_name, cells);
+        }
+    }
+    out
+}
+
+/// Indexes into `cellXfs` whose number format is a CJK built-in date (27-36)
+/// that the workbook has not redefined with its own `<numFmt>`.
+fn parse_cjk_date_cellxf_ids(styles_xml: &str) -> HashSet<usize> {
+    let redefined: HashSet<u16> = find_element_body(styles_xml, "numFmts")
+        .map(|block| {
+            iter_opening_tags(block, "numFmt")
+                .filter_map(|tag| xml_attr(tag, "numFmtId")?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let Some(block) = find_element_body(styles_xml, "cellXfs") else {
+        return HashSet::new();
+    };
+    iter_opening_tags(block, "xf")
+        .enumerate()
+        .filter(|(_, tag)| {
+            xml_attr(tag, "numFmtId")
+                .and_then(|v| v.parse::<u16>().ok())
+                .is_some_and(|id| (27..=36).contains(&id) && !redefined.contains(&id))
+        })
+        .map(|(idx, _)| idx)
+        .collect()
+}
+
+fn parse_workbook_sheet_paths(workbook_xml: &str, rels_xml: &str) -> Vec<(String, String)> {
+    let rid_to_target: HashMap<String, String> = iter_opening_tags(rels_xml, "Relationship")
+        .filter_map(|tag| Some((xml_attr(tag, "Id")?, xml_attr(tag, "Target")?)))
+        .collect();
+    iter_opening_tags(workbook_xml, "sheet")
+        .filter_map(|tag| {
+            let name = xml_attr(tag, "name")?;
+            let rid = xml_attr(tag, "r:id").or_else(|| xml_attr(tag, "id"))?;
+            let target = rid_to_target.get(&rid)?.trim_start_matches('/');
+            let path = if target.starts_with("xl/") {
+                target.to_string()
+            } else {
+                format!("xl/{target}")
+            };
+            Some((name, path))
+        })
+        .collect()
+}
+
+fn parse_a1_cell_ref(cell_ref: &str) -> Option<(u32, u32)> {
+    let split = cell_ref.bytes().position(|b| b.is_ascii_digit())?;
+    if split == 0 {
+        return None;
+    }
+    let (letters, digits) = cell_ref.split_at(split);
+    let mut col: u32 = 0;
+    for c in letters.bytes() {
+        let c = c.to_ascii_uppercase();
+        if !c.is_ascii_uppercase() {
+            return None;
+        }
+        col = col.checked_mul(26)?.checked_add((c - b'A') as u32 + 1)?;
+    }
+    let row: u32 = digits.parse().ok()?;
+    Some((row.checked_sub(1)?, col.checked_sub(1)?))
+}
+
+// Small XML helpers: enough for xlsx style, workbook and sheet parts.
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let bytes = tag.as_bytes();
+    let name_bytes = name.as_bytes();
+    let mut i = 0;
+    while i + name_bytes.len() + 2 < bytes.len() {
+        let is_sep = matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r');
+        if is_sep
+            && bytes[i + 1..].starts_with(name_bytes)
+            && bytes.get(i + 1 + name_bytes.len()) == Some(&b'=')
+        {
+            let q = *bytes.get(i + 2 + name_bytes.len())?;
+            if q != b'"' && q != b'\'' {
+                i += 1;
+                continue;
+            }
+            let value_start = i + 3 + name_bytes.len();
+            let len = bytes[value_start..].iter().position(|&b| b == q)?;
+            let raw = std::str::from_utf8(&bytes[value_start..value_start + len]).ok()?;
+            return Some(decode_xml_entities(raw));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_element_body<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let start = xml.find(&format!("<{name}"))?;
+    let after_open = start + xml[start..].find('>')? + 1;
+    let end = xml[after_open..].find(&format!("</{name}>"))? + after_open;
+    Some(&xml[after_open..end])
+}
+
+fn iter_opening_tags<'a>(xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+    let needle = format!("<{name}");
+    let mut pos = 0;
+    std::iter::from_fn(move || loop {
+        let start = pos + xml[pos..].find(&needle)?;
+        let after_name = start + needle.len();
+        // Skip longer element names, e.g. `<col` when looking for `<c`.
+        let next = xml.as_bytes().get(after_name).copied().unwrap_or(0);
+        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/') {
+            pos = after_name;
+            continue;
+        }
+        let end = start + xml[start..].find('>')?;
+        pos = end + 1;
+        return Some(&xml[start..=end]);
+    })
 }
 
 fn format_excel_datetime(value: &ExcelDateTime) -> String {
@@ -2322,6 +2515,40 @@ mod tests {
 
         assert!(output.contains("2025-04-14"), "{output}");
         assert!(!output.contains("45761"), "{output}");
+    }
+
+    #[test]
+    fn spreadsheet_formats_cjk_builtin_date_ids_instead_of_excel_serials() {
+        // numFmtId 31 is the built-in `yyyy年m月d日`, unknown to calamine 0.34.
+        let path = tmp_zip_with_entries(
+            "xlsx",
+            &[
+                (
+                    "_rels/.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/styles.xml",
+                    r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="31" applyNumberFormat="1"/></cellXfs></styleSheet>"#,
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Count</t></is></c></row><row r="2"><c r="A2" s="1"><v>44562</v></c><c r="B2"><v>44562</v></c></row></sheetData></worksheet>"#,
+                ),
+            ],
+        );
+        let output = extract_spreadsheet(path.to_str().unwrap()).unwrap();
+        fs::remove_file(path).unwrap();
+
+        assert!(output.contains("| 2022-01-01 | 44562 |"), "{output}");
     }
 
     #[test]

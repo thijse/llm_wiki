@@ -102,6 +102,8 @@ function localMineruV1Base(endpoint: string | undefined): string {
 async function mineruHeaders(token: string): Promise<HeadersInit> {
   return {
     "Content-Type": "application/json",
+    // An empty value makes tauri-plugin-http drop the WebView Origin, which MinerU rejects as CORS.
+    Origin: "",
     Authorization: `Bearer ${token}`,
   }
 }

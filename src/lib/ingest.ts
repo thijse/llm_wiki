@@ -1668,7 +1668,7 @@ async function autoIngestImpl(
  * the LLM follows the format spec but writes a single page in a wrong
  * language (observed ~once in 5 real-LLM runs on MiniMax-M2.7-highspeed).
  */
-function contentMatchesTargetLanguage(content: string, target: string): boolean {
+export function contentMatchesTargetLanguage(content: string, target: string): boolean {
   // Strip frontmatter
   const fmEnd = content.indexOf("\n---\n", 3)
   let body = fmEnd > 0 ? content.slice(fmEnd + 5) : content
@@ -1692,8 +1692,16 @@ function contentMatchesTargetLanguage(content: string, target: string): boolean 
   if (targetIsCjk) return detectedIsCjk
   if (distinctNonLatin.has(target)) return detected === target
   if (distinctNonLatin.has(detected)) return sameScriptFamily(target, detected)
-  return !detectedIsCjk
+  if (!detectedIsCjk) return true
+  // detectLanguage ignores ASCII, so two glossed terms in an English page
+  // read as Chinese. Judge by share of letters instead.
+  const letters = sample.match(/\p{L}/gu)?.length ?? 0
+  const cjkLetters =
+    sample.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0
+  return cjkLetters / Math.max(1, letters) < MAX_CJK_SHARE_IN_LATIN_PAGE
 }
+
+const MAX_CJK_SHARE_IN_LATIN_PAGE = 0.2
 
 function isLogPath(relativePath: string): boolean {
   return relativePath === "wiki/log.md" || relativePath.endsWith("/log.md")
@@ -2308,7 +2316,8 @@ async function writeFileBlocks(
     try {
       if (isLogPath(relativePath)) {
         const existing = await tryReadFile(fullPath)
-        const appended = existing ? `${existing}\n\n${content.trim()}` : content.trim()
+        const entry = stripLogEntryFrontmatter(content)
+        const appended = existing ? `${existing}\n\n${entry}` : entry
         await writeFile(fullPath, appended)
       } else if (
         isListingPath(relativePath)
@@ -2506,6 +2515,17 @@ async function listPagesMentioned(
   return rankPagesMentioned(analysis, pages)
 }
 
+/**
+ * Models copy page frontmatter into log blocks, and appended verbatim it
+ * piles up mid-file. Only a leading block that parses as YAML fields is
+ * removed, so an entry wrapped in `---` rules keeps its text.
+ */
+export function stripLogEntryFrontmatter(content: string): string {
+  const { frontmatter, rawBlock } = parseFrontmatter(content)
+  const leading = frontmatter !== null && rawBlock !== "" && content.startsWith(rawBlock)
+  return (leading ? content.slice(rawBlock.length) : content).trim()
+}
+
 function isOwnedOnlyBySource(content: string, sourceIdentity: string): boolean {
   const sources = parseSources(content)
   if (sources.length === 0) return false
@@ -2515,19 +2535,42 @@ function isOwnedOnlyBySource(content: string, sourceIdentity: string): boolean {
   )
 }
 
-const REVIEW_BLOCK_REGEX = /---REVIEW:\s*(\w[\w-]*)\s*\|\s*(.+?)\s*---\n([\s\S]*?)---END REVIEW---/g
+// A block ends at its closer or at the next opener, whichever comes first, so
+// one missing `---END REVIEW---` no longer folds every later block into it.
+const REVIEW_OPENER_LINE = /^[ \t]*---[ \t]*REVIEW:[ \t]*(\w[\w-]*)[ \t]*\|[ \t]*(.+?)[ \t]*---[ \t]*(?:\n|$)/gim
+const REVIEW_CLOSER_LINE = /^[ \t]*---[ \t]*END[ \t]+REVIEW[ \t]*---[ \t]*$/im
 
-function parseReviewBlocks(
+export function parseReviewBlocks(
   text: string,
   sourcePath: string,
 ): Omit<ReviewItem, "id" | "resolved" | "createdAt">[] {
   const items: Omit<ReviewItem, "id" | "resolved" | "createdAt">[] = []
-  const matches = text.matchAll(REVIEW_BLOCK_REGEX)
 
-  for (const match of matches) {
-    const rawType = match[1].trim().toLowerCase()
-    const title = match[2].trim()
-    const body = match[3].trim()
+  const openers = [...text.matchAll(REVIEW_OPENER_LINE)]
+  for (let index = 0; index < openers.length; index += 1) {
+    const opener = openers[index]
+    const headerEnd = (opener.index ?? 0) + opener[0].length
+    const isLast = index + 1 >= openers.length
+    const nextHeaderStart = isLast ? text.length : openers[index + 1].index ?? text.length
+    const closer = REVIEW_CLOSER_LINE.exec(text.slice(headerEnd, nextHeaderStart))
+    const title = opener[2].trim()
+
+    if (!closer && isLast) {
+      // Cannot be told apart from a truncated stream, so drop it.
+      console.warn(
+        `[ingest] REVIEW block "${title}" was not closed with \`---END REVIEW---\` and no further block followed; treated as truncated and dropped.`,
+      )
+      continue
+    }
+    if (!closer) {
+      console.warn(
+        `[ingest] REVIEW block "${title}" was not closed with \`---END REVIEW---\`; the block boundary was inferred from the next block.`,
+      )
+    }
+
+    const bodyEnd = closer ? headerEnd + closer.index : nextHeaderStart
+    const rawType = opener[1].trim().toLowerCase()
+    const body = text.slice(headerEnd, bodyEnd).trim()
 
     const type = (
       ["contradiction", "duplicate", "missing-page", "suggestion"].includes(rawType)
@@ -2561,9 +2604,9 @@ function parseReviewBlocks(
 
     // Description is the body minus OPTIONS, PAGES, and SEARCH lines
     const description = body
-      .replace(/^OPTIONS:.*$/m, "")
-      .replace(/^PAGES:.*$/m, "")
-      .replace(/^SEARCH:.*$/m, "")
+      .replace(/^OPTIONS:.*$/gm, "")
+      .replace(/^PAGES:.*$/gm, "")
+      .replace(/^SEARCH:.*$/gm, "")
       .trim()
 
     items.push({
@@ -2871,6 +2914,8 @@ export function buildGenerationPrompt(
     "---END REVIEW---",
     "```",
     "",
+    "Every REVIEW block MUST be closed by its own `---END REVIEW---` line, and every `---REVIEW:` header MUST start at the beginning of a line (column 0).",
+    "",
     "## Output Requirements (STRICT — deviations will cause parse failure)",
     "",
     "1. The FIRST character of your response MUST be `-` (the opening of `---FILE:`).",
@@ -2933,6 +2978,8 @@ export function buildReviewSuggestionPrompt(
     "SEARCH: query 1 | query 2 | query 3",
     "---END REVIEW---",
     "```",
+    "",
+    "Every block MUST be closed by its own `---END REVIEW---` line, and every `---REVIEW:` header MUST start at the beginning of a line. A missing closer merges two reviews into one card.",
     "",
     "Return REVIEW blocks only. Do not output FILE blocks. Do not wrap the response in markdown fences.",
     "",
@@ -4103,9 +4150,8 @@ async function executeIngestWritesImpl(
     try {
       if (isLogPath(relativePath)) {
         const existing = await tryReadFile(fullPath)
-        const appended = existing
-          ? `${existing}\n\n${content.trim()}`
-          : content.trim()
+        const entry = stripLogEntryFrontmatter(content)
+        const appended = existing ? `${existing}\n\n${entry}` : entry
         await writeFile(fullPath, appended)
       } else {
         await writeFile(fullPath, content)

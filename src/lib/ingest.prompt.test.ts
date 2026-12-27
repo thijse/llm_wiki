@@ -5,6 +5,8 @@ import {
   boundWikiIndexForPrompt,
   buildChunkAnalysisSystemPrompt,
   buildGenerationPrompt,
+  contentMatchesTargetLanguage,
+  stripLogEntryFrontmatter,
   rankPagesMentioned,
   buildPageMergeSystemPrompt,
   computeIngestGenerationMaxTokens,
@@ -459,5 +461,46 @@ describe("buildGenerationPrompt source page link", () => {
     const prompt = buildGenerationPrompt("", "", "", "a.pdf", undefined, "", "wiki/sources/books/my-book.md")
     expect(prompt).toContain("**wiki/sources/books/my-book.md**")
     expect(prompt).toContain("link to this page as [[my-book]]")
+  })
+})
+
+describe("stripLogEntryFrontmatter", () => {
+  it("removes leading frontmatter", () => {
+    expect(stripLogEntryFrontmatter('---\ntype: log\ntitle: "Log: x"\n---\n## [2026-01-01] ingest | x\n'))
+      .toBe("## [2026-01-01] ingest | x")
+  })
+
+  it("keeps an entry wrapped in horizontal rules", () => {
+    const entry = "---\n## [2026-01-01] ingest | x\n\n- did a thing\n---"
+    expect(stripLogEntryFrontmatter(entry)).toBe(entry)
+  })
+
+  it("keeps text that comes before a frontmatter block", () => {
+    const entry = "## [2026-01-01] ingest | x\n---\ntype: log\n---\n- did a thing"
+    expect(stripLogEntryFrontmatter(entry)).toContain("## [2026-01-01] ingest | x")
+  })
+})
+
+describe("contentMatchesTargetLanguage", () => {
+  const page = (body: string) => `---\ntype: concept\n---\n${body}`
+  const english = "The **term premium (\u671f\u9650\u6ea2\u4ef7)** is the extra yield for holding a long bond. ".repeat(3)
+    + "It is estimated from a model of the yield curve and changes through the cycle. ".repeat(8)
+  const chinese = "\u671f\u9650\u6ea2\u4ef7\u662f\u6295\u8d44\u8005\u6301\u6709\u957f\u671f\u503a\u5238\u800c\u8981\u6c42\u7684\u989d\u5916\u6536\u76ca\uff0c\u5b83\u968f\u7ecf\u6d4e\u5468\u671f\u53d8\u5316\u3002".repeat(12)
+
+  it("keeps an English page that glosses terms in Chinese", () => {
+    expect(contentMatchesTargetLanguage(page(english), "English")).toBe(true)
+  })
+
+  it("rejects a Chinese page when the target is English", () => {
+    expect(contentMatchesTargetLanguage(page(chinese), "English")).toBe(false)
+  })
+
+  it("rejects a Chinese page that keeps some English terms", () => {
+    const mixed = "\u671f\u9650\u6ea2\u4ef7 (term premium) \u662f\u6295\u8d44\u8005\u6301\u6709\u957f\u671f\u503a\u5238\u800c\u8981\u6c42\u7684\u989d\u5916\u6536\u76ca\uff0c\u5b83\u968f\u5468\u671f\u53d8\u5316\u3002".repeat(12)
+    expect(contentMatchesTargetLanguage(page(mixed), "English")).toBe(false)
+  })
+
+  it("still rejects an English page when the target is Chinese", () => {
+    expect(contentMatchesTargetLanguage(page(english.split("(\u671f\u9650\u6ea2\u4ef7)").join("")), "Chinese")).toBe(false)
   })
 })

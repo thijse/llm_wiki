@@ -114,7 +114,8 @@ fn cancel_key(project_id: &str, session_id: &str, run_id: &str) -> String {
 }
 
 fn normalize_key(value: &str) -> String {
-    value.replace(['\\', '/'], "_")
+    // `:` too: cancel_key joins fields with `::`, so a `:` in one field could collide with another pair.
+    value.replace(['\\', '/', ':'], "_")
 }
 
 #[cfg(test)]
@@ -149,6 +150,16 @@ mod tests {
         registry.finish("p2", "same", "r1");
         assert!(registry.cancel("p2", "same", Some("r2")));
         assert!(r2.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_registry_does_not_collide_on_embedded_delimiter() {
+        let registry = AgentCancellationRegistry::default();
+        let target = registry.start("p1", "a::b", "c");
+        let unrelated = registry.start("p1", "a", "b::c");
+        assert!(registry.cancel("p1", "a::b", Some("c")));
+        assert!(target.is_cancelled());
+        assert!(!unrelated.is_cancelled());
     }
 
     #[test]
