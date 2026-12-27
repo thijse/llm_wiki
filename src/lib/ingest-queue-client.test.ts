@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const workerCall = vi.hoisted(() => vi.fn())
@@ -10,6 +12,7 @@ vi.mock("@/commands/fs", () => fsMocks)
 
 import {
   applyQueueSnapshot,
+  clearAllTasks,
   enqueueBatch,
   getQueue,
   getQueueSummary,
@@ -78,6 +81,20 @@ describe("ingest queue client in worker mode", () => {
     expect(workerCall).toHaveBeenCalledWith("ingest.enqueueBatch", { args: ["p1", files] }, expect.any(Number))
     pauseProcessing()
     expect(workerCall).toHaveBeenCalledWith("ingest.pauseProcessing", { args: [] }, undefined)
+  })
+
+  it("clears the whole queue in the worker", async () => {
+    workerCall.mockResolvedValueOnce(3)
+    await expect(clearAllTasks()).resolves.toBe(3)
+    expect(workerCall).toHaveBeenCalledWith("ingest.clearAllTasks", { args: [] }, undefined)
+  })
+
+  it("only calls queue methods that the worker offers", async () => {
+    const { INGEST_QUEUE_METHODS } = await import("@/worker/ingest-service")
+    const source = readFileSync(resolve(__dirname, "ingest-queue-client.ts"), "utf8")
+    const called = [...source.matchAll(/\bcall<[^>]*>\("(\w+)"/g)].map((m) => m[1])
+    expect(called.length).toBeGreaterThan(10)
+    expect(called.filter((name) => !INGEST_QUEUE_METHODS.includes(name))).toEqual([])
   })
 
   it("restores the queue in the worker and refreshes the mirror", async () => {

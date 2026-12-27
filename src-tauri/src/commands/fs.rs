@@ -2596,6 +2596,51 @@ mod tests {
     }
 
     #[test]
+    fn cjk_date_styles_skip_formats_the_workbook_redefines() {
+        let styles = r#"<styleSheet><numFmts count="1"><numFmt numFmtId="31" formatCode="0.00"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="31"/><xf numFmtId="27"/><xf numFmtId="14"/></cellXfs></styleSheet>"#;
+        assert_eq!(parse_cjk_date_cellxf_ids(styles), HashSet::from([2]));
+        assert!(parse_cjk_date_cellxf_ids("<styleSheet/>").is_empty());
+    }
+
+    #[test]
+    fn a1_cell_refs_become_zero_based_row_and_column() {
+        assert_eq!(parse_a1_cell_ref("A1"), Some((0, 0)));
+        assert_eq!(parse_a1_cell_ref("b2"), Some((1, 1)));
+        assert_eq!(parse_a1_cell_ref("AA10"), Some((9, 26)));
+        assert_eq!(parse_a1_cell_ref("12"), None);
+        assert_eq!(parse_a1_cell_ref("A0"), None);
+        assert_eq!(parse_a1_cell_ref("A"), None);
+        assert_eq!(parse_a1_cell_ref("A-1"), None);
+    }
+
+    #[test]
+    fn workbook_sheets_resolve_to_their_part_paths() {
+        let workbook = r#"<workbook><sheets><sheet name="One" sheetId="1" r:id="rId1"/><sheet name="Two &amp; more" sheetId="2" r:id="rId2"/><sheet name="Lost" sheetId="3" r:id="rId9"/></sheets></workbook>"#;
+        let rels = r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>"#;
+        assert_eq!(
+            parse_workbook_sheet_paths(workbook, rels),
+            vec![
+                ("One".to_string(), "xl/worksheets/sheet1.xml".to_string()),
+                (
+                    "Two & more".to_string(),
+                    "xl/worksheets/sheet2.xml".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn xml_helpers_match_whole_names_only() {
+        let xml = r#"<cols><col min="1"/></cols><c r="A1" s='2'/><cell r="X"/><c r="B1">"#;
+        let tags: Vec<&str> = iter_opening_tags(xml, "c").collect();
+        assert_eq!(tags, vec![r#"<c r="A1" s='2'/>"#, r#"<c r="B1">"#]);
+        assert_eq!(xml_attr(tags[0], "s").as_deref(), Some("2"));
+        assert_eq!(xml_attr(r#"<sheet r:id="rId1"/>"#, "id"), None);
+        assert_eq!(find_element_body("<a><b>x</b></a>", "b"), Some("x"));
+        assert_eq!(find_element_body("<a/>", "b"), None);
+    }
+
+    #[test]
     fn excel_datetime_formatter_preserves_times_and_durations() {
         use calamine::ExcelDateTimeType;
 

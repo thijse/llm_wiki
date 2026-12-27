@@ -232,3 +232,25 @@ describe("forgetProject", () => {
     expect(keysOf("projectLlmOverrides")).toEqual(["b"])
   })
 })
+
+describe("project registry reads", () => {
+  it("removes one registry entry", async () => {
+    const { removeProjectInfo } = await import("./project-identity")
+    seed()
+    await removeProjectInfo("a")
+    expect(keysOf("projectRegistry")).toEqual(["b"])
+  })
+
+  it("throws on a failed read instead of writing back an empty registry", async () => {
+    const { loadRegistry, readRegistry, removeProjectInfo } = await import("./project-identity")
+    seed()
+    failingReads.add("projectRegistry")
+
+    await expect(readRegistry()).rejects.toThrow("cannot read projectRegistry")
+    await expect(removeProjectInfo("a")).rejects.toThrow()
+    // Lookups still get an empty registry instead of an error.
+    await expect(loadRegistry()).resolves.toEqual({})
+    failingReads.clear()
+    expect(keysOf("projectRegistry")).toEqual(["a", "b"])
+  })
+})

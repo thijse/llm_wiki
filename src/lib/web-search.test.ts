@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   getDeepResearchConfigurationIssue,
+  getSearchProviderConfigurationIssue,
   hasConfiguredDeepResearchSources,
   hasConfiguredSearchProvider,
   resolveSearchConfig,
+  selectSearchProvider,
   toggleSearchProvider,
   webSearch,
 } from "./web-search"
@@ -170,5 +172,72 @@ describe("webSearch", () => {
       },
       deepResearchSource: "web",
     })).toEqual({ kind: "missing-api-key", provider: "serpapi" })
+  })
+
+  it("names what each provider still needs", () => {
+    expect(getSearchProviderConfigurationIssue({ provider: "none", apiKey: "" }))
+      .toEqual({ kind: "no-provider" })
+    expect(getSearchProviderConfigurationIssue({ provider: "searxng", apiKey: "", searXngUrl: "  " }))
+      .toEqual({ kind: "missing-url", provider: "searxng" })
+    expect(getSearchProviderConfigurationIssue({ provider: "tavily", apiKey: " " }))
+      .toEqual({ kind: "missing-api-key", provider: "tavily" })
+    expect(getSearchProviderConfigurationIssue({ provider: "firecrawl", apiKey: "" })).toBeNull()
+    expect(getSearchProviderConfigurationIssue({ provider: "tavily", apiKey: "key" })).toBeNull()
+  })
+
+  it("selects a provider with its own saved settings", () => {
+    const config = {
+      provider: "tavily" as const,
+      apiKey: "tavily-key",
+      providerConfigs: {
+        tavily: { apiKey: "tavily-key" },
+        searxng: { searXngUrl: "https://search.example.com", searXngCategories: ["news"] },
+      },
+    }
+    const searxng = selectSearchProvider(config, "searxng")
+    expect(searxng.provider).toBe("searxng")
+    expect(searxng.apiKey).toBe("")
+    expect(searxng.searXngUrl).toBe("https://search.example.com")
+    expect(searxng.searXngCategories).toEqual(["news"])
+
+    const unset = selectSearchProvider(config, "brave")
+    expect(unset.provider).toBe("brave")
+    expect(unset.apiKey).toBe("")
+
+    expect(selectSearchProvider(config, "none").provider).toBe("none")
+  })
+
+  it("turns the active provider off when it is toggled again", () => {
+    const result = toggleSearchProvider({ provider: "tavily", apiKey: "tavily-key" }, "tavily")
+    expect(result.ok && result.config.provider).toBe("none")
+  })
+
+  it("explains Deep Research problems for AnyTXT and for both sources", () => {
+    const anyTxtOff = { enabled: false, endpoint: "" }
+    expect(getDeepResearchConfigurationIssue({
+      provider: "tavily",
+      apiKey: "key",
+      deepResearchSource: "anytxt",
+      anyTxt: anyTxtOff,
+    })).toEqual({ kind: "anytxt-not-configured" })
+    expect(getDeepResearchConfigurationIssue({
+      provider: "none",
+      apiKey: "",
+      deepResearchSource: "both",
+      anyTxt: anyTxtOff,
+    })).toEqual({ kind: "no-sources-configured" })
+    // With both sources, a half-set-up web provider is named, not hidden.
+    expect(getDeepResearchConfigurationIssue({
+      provider: "tavily",
+      apiKey: "",
+      deepResearchSource: "both",
+      anyTxt: anyTxtOff,
+    })).toEqual({ kind: "missing-api-key", provider: "tavily" })
+    expect(getDeepResearchConfigurationIssue({
+      provider: "tavily",
+      apiKey: "",
+      deepResearchSource: "both",
+      anyTxt: { enabled: true, endpoint: "http://127.0.0.1:9920" },
+    })).toBeNull()
   })
 })

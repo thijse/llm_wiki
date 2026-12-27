@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 import type { LlmConfig } from "@/stores/wiki-store"
 import {
+  isAdaptiveAnthropicModel,
+  isBigModelEndpoint,
+  isGlmAtLeast,
   normalizeReasoningForProvider,
   parseGlmVersion,
+  rejectsAnthropicSamplingParams,
   resolveReasoningCapabilities,
 } from "./reasoning-capabilities"
 
@@ -76,6 +80,39 @@ describe("reasoning capabilities", () => {
     expect(parseGlmVersion("zhipu/glm-4.6")).toEqual({ major: 4, minor: 6 })
     expect(parseGlmVersion("glm-z1-flash")).toBeNull()
     expect(parseGlmVersion("deepseek-v4-flash")).toBeNull()
+  })
+
+  it("compares GLM generations by major, then minor version", () => {
+    expect(isGlmAtLeast({ major: 4, minor: 5 }, 4, 5)).toBe(true)
+    expect(isGlmAtLeast({ major: 4, minor: 4 }, 4, 5)).toBe(false)
+    expect(isGlmAtLeast({ major: 5, minor: 0 }, 4, 5)).toBe(true)
+    expect(isGlmAtLeast({ major: 5, minor: 1 }, 5, 2)).toBe(false)
+  })
+
+  it("recognises the BigModel endpoint only by its host", () => {
+    expect(isBigModelEndpoint("https://open.bigmodel.cn/api/paas/v4")).toBe(true)
+    expect(isBigModelEndpoint("https://OPEN.BIGMODEL.CN:443/api")).toBe(true)
+    expect(isBigModelEndpoint("https://open.bigmodel.cn.example.com/v1")).toBe(false)
+    expect(isBigModelEndpoint("https://proxy.example.com/open.bigmodel.cn")).toBe(false)
+  })
+
+  it("drops sampling settings for Opus 4.7 and later and for every Claude 5", () => {
+    const anthropic = (model: string) => config("anthropic", model)
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-opus-4-7"))).toBe(true)
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-sonnet-5-5"))).toBe(true)
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-haiku-5"))).toBe(true)
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-opus-4-6"))).toBe(false)
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-sonnet-4-7"))).toBe(false)
+    // The date in a dated name is not a minor version.
+    expect(rejectsAnthropicSamplingParams(anthropic("claude-opus-4-20250514"))).toBe(false)
+    // Other providers keep their settings, even with a Claude model name.
+    expect(rejectsAnthropicSamplingParams(config("custom", "claude-opus-4-7"))).toBe(false)
+  })
+
+  it("uses adaptive thinking from Claude 4.6 on", () => {
+    expect(isAdaptiveAnthropicModel(config("anthropic", "claude-sonnet-4-6"))).toBe(true)
+    expect(isAdaptiveAnthropicModel(config("anthropic", "claude-opus-5"))).toBe(true)
+    expect(isAdaptiveAnthropicModel(config("anthropic", "claude-sonnet-4-5-20250929"))).toBe(false)
   })
 
   it("limits OpenAI reasoning models to representable effort levels", () => {

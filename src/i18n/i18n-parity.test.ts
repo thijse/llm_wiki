@@ -158,9 +158,11 @@ describe("i18n bundle parity", () => {
     // Dynamic keys such as `sidebar.typeLabels.${type}` cannot be proven
     // statically and remain covered by bundle parity plus their fallback.
     const literalKey = /(?:\bt|i18n\.t)\(\s*["']([^"']+)["']/g
+    // Keys kept in data for a later t() call, such as `hintKey: "settings..."`.
+    const dataKey = /\b\w*Key:\s*["']((?:settings|sources|research|review|welcome|layout|activity)\.[\w.]+)["']/g
     for (const file of sourceFiles) {
       const source = readFileSync(file, "utf8")
-      for (const match of source.matchAll(literalKey)) {
+      for (const match of [...source.matchAll(literalKey), ...source.matchAll(dataKey)]) {
         if (!enKeys.has(match[1])) missing.add(match[1])
       }
     }

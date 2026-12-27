@@ -178,6 +178,7 @@ vi.mock("./mineru", () => ({
 import {
   autoIngest,
   buildFallbackSourceSummary,
+  buildLongSourceSectionPrompt,
   executeIngestWrites,
   groupChunksIntoSections,
   hasMineruImageRefs,
@@ -1040,6 +1041,21 @@ describe("autoIngest source summary paths", () => {
       )
       expect(sections.map((s) => s.notes)).toEqual(["na\n\nnb", "nc", "nd"])
       expect(sections[0].text).toBe(`${"a".repeat(40)}\n\n${"b".repeat(40)}`)
+    })
+
+    it("builds a section prompt that lists finished pages only when continuing", () => {
+      const section = { text: "SECTION BODY", notes: "SECTION NOTES" }
+      const first = buildLongSourceSectionPrompt("a/report.md", 2, 5, "DIGEST", section, [])
+      expect(first).toContain("**a/report.md**")
+      expect(first).toContain("section 2 of 5")
+      expect(first).toContain("DIGEST")
+      expect(first).toContain("## Section Analysis Notes\nSECTION NOTES")
+      expect(first).toContain("## Section Text\nSECTION BODY")
+      expect(first).not.toContain("Already emitted")
+
+      const resumed = buildLongSourceSectionPrompt("a/report.md", 2, 5, "DIGEST", section, ["wiki/concepts/x.md"])
+      expect(resumed).toContain("## Already emitted for this section")
+      expect(resumed).toContain("- wiki/concepts/x.md")
     })
   })
 

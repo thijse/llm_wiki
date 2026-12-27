@@ -24,6 +24,13 @@ describe("language metadata", () => {
     expect(sameScriptFamily("Czech", "English")).toBe(true)
   })
 
+  it("provides Hungarian rendering and prompt metadata", () => {
+    expect(getLanguagePromptName("Hungarian")).toBe("Hungarian / magyar")
+    expect(getTextDirection("Hungarian")).toBe("ltr")
+    expect(getHtmlLang("Hungarian")).toBe("hu")
+    expect(sameScriptFamily("Hungarian", "English")).toBe(true)
+  })
+
   it("defaults unknown languages to LTR with the original prompt name", () => {
     expect(getLanguagePromptName("Vietnamese")).toBe("Vietnamese")
     expect(getTextDirection("Vietnamese")).toBe("ltr")

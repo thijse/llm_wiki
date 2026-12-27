@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { nextPanelWidth, panelOuterWidth, panelReserve } from "./panel-resize-handle"
+import { nextPanelWidth, panelMaxWidth, panelOuterWidth, panelReserve } from "./panel-resize-handle"
 
 const base = { startWidth: 300, min: 150, containerWidth: 1000, reserve: 126 }
 
@@ -23,6 +23,10 @@ describe("nextPanelWidth", () => {
 
   it("keeps the minimum width", () => {
     expect(nextPanelWidth({ ...base, side: "left", deltaX: -5000 })).toBe(150)
+  })
+
+  it("gives the same limit as CSS, so a panel still fits after the window shrinks", () => {
+    expect(panelMaxWidth(panelReserve())).toBe("calc(100% - 126px)")
   })
 
   it("leaves room for an open panel on the other side", () => {
