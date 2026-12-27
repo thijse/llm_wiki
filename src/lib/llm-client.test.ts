@@ -102,6 +102,8 @@ function openAiSseToken(content: string): string {
   return `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}`
 }
 
+const textOf = (body: unknown): string => (typeof body === "string" ? body : "")
+
 describe("streamChat — buffered streaming responses", () => {
   beforeEach(() => mockHttpFetch.mockReset())
 
@@ -199,8 +201,8 @@ describe("streamChat — buffered streaming responses", () => {
     )
 
     expect(mockHttpFetch).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(String(mockHttpFetch.mock.calls[0][1]?.body)).temperature).toBe(0.1)
-    const retryBody = JSON.parse(String(mockHttpFetch.mock.calls[1][1]?.body))
+    expect(JSON.parse(textOf(mockHttpFetch.mock.calls[0][1]?.body)).temperature).toBe(0.1)
+    const retryBody = JSON.parse(textOf(mockHttpFetch.mock.calls[1][1]?.body))
     expect(retryBody.temperature).toBeUndefined()
     expect(retryBody.max_tokens).toBe(512)
     expect(onToken).toHaveBeenCalledWith("retried")
@@ -466,7 +468,7 @@ describe("streamChat — non-streaming HTTP responses", () => {
     expect(onToken).toHaveBeenCalledWith("complete answer")
     expect(onDone).toHaveBeenCalledTimes(1)
     expect(onError).not.toHaveBeenCalled()
-    expect(JSON.parse(String(mockHttpFetch.mock.calls[0][1]?.body))).toMatchObject({ stream: false })
+    expect(JSON.parse(textOf(mockHttpFetch.mock.calls[0][1]?.body))).toMatchObject({ stream: false })
   })
 
   it("reports an empty complete response instead of silently succeeding", async () => {

@@ -2241,8 +2241,12 @@ const WIKILINK_TARGET = /\[\[([^\]|#]+)/g
 export function withSourcePageList(summary: string, pagePaths: readonly string[]): string {
   const folders = new Map<string, Set<string>>()
   const add = (folder: string, slug: string) => {
-    if (!folders.has(folder)) folders.set(folder, new Set())
-    folders.get(folder)!.add(slug)
+    let slugs = folders.get(folder)
+    if (!slugs) {
+      slugs = new Set()
+      folders.set(folder, slugs)
+    }
+    slugs.add(slug)
   }
   let body = summary
   const start = summary.indexOf(`\n${SOURCE_PAGE_LIST_HEADING}\n`)
@@ -2266,7 +2270,7 @@ export function withSourcePageList(summary: string, pagePaths: readonly string[]
     [...body.matchAll(WIKILINK_TARGET)].map((m) => getFileName(m[1].trim()).toLowerCase()),
   )
   const sections = [...folders.keys()].sort().flatMap((folder) => {
-    const slugs = [...folders.get(folder)!].filter((s) => !linked.has(s.toLowerCase())).sort()
+    const slugs = [...(folders.get(folder) ?? [])].filter((s) => !linked.has(s.toLowerCase())).sort()
     return slugs.length > 0 ? [`### ${folder}`, "", ...slugs.map((s) => `- [[${s}]]`), ""] : []
   })
   if (sections.length === 0) return body
@@ -2751,6 +2755,7 @@ function isOwnedOnlyBySource(content: string, sourceIdentity: string): boolean {
 // one missing `---END REVIEW---` no longer folds every later block into it.
 const REVIEW_OPENER_LINE = /^[ \t]*---[ \t]*REVIEW:[ \t]*(\w[\w-]*)[ \t]*\|[ \t]*(.+?)[ \t]*---[ \t]*(?:\n|$)/gim
 const REVIEW_CLOSER_LINE = /^[ \t]*---[ \t]*END[ \t]+REVIEW[ \t]*---[ \t]*$/im
+const PARSED_REVIEW_TYPES: readonly ReviewItem["type"][] = ["contradiction", "duplicate", "missing-page", "suggestion"]
 
 export function parseReviewBlocks(
   text: string,
@@ -2784,11 +2789,8 @@ export function parseReviewBlocks(
     const rawType = opener[1].trim().toLowerCase()
     const body = text.slice(headerEnd, bodyEnd).trim()
 
-    const type = (
-      ["contradiction", "duplicate", "missing-page", "suggestion"].includes(rawType)
-        ? rawType
-        : "confirm"
-    ) as ReviewItem["type"]
+    const type: ReviewItem["type"] =
+      PARSED_REVIEW_TYPES.find((reviewType) => reviewType === rawType) ?? "confirm"
 
     // Parse OPTIONS line
     const optionsMatch = body.match(/^OPTIONS:\s*(.+)$/m)

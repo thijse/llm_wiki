@@ -135,7 +135,7 @@ function normalizeBlockScalarsInFrontmatter(content: string): string {
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
 
-    const value = (parsed as Record<string, unknown>)[match[1]]
+    const value: unknown = Object.entries(parsed).find(([key]) => key === match[1])?.[1]
     if (typeof value !== "string") continue
     const normalized = value.replace(/\s*\n\s*/g, " ").trim()
     const inlineValue = yaml.dump(normalized, { lineWidth: -1 }).trimEnd()

@@ -230,9 +230,13 @@ export function SourcesView() {
     }
   }, [finishImport, llmConfig, loadSources, project, sourceWatchConfig, t, tryStartImport])
 
-  handleNativeDropRef.current = (paths) => {
-    void handleNativeDrop(paths)
-  }
+  useEffect(() => {
+    handleNativeDropRef.current = (paths) => {
+      handleNativeDrop(paths).catch((err: unknown) => {
+        console.error("[sources] failed to import dropped items:", err)
+      })
+    }
+  }, [handleNativeDrop])
 
   useEffect(() => {
     const source = windowDragDropSource()
@@ -510,7 +514,14 @@ export function SourcesView() {
             <Button variant="outline" onClick={() => setUrlDialogOpen(false)} disabled={importing}>
               {t("common.close")}
             </Button>
-            <Button onClick={() => void handleImportUrls()} disabled={importing || !urlInput.trim()}>
+            <Button
+              onClick={() => {
+                handleImportUrls().catch((err: unknown) => {
+                  setUrlError(err instanceof Error ? err.message : String(err))
+                })
+              }}
+              disabled={importing || !urlInput.trim()}
+            >
               {importing ? t("sources.importing") : t("sources.urlImport.submit")}
             </Button>
           </DialogFooter>

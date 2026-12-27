@@ -76,8 +76,10 @@ export function WelcomeScreen({
   }
 
   function handleLanguageSelect(lang: string) {
-    void i18n.changeLanguage(lang)
-    void saveLanguage(lang).catch((err) => {
+    i18n.changeLanguage(lang).catch((err: unknown) => {
+      console.warn("[welcome] failed to switch UI language:", err)
+    })
+    saveLanguage(lang).catch((err: unknown) => {
       console.warn("[welcome] failed to persist UI language:", err)
     })
   }
@@ -163,9 +165,11 @@ export function WelcomeScreen({
                       tabIndex={0}
                       title={missing ? t("welcome.forgetProject") : undefined}
                       aria-label={missing ? t("welcome.forgetProject") : undefined}
-                      onClick={(e) => handleRemoveRecent(e, proj)}
+                      onClick={(e) => {
+                        handleRemoveRecent(e, proj).catch(() => {})
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRemoveRecent(e, proj)
+                        if (e.key === "Enter") handleRemoveRecent(e, proj).catch(() => {})
                       }}
                       className={`ml-2 shrink-0 rounded p-1 transition-opacity hover:bg-destructive/10 ${
                         missing ? "opacity-100" : "opacity-0 group-hover:opacity-100"

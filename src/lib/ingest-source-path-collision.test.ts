@@ -189,6 +189,8 @@ import { parseWithMineruResult } from "./mineru"
 const mockStreamChat = vi.mocked(streamChat)
 const mockParseWithMineru = vi.mocked(parseWithMineruResult)
 
+const textOf = (content: unknown): string => (typeof content === "string" ? content : "")
+
 describe("autoIngest source summary paths", () => {
   let tmp: { path: string; cleanup: () => Promise<void> } | undefined
 
@@ -849,15 +851,15 @@ describe("autoIngest source summary paths", () => {
     expect(String(chunkCalls[1][1]?.[1]?.content ?? "")).toContain(
       "Digest after chunk 1: stable context 1.",
     )
-    expect(String(chunkCalls[1][1]?.[1]?.content ?? "")).not.toContain(
+    expect(textOf(chunkCalls[1][1]?.[1]?.content)).not.toContain(
       "introduced topic 1",
     )
 
     const generationCall = mockStreamChat.mock.calls.find(([, messages]) =>
-      String(messages?.[1]?.content ?? "").includes("Long Source Context"),
+      textOf(messages?.[1]?.content).includes("Long Source Context"),
     )
     expect(generationCall).toBeTruthy()
-    const generationPrompt = String(generationCall?.[1]?.[1]?.content ?? "")
+    const generationPrompt = textOf(generationCall?.[1]?.[1]?.content)
     expect(generationPrompt).toContain(
       `Digest after chunk ${chunkCalls.length}: stable context ${chunkCalls.length}.`,
     )
@@ -889,10 +891,10 @@ describe("autoIngest source summary paths", () => {
     ].join("\n")
     const llmConfig = () => ({ ...useWikiStore.getState().llmConfig, maxContextSize: 20_000 })
     const sectionCalls = () => mockStreamChat.mock.calls.filter(([, messages]) =>
-      String(messages?.[1]?.content ?? "").includes("## Section Text"),
+      textOf(messages?.[1]?.content).includes("## Section Text"),
     )
     const finalCall = () => mockStreamChat.mock.calls.find(([, messages]) =>
-      String(messages?.[1]?.content ?? "").includes("Long Source Context"),
+      textOf(messages?.[1]?.content).includes("Long Source Context"),
     )
     const writeSource = () => writeFileRaw(
       `${tmp!.path}/raw/sources/project-a/sections.md`,
@@ -913,13 +915,13 @@ describe("autoIngest source summary paths", () => {
 
       const calls = sectionCalls()
       expect(calls).toHaveLength(3)
-      expect(String(calls[0][1]?.[1]?.content)).toContain("AAAA")
-      expect(String(calls[0][1]?.[1]?.content)).not.toContain("BBBB")
-      expect(String(calls[1][1]?.[1]?.content)).toContain("BBBB")
+      expect(textOf(calls[0][1]?.[1]?.content)).toContain("AAAA")
+      expect(textOf(calls[0][1]?.[1]?.content)).not.toContain("BBBB")
+      expect(textOf(calls[1][1]?.[1]?.content)).toContain("BBBB")
       // The second pass is told what the first one wrote, so it can extend it.
-      expect(String(calls[1][1]?.[0]?.content)).toContain("wiki/concepts/first-topic.md")
+      expect(textOf(calls[1][1]?.[0]?.content)).toContain("wiki/concepts/first-topic.md")
 
-      const final = String(finalCall()?.[1]?.[1]?.content)
+      const final = textOf(finalCall()?.[1]?.[1]?.content)
       expect(final).toContain("- wiki/concepts/first-topic.md")
       expect(final).toContain("- wiki/concepts/second-topic.md")
       expect(written).toEqual(expect.arrayContaining(["wiki/concepts/first-topic.md", "wiki/concepts/second-topic.md"]))
@@ -940,11 +942,11 @@ describe("autoIngest source summary paths", () => {
 
       const calls = sectionCalls()
       expect(calls).toHaveLength(4)
-      expect(String(calls[1][1]?.[1]?.content)).toContain("AAAA")
-      expect(String(calls[1][1]?.[1]?.content)).toContain("Already emitted for this section")
-      expect(String(calls[1][1]?.[1]?.content)).toContain("- wiki/concepts/first-topic.md")
-      expect(String(calls[2][1]?.[1]?.content)).toContain("BBBB")
-      expect(String(calls[2][1]?.[1]?.content)).not.toContain("Already emitted")
+      expect(textOf(calls[1][1]?.[1]?.content)).toContain("AAAA")
+      expect(textOf(calls[1][1]?.[1]?.content)).toContain("Already emitted for this section")
+      expect(textOf(calls[1][1]?.[1]?.content)).toContain("- wiki/concepts/first-topic.md")
+      expect(textOf(calls[2][1]?.[1]?.content)).toContain("BBBB")
+      expect(textOf(calls[2][1]?.[1]?.content)).not.toContain("Already emitted")
     })
 
     it("resumes after a failed section and keeps the finished ones", async () => {
@@ -959,7 +961,7 @@ describe("autoIngest source summary paths", () => {
 
       const calls = sectionCalls()
       expect(calls).toHaveLength(2)
-      expect(String(calls[0][1]?.[1]?.content)).toContain("BBBB")
+      expect(textOf(calls[0][1]?.[1]?.content)).toContain("BBBB")
       expect(written).toEqual(expect.arrayContaining(["wiki/concepts/first-topic.md", "wiki/concepts/second-topic.md"]))
     })
 

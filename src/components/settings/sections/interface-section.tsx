@@ -38,9 +38,11 @@ export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
   const handleLanguageChange = (lang: UiLanguage) => {
     setDraft("uiLanguage", lang)
     if (normalizeUiLanguage(i18n.language) !== lang) {
-      void i18n.changeLanguage(lang)
+      i18n.changeLanguage(lang).catch((err: unknown) => {
+        console.warn("[settings] failed to switch UI language:", err)
+      })
     }
-    void saveLanguage(lang).catch((err) => {
+    saveLanguage(lang).catch((err: unknown) => {
       console.warn("[settings] failed to persist UI language:", err)
     })
   }

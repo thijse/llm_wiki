@@ -32,9 +32,7 @@ export function normalizeUiLanguage(value: unknown): UiLanguage | null {
   const lower = value.trim().toLowerCase()
   if (!lower) return null
   const base = lower.split(/[-_]/)[0]
-  return (SUPPORTED_LANGUAGES as readonly string[]).includes(base)
-    ? (base as UiLanguage)
-    : null
+  return SUPPORTED_LANGUAGES.find((lang) => lang === base) ?? null
 }
 
 /**
