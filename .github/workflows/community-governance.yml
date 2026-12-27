@@ -1,0 +1,37 @@
+name: Community governance
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  issue_comment:
+    types: [created, edited, deleted]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: community-governance
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.repository == 'thijse/llm_wiki' && (github.event_name != 'issue_comment' || github.event.issue.pull_request != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      actions: read
+      statuses: write
+    steps:
+      - name: Checkout trusted default branch (never the PR)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Evaluate trusted policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMUNITY_START_AT: ${{ vars.COMMUNITY_START_AT }}
+          COMMUNITY_AUTO_MERGE: ${{ vars.COMMUNITY_AUTO_MERGE }}
+        run: node .github/governance/reconcile.cjs

@@ -1,10 +1,14 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -18,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -44,19 +50,47 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm ci
 
       - name: Check frontend build
-        run: npx vite build
+        run: npm run build
+
+      - name: Frontend mock tests
+        if: matrix.platform == 'ubuntu-22.04'
+        run: npm run test:mocks
+
+      - name: Governance policy tests
+        if: matrix.platform == 'ubuntu-22.04'
+        run: node --test .github/governance/policy.test.cjs
 
       - name: Prepare MCP server resources
         run: |
           npm --prefix mcp-server ci
           npm run mcp:build
 
+      - name: MCP unit tests
+        if: matrix.platform == 'ubuntu-22.04'
+        run: npm run mcp:test
+
       - name: Check Rust build
         working-directory: src-tauri
-        run: cargo build
+        run: cargo build --locked
+
+      - name: Rust library tests
+        if: matrix.platform == 'ubuntu-22.04'
+        working-directory: src-tauri
+        run: cargo test --locked --lib
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all matrix builds and tests
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: test "$RESULT" = success
