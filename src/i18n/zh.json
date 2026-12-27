@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} 个问题"
   },
   "review": {
-    "tabs": { "items": "待审阅 ({{count}})", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
+    "tabs": { "items": "待审阅 ({{count}})", "people": "人物 ({{count}})", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
     "title": "待审阅",
     "clearResolved": "清除已解决",
     "refresh": "刷新",
@@ -468,6 +468,32 @@
     "tierMaybe": "观望",
     "tierDrop": "忽略",
     "tierEmpty": "此档没有条目。"
+  },
+  "peopleReview": {
+    "needsReviewTab": "待确认 ({{count}})",
+    "directoryRulesTab": "人物与规则 ({{people}} 人，{{rules}} 条规则)",
+    "runNow": "运行姓名解析",
+    "empty": "当前没有需要确认的歧义人名或待新建人物页面。",
+    "batchNewPeopleHint": "有 {{count}} 位重复出现的人物尚未创建人物页面。",
+    "createAllNewPeople": "创建全部 {{count}} 个人物页面",
+    "createAndLink": "创建人物页并添加链接",
+    "mapAsAlias": "映射为已有别名",
+    "notAPerson": "不是人名",
+    "ambiguousTitle": "歧义提及：“{{mention}}”",
+    "aiNote": "AI 线索说明：{{reason}}",
+    "linkToCandidate": "链接到 {{name}}",
+    "saveGlobalAlias": "同时保存为全库通用的别名映射规则",
+    "leaveUnlinkedHere": "在本页保持不链接",
+    "ignoreEverywhere": "始终忽略该词",
+    "addAliasHeading": "手动添加映射规则",
+    "aliasPlaceholder": "别名、缩写或邮箱...",
+    "addAliasButton": "保存别名",
+    "basePagesHeading": "人物主文件 ({{count}})",
+    "noBasePages": "当前项目中还没有 wiki/people/*.md 页面。",
+    "aliasesLabel": "已知别名",
+    "topicsLabel": "相关主题",
+    "rulesHeading": "已保存的映射与忽略规则 ({{count}})",
+    "ignoredRuleLabel": "不添加链接"
   },
   "settings": {
     "title": "设置",
@@ -577,6 +603,17 @@
         "builtInAfterIngestNote": "每当处理来源完成时也会自动运行。",
         "openLintFindings": "打开检查结果",
         "openDuplicateFindings": "打开重复项结果",
+        "openPeopleFindings": "打开人物审阅页",
+        "peopleResolverHeading": "人物姓名解析规则",
+        "peopleAutoCreateLabel": "何时自动生成缺失的人物主文件",
+        "peopleAutoCreateHint": "每位人物在 wiki/people/*.md 下都有一个主页面，用于汇总已知别名与线索。",
+        "peopleAutoCreateModes": {
+          "grounded": "仅当有邮件头或来源元数据佐证时自动创建",
+          "allRecurring": "对所有重复出现的完整人名自动创建",
+          "proposeOnly": "不自动创建（始终在人物标签页中提议）"
+        },
+        "peopleMinMentionsLabel": "新建人物所需的最少出现页面或来源数",
+        "peopleConfidenceLabel": "AI 自动消歧最低置信度（50-99）",
         "duplicateScanInfo": "重复项扫描使用当前对话模型将描述同一主题但名称不同的页面归组。"
       },
       "plugins": {

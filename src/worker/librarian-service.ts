@@ -1,5 +1,11 @@
 import { runListBuilder } from "@/lib/list-builder"
-import { runPeopleNameResolver } from "@/lib/people-name-resolver"
+import {
+  applyPeopleReviewDecision,
+  getPeopleResolverSnapshot,
+  runPeopleNameResolver,
+  savePeopleResolverConfig,
+  type PeopleReviewDecision,
+} from "@/lib/people-name-resolver"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -63,5 +69,23 @@ export function registerLibrarianService(peer: RpcPeer): void {
   peer.handle("librarians.stop", () => {
     stopLibrarian()
     return { ok: true }
+  })
+  peer.handle("librarians.getPeopleSnapshot", (params) => {
+    return getPeopleResolverSnapshot(stringParam(params, "projectPath"))
+  })
+  peer.handle("librarians.savePeopleConfig", (params) => {
+    const p = isRecord(params) ? params : {}
+    const cfg = isRecord(p.config) ? p.config : {}
+    return savePeopleResolverConfig(stringParam(params, "projectPath"), cfg)
+  })
+  peer.handle("librarians.applyPeopleDecision", (params) => {
+    const p = isRecord(params) ? params : {}
+    if (!isRecord(p.decision) || typeof p.decision.kind !== "string") {
+      throw new Error('librarians.applyPeopleDecision requires a "decision" object')
+    }
+    return applyPeopleReviewDecision(
+      stringParam(params, "projectPath"),
+      p.decision as unknown as PeopleReviewDecision,
+    )
   })
 }

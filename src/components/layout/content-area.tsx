@@ -56,6 +56,7 @@ function ActiveContent({
     case "sources":
       return null
     case "review":
+    case "people-review":
     case "lint":
     case "duplicates":
       return <ReviewPage />

@@ -11,7 +11,7 @@
  */
 
 import { listDirectory, readFile } from "@/commands/fs"
-import type { ReviewItem } from "@/lib/review-items"
+import { extractPeopleReviewMeta, isPeopleReviewItem, type ReviewItem } from "@/lib/review-items"
 import { activity, reviews, settings } from "@/ports"
 import { streamChat } from "@/lib/llm-client"
 import type { FileNode } from "@/types/wiki"
@@ -89,6 +89,13 @@ export async function buildWikiIndex(projectPath: string): Promise<WikiIndex> {
  * Conservative — only flags items where we can confidently identify a page name.
  */
 function extractCandidateNames(item: ReviewItem): string[] {
+  const peopleMeta = extractPeopleReviewMeta(item)
+  if (peopleMeta?.kind === "new-person" && peopleMeta.mention.trim()) {
+    // For "Create person page: <Name>", `affectedPages` lists the EXISTING source notes that
+    // mention the person — only resolve when the person's own page now exists.
+    return [peopleMeta.mention.trim().toLowerCase()]
+  }
+
   const names = new Set<string>()
 
   // The review title itself is often the missing page name
@@ -390,7 +397,7 @@ export async function sweepResolvedReviews(
       }
     }
 
-    if (!resolvedByRule) {
+    if (!resolvedByRule && !isPeopleReviewItem(item)) {
       stillPending.push(item)
     }
   }

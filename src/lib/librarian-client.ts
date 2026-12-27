@@ -2,10 +2,19 @@ import { workerCall } from "@/commands/worker"
 import { queueMode } from "@/lib/ingest-queue-client"
 import { pushSettingsToWorker } from "@/lib/worker-settings"
 import { runListBuilder } from "@/lib/list-builder"
-import { runPeopleNameResolver } from "@/lib/people-name-resolver"
+import {
+  applyPeopleReviewDecision,
+  getPeopleResolverSnapshot,
+  runPeopleNameResolver,
+  savePeopleResolverConfig,
+  type PeopleResolverConfig,
+  type PeopleResolverSnapshot,
+  type PeopleReviewDecision,
+} from "@/lib/people-name-resolver"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 
 export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
+export type { PeopleResolverConfig, PeopleResolverSnapshot, PeopleReviewDecision }
 
 export async function runLibrarian(
   projectPath: string,
@@ -37,4 +46,36 @@ export async function stopLibrarianRun(): Promise<void> {
   if (queueMode() === "worker") {
     await workerCall("librarians.stop", {})
   }
+}
+
+export async function fetchPeopleResolverSnapshot(
+  projectPath: string,
+): Promise<PeopleResolverSnapshot> {
+  if (queueMode() === "worker") {
+    return workerCall<PeopleResolverSnapshot>("librarians.getPeopleSnapshot", { projectPath })
+  }
+  return getPeopleResolverSnapshot(projectPath)
+}
+
+export async function updatePeopleResolverConfig(
+  projectPath: string,
+  config: Partial<PeopleResolverConfig>,
+): Promise<PeopleResolverConfig> {
+  if (queueMode() === "worker") {
+    return workerCall<PeopleResolverConfig>("librarians.savePeopleConfig", { projectPath, config })
+  }
+  return savePeopleResolverConfig(projectPath, config)
+}
+
+export async function submitPeopleReviewDecision(
+  projectPath: string,
+  decision: PeopleReviewDecision,
+): Promise<PeopleResolverSnapshot> {
+  if (queueMode() === "worker") {
+    return workerCall<PeopleResolverSnapshot>("librarians.applyPeopleDecision", {
+      projectPath,
+      decision,
+    })
+  }
+  return applyPeopleReviewDecision(projectPath, decision)
 }

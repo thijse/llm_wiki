@@ -1,16 +1,19 @@
 import { useTranslation } from "react-i18next"
 import { LintView } from "@/components/lint/lint-view"
+import { isPeopleReviewItem } from "@/lib/review-items"
 import { useDedupScanStore, type GroupUiEntry } from "@/stores/dedup-scan-store"
 import { useLintStore } from "@/stores/lint-store"
 import { useReviewStore } from "@/stores/review-store"
 import { useWikiStore, type WikiState } from "@/stores/wiki-store"
 import { DuplicatesView } from "./duplicates-view"
+import { PeopleReviewView } from "./people-review-view"
 import { ReviewView } from "./review-view"
 
-export type ReviewTab = "review" | "lint" | "duplicates"
+export type ReviewTab = "review" | "people" | "lint" | "duplicates"
 
-/** The views "lint" and "duplicates" are tabs of the Review page. */
+/** The views "people-review", "lint" and "duplicates" are tabs of the Review page. */
 export function reviewTabFor(view: WikiState["activeView"]): ReviewTab {
+  if (view === "people-review") return "people"
   return view === "lint" || view === "duplicates" ? view : "review"
 }
 
@@ -19,13 +22,18 @@ export function openDuplicateCount(scanProjectPath: string | null, groups: Group
   return projectPath && scanProjectPath === projectPath ? groups.filter((g) => !g.skipped).length : 0
 }
 
-/** The Review page: items that need a decision, lint findings and duplicate pages, as tabs. */
+/** The Review page: items that need a decision, people name resolution, lint findings and duplicate pages, as tabs. */
 export function ReviewPage() {
   const { t } = useTranslation()
   const activeView = useWikiStore((s) => s.activeView)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const projectPath = useWikiStore((s) => s.project?.path)
-  const pendingCount = useReviewStore((s) => s.items.filter((i) => !i.resolved).length)
+  const pendingCount = useReviewStore((s) =>
+    s.items.filter((i) => !i.resolved && !isPeopleReviewItem(i)).length,
+  )
+  const peopleCount = useReviewStore((s) =>
+    s.items.filter((i) => !i.resolved && isPeopleReviewItem(i)).length,
+  )
   const lintCount = useLintStore((s) => s.items.length)
   const duplicateCount = useDedupScanStore((s) => openDuplicateCount(s.projectPath, s.groups, projectPath))
   const tab = reviewTabFor(activeView)
@@ -41,6 +49,9 @@ export function ReviewPage() {
         <button type="button" className={tabClass(tab === "review")} onClick={() => setActiveView("review")}>
           {t("review.tabs.items", { count: pendingCount })}
         </button>
+        <button type="button" className={tabClass(tab === "people")} onClick={() => setActiveView("people-review")}>
+          {t("review.tabs.people", { count: peopleCount })}
+        </button>
         <button type="button" className={tabClass(tab === "lint")} onClick={() => setActiveView("lint")}>
           {t("review.tabs.lint", { count: lintCount })}
         </button>
@@ -49,7 +60,15 @@ export function ReviewPage() {
         </button>
       </div>
       <div className="min-h-0 flex-1">
-        {tab === "lint" ? <LintView /> : tab === "duplicates" ? <DuplicatesView /> : <ReviewView />}
+        {tab === "lint" ? (
+          <LintView />
+        ) : tab === "duplicates" ? (
+          <DuplicatesView />
+        ) : tab === "people" ? (
+          <PeopleReviewView />
+        ) : (
+          <ReviewView />
+        )}
       </div>
     </div>
   )

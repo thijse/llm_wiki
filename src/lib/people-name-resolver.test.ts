@@ -1,8 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { currentWriteAuthor, setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
-import type { NewReviewItem } from "@/lib/review-items"
+import {
+  extractPeopleReviewMeta,
+  isPeopleReviewItem,
+  reviewIdFor,
+  type NewReviewItem,
+  type ReviewItem,
+} from "@/lib/review-items"
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
-import { runPeopleNameResolver } from "./people-name-resolver"
+import {
+  applyPeopleReviewDecision,
+  getPeopleResolverSnapshot,
+  runPeopleNameResolver,
+} from "./people-name-resolver"
 import { installWorkflowPorts } from "@/ports"
 import { createWorkerPorts } from "@/worker/ports"
 import { createReviewService } from "@/worker/review-service"
@@ -273,5 +283,140 @@ describe("people-name-resolver", () => {
     const mail1 = files.get("/proj/wiki/sources/mail-1.md") ?? ""
     expect(mail1).not.toContain("thomas-hayes")
     expect(mail1).not.toContain("marco-vatta")
+  })
+
+  it("generates base person pages from grounded email headers, unifies nickname+surname and tussenvoegsels, and resolves top-of-email greetings via bottom-of-email clues", async () => {
+    files.set(
+      "/proj/wiki/people/clara-hart.md",
+      '---\ntype: person\ntitle: "Clara Hart"\n---\n\n# Clara Hart\n\nFinance lead.\n',
+    )
+    files.set(
+      "/proj/wiki/people/robert-jansen.md",
+      '---\ntype: person\ntitle: "Robert Jansen"\n---\n\n# Robert Jansen\n\nHardware verification lead.\n',
+    )
+    files.set(
+      "/proj/wiki/people/jan-van-der-berg.md",
+      '---\ntype: person\ntitle: "Jan van der Berg"\n---\n\n# Jan van der Berg\n\nEmbedded firmware engineer.\n',
+    )
+    // Two raw email sources ground "Novak, Clara" <clara.novak@example.org> without an existing person page.
+    files.set(
+      "/proj/raw/sources/mail/thread-1.md",
+      '---\ntype: mail\n---\nFrom: "Novak, Clara" <clara.novak@example.org>\n\nBench setup notes.\n',
+    )
+    files.set(
+      "/proj/raw/sources/mail/thread-2.md",
+      '---\ntype: mail\n---\nTo: Clara Novak <clara.novak@example.org>\n\nUpdated acoustic sweep.\n',
+    )
+    // Wiki note starts with "Hi Clara," at line 1 and only reveals clara.novak@example.org in the footer!
+    // Also mentions "Bob Jansen" (nickname of Robert Jansen) and "J. van der Berg" (tussenvoegsel initial).
+    files.set(
+      "/proj/wiki/sources/email-summary.md",
+      [
+        "---",
+        "type: source",
+        'title: "Email Summary"',
+        "---",
+        "",
+        "Hi Clara, thanks for checking the waveform drift with Bob Jansen and J. van der Berg.",
+        "",
+        "Quoted header: clara.novak@example.org",
+      ].join("\n"),
+    )
+
+    const res = await runPeopleNameResolver("/proj")
+    expect(res.createdPersonPages).toBe(1)
+    expect(files.has("/proj/wiki/people/clara-novak.md")).toBe(true)
+    expect(mockGenerate).not.toHaveBeenCalled()
+
+    const summary = files.get("/proj/wiki/sources/email-summary.md") ?? ""
+    // "Clara" on line 1 linked deterministically to clara-novak (NOT clara-hart) thanks to footer email anchor!
+    expect(summary).toContain("[[people/clara-novak|Clara]]")
+    expect(summary).toContain("[[people/robert-jansen|Bob Jansen]]")
+    expect(summary).toContain("[[people/jan-van-der-berg|J. van der Berg]]")
+  })
+
+  it("passes topic-expertise and collaborator clues to AI, recognizes legacy review items, and applies interactive People review decisions into persistent rules", async () => {
+    files.set(
+      "/proj/wiki/people/alex-morgan.md",
+      '---\ntype: person\ntitle: "Alex Morgan"\n---\n\n# Alex Morgan\n\nWorks on distributed storage, raft consensus, and compaction.\n',
+    )
+    files.set(
+      "/proj/wiki/people/alex-rivera.md",
+      '---\ntype: person\ntitle: "Alex Rivera"\n---\n\n# Alex Rivera\n\nWorks on catheter tracking, fluoroscopy calibration, and phantom validation.\n',
+    )
+    files.set(
+      "/proj/wiki/people/sara-lind.md",
+      '---\ntype: person\ntitle: "Sara Lind"\n---\n\n# Sara Lind\n\nSystems lead.\n',
+    )
+    // Historical page showing Alex Rivera collaborates with Sara Lind on fluoroscopy calibration.
+    files.set(
+      "/proj/wiki/sources/prior-study.md",
+      '---\ntype: source\ntitle: "Prior Study"\n---\n\n[[people/alex-rivera|Alex Rivera]] and [[people/sara-lind|Sara Lind]] calibrated fluoroscopy catheter geometry.\n',
+    )
+    // Ambiguous note mentioning Sara Lind + fluoroscopy + "Alex"
+    files.set(
+      "/proj/wiki/sources/ambiguous-note.md",
+      '---\ntype: source\ntitle: "Ambiguous Note"\n---\n\nSara Lind noted that Alex updated the fluoroscopy calibration table.\n',
+    )
+
+    mockGenerate.mockResolvedValueOnce({
+      text: '{"slug": "unknown", "confidence": 55, "reason": "ambiguous"}',
+      role: "light",
+      provider: "openai",
+      model: "gpt-light",
+    })
+
+    const res1 = await runPeopleNameResolver("/proj")
+    expect(res1.leftForReview).toBe(1)
+
+    // Verify AI received both topic overlap ("fluoroscopy", "calibration") and collaborator clue ("Sara Lind")!
+    const sentPrompt = String(mockGenerate.mock.calls[0]?.[0]?.userPrompt ?? "")
+    expect(sentPrompt).toContain("page topic overlap:")
+    expect(sentPrompt).toContain("fluoroscopy")
+    expect(sentPrompt).toContain("collaborates with: Sara Lind")
+
+    // Verify both new and legacy People review items are recognized by isPeopleReviewItem + extractPeopleReviewMeta.
+    expect(addedReviews).toHaveLength(1)
+    expect(isPeopleReviewItem(addedReviews[0] as ReviewItem)).toBe(true)
+
+    const legacyItem: ReviewItem = {
+      id: reviewIdFor({ type: "confirm", title: 'Ambiguous person mention "Alex" in wiki/sources/old.md' }),
+      type: "confirm",
+      title: 'Ambiguous person mention "Alex" in wiki/sources/old.md',
+      description: 'Could refer to: Alex Morgan, Alex Rivera.\nExcerpt: "Alex checked it."',
+      options: [
+        { label: "Link to Alex Morgan", action: "link:people/alex-morgan" },
+        { label: "Leave unlinked", action: "dismiss" },
+      ],
+      resolved: false,
+      createdAt: 1,
+    }
+    expect(isPeopleReviewItem(legacyItem)).toBe(true)
+    expect(extractPeopleReviewMeta(legacyItem)).toMatchObject({
+      kind: "disambiguate",
+      mention: "Alex",
+      pagePath: "wiki/sources/old.md",
+    })
+
+    // Apply interactive user decision from the People review tab: link "Alex" on ambiguous-note.md to Alex Rivera!
+    const snap = await applyPeopleReviewDecision("/proj", {
+      kind: "link",
+      reviewId: reviewIdFor(addedReviews[0]),
+      mention: "Alex",
+      targetRelNoExt: "people/alex-rivera",
+      pagePaths: ["wiki/sources/ambiguous-note.md"],
+      saveGlobalAlias: false,
+    })
+    expect(files.get("/proj/wiki/sources/ambiguous-note.md")).toContain("[[people/alex-rivera|Alex]]")
+    expect(snap.rules.some((r) => r.source === "user" && r.mention === "Alex")).toBe(true)
+
+    // Also test interactive new-person creation via People review decision.
+    await applyPeopleReviewDecision("/proj", {
+      kind: "create-person",
+      fullName: "Nora Lindqvist",
+      pagePaths: [],
+    })
+    const snap2 = await getPeopleResolverSnapshot("/proj")
+    expect(snap2.people.some((p) => p.slug === "nora-lindqvist")).toBe(true)
   })
 })

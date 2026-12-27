@@ -14,6 +14,12 @@ import {
   type LintConfig,
 } from "@/lib/lint-config"
 import {
+  fetchPeopleResolverSnapshot,
+  updatePeopleResolverConfig,
+  type PeopleResolverConfig,
+} from "@/lib/librarian-client"
+import { DEFAULT_PEOPLE_RESOLVER_CONFIG, type AutoCreatePeopleMode } from "@/lib/people-rules"
+import {
   getAutomationRuntimeStates,
   getAutomationTriggers,
   installPluginFromFolder,
@@ -652,6 +658,127 @@ function LintActivitySubsection({ projectPath }: { projectPath?: string }) {
   )
 }
 
+function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
+  const { t } = useTranslation()
+  const [cfg, setCfg] = useState<PeopleResolverConfig>(DEFAULT_PEOPLE_RESOLVER_CONFIG)
+  const [saving, setSaving] = useState(false)
+  const [savedTick, setSavedTick] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    setCfg(DEFAULT_PEOPLE_RESOLVER_CONFIG)
+    setError(null)
+    if (!projectPath) return () => { active = false }
+    fetchPeopleResolverSnapshot(projectPath)
+      .then((snap) => {
+        if (active) setCfg(snap.config)
+      })
+      .catch((e: unknown) => {
+        if (active) setError(e instanceof Error ? e.message : String(e))
+      })
+    return () => { active = false }
+  }, [projectPath])
+
+  const handleSave = () => {
+    if (!projectPath) return
+    setSaving(true)
+    setError(null)
+    setSavedTick(false)
+    updatePeopleResolverConfig(projectPath, cfg)
+      .then((saved) => {
+        setCfg(saved)
+        setSavedTick(true)
+        setTimeout(() => setSavedTick(false), 2000)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setSaving(false))
+  }
+
+  return (
+    <div className="space-y-4 rounded-lg border border-border/60 bg-muted/20 p-4">
+      <h4 className="text-sm font-semibold">
+        {t("settings.sections.activity.peopleResolverHeading")}
+      </h4>
+
+      <div className="space-y-1.5">
+        <Label>{t("settings.sections.activity.peopleAutoCreateLabel")}</Label>
+        <p className="text-xs text-muted-foreground">
+          {t("settings.sections.activity.peopleAutoCreateHint")}
+        </p>
+        <select
+          disabled={!projectPath}
+          value={cfg.autoCreateMode}
+          onChange={(e) =>
+            setCfg((prev) => ({ ...prev, autoCreateMode: e.target.value as AutoCreatePeopleMode }))
+          }
+          className="flex h-9 w-full rounded-md border bg-background px-3 py-1 text-sm"
+        >
+          <option value="grounded">
+            {t("settings.sections.activity.peopleAutoCreateModes.grounded")}
+          </option>
+          <option value="all-recurring">
+            {t("settings.sections.activity.peopleAutoCreateModes.allRecurring")}
+          </option>
+          <option value="propose-only">
+            {t("settings.sections.activity.peopleAutoCreateModes.proposeOnly")}
+          </option>
+        </select>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label>{t("settings.sections.activity.peopleMinMentionsLabel")}</Label>
+          <Input
+            type="number"
+            min={1}
+            max={20}
+            disabled={!projectPath}
+            value={cfg.minMentionsForNewPerson}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value, 10)
+              if (!Number.isNaN(parsed)) {
+                setCfg((prev) => ({
+                  ...prev,
+                  minMentionsForNewPerson: Math.max(1, Math.min(20, parsed)),
+                }))
+              }
+            }}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label>{t("settings.sections.activity.peopleConfidenceLabel")}</Label>
+          <Input
+            type="number"
+            min={50}
+            max={99}
+            disabled={!projectPath}
+            value={cfg.aiConfidenceThreshold}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value, 10)
+              if (!Number.isNaN(parsed)) {
+                setCfg((prev) => ({
+                  ...prev,
+                  aiConfidenceThreshold: Math.max(50, Math.min(99, parsed)),
+                }))
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      {error && <p className="text-xs text-destructive">{error}</p>}
+      <div className="flex items-center justify-end gap-3 border-t pt-3">
+        {savedTick && <span className="text-xs text-emerald-600">{t("settings.savedTick")}</span>}
+        <Button size="sm" disabled={!projectPath || saving} onClick={handleSave}>
+          {t("settings.save")}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export function ActivitySettingsSection({
   draft,
   setDraft,
@@ -882,14 +1009,25 @@ export function ActivitySettingsSection({
             subsection === "source-list-linker" ||
             subsection === "people-name-resolver") && (
             <div className="space-y-4">
-              <div>
-                <h3 className="text-lg font-semibold">
-                  {t(`activityPage.activities.${subsection}.name`)}
-                </h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t(`activityPage.activities.${subsection}.description`)}
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold">
+                    {t(`activityPage.activities.${subsection}.name`)}
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t(`activityPage.activities.${subsection}.description`)}
+                  </p>
+                </div>
+                {subsection === "people-name-resolver" && (
+                  <Button size="sm" variant="outline" onClick={() => setActiveView("people-review")}>
+                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                    {t("settings.sections.activity.openPeopleFindings")}
+                  </Button>
+                )}
               </div>
+              {subsection === "people-name-resolver" && (
+                <PeopleResolverConfigCard projectPath={project?.path} />
+              )}
               {workerActive ? (
                 <AutomationTriggersCard
                   targetId={subsection}

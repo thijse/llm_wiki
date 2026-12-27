@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} issues"
   },
   "review": {
-    "tabs": { "items": "To review ({{count}})", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
+    "tabs": { "items": "To review ({{count}})", "people": "People ({{count}})", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
     "title": "Review",
     "clearResolved": "Clear resolved",
     "refresh": "Refresh",
@@ -468,6 +468,32 @@
     "tierMaybe": "Maybe",
     "tierDrop": "Drop",
     "tierEmpty": "No items in this tier."
+  },
+  "peopleReview": {
+    "needsReviewTab": "Needs review ({{count}})",
+    "directoryRulesTab": "People and rules ({{people}} people, {{rules}} rules)",
+    "runNow": "Run resolver",
+    "empty": "No ambiguous person mentions or missing person pages waiting for review.",
+    "batchNewPeopleHint": "{{count}} recurring people do not have a person page yet.",
+    "createAllNewPeople": "Create all {{count}} person pages",
+    "createAndLink": "Create person page and link",
+    "mapAsAlias": "Map as alias",
+    "notAPerson": "Not a person",
+    "ambiguousTitle": "Ambiguous mention: \"{{mention}}\"",
+    "aiNote": "AI note: {{reason}}",
+    "linkToCandidate": "Link to {{name}}",
+    "saveGlobalAlias": "Also save as a global alias rule across the wiki",
+    "leaveUnlinkedHere": "Leave unlinked on this page",
+    "ignoreEverywhere": "Never link this word",
+    "addAliasHeading": "Add a mapping rule",
+    "aliasPlaceholder": "Alternate name, initial, or email...",
+    "addAliasButton": "Save alias",
+    "basePagesHeading": "Person base pages ({{count}})",
+    "noBasePages": "No wiki/people/*.md pages exist in this project yet.",
+    "aliasesLabel": "Known aliases",
+    "topicsLabel": "Known topics",
+    "rulesHeading": "Saved mapping and ignore rules ({{count}})",
+    "ignoredRuleLabel": "never link"
   },
   "settings": {
     "title": "Settings",
@@ -577,6 +603,17 @@
         "builtInAfterIngestNote": "Also runs automatically whenever source processing finishes.",
         "openLintFindings": "Open Lint findings",
         "openDuplicateFindings": "Open Duplicate findings",
+        "openPeopleFindings": "Open People findings",
+        "peopleResolverHeading": "Name resolution rules",
+        "peopleAutoCreateLabel": "When to create missing person pages automatically",
+        "peopleAutoCreateHint": "Each person gets a base page in wiki/people/*.md where known aliases and email clues are stored.",
+        "peopleAutoCreateModes": {
+          "grounded": "Only when backed by email headers or source metadata",
+          "allRecurring": "For all recurring full names",
+          "proposeOnly": "Never automatically (always propose in the People tab)"
+        },
+        "peopleMinMentionsLabel": "Minimum pages or sources for a new person",
+        "peopleConfidenceLabel": "Minimum AI confidence threshold (50-99)",
         "duplicateScanInfo": "Duplicate scan uses your active chat model to group pages that describe the same subject under different names."
       },
       "plugins": {

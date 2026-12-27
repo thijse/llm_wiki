@@ -15,6 +15,25 @@ export interface ReviewScore {
   reason: string
 }
 
+export interface PeopleCandidateMeta {
+  slug: string
+  title: string
+  relNoExt: string
+  clueSummary?: string
+  aiGuess?: boolean
+  aiConfidence?: number
+}
+
+export interface PeopleReviewMeta {
+  kind: "disambiguate" | "new-person"
+  mention: string
+  pagePath?: string
+  excerpt?: string
+  candidates?: PeopleCandidateMeta[]
+  discoveredEmails?: string[]
+  aiReason?: string
+}
+
 export interface ReviewItem {
   id: string
   type: "contradiction" | "duplicate" | "missing-page" | "confirm" | "suggestion" | "discussion"
@@ -31,6 +50,63 @@ export interface ReviewItem {
   aiScore?: number
   aiTier?: ReviewTier
   aiReason?: string
+  /** Subsystem that produced this review item, e.g. `"people-name-resolver"`. */
+  origin?: string
+  /** Structured payload for interactive resolution in the People review tab. */
+  peopleMeta?: PeopleReviewMeta
+}
+
+const LEGACY_AMBIGUOUS_PERSON_RE = /^Ambiguous person mention "([^"]+)" in (.+)$/i
+const LEGACY_CREATE_PERSON_RE = /^Create person page:\s*(.+)$/i
+
+/**
+ * True when a review item belongs to the People-Name Resolver (including items saved by earlier
+ * runs before `origin` / `peopleMeta` existed).
+ */
+export function isPeopleReviewItem(
+  item: Pick<ReviewItem, "origin" | "peopleMeta" | "title" | "options">,
+): boolean {
+  if (item.origin === "people-name-resolver" || item.peopleMeta !== undefined) return true
+  if (LEGACY_AMBIGUOUS_PERSON_RE.test(item.title) || LEGACY_CREATE_PERSON_RE.test(item.title)) {
+    return true
+  }
+  return item.options.some((o) => o.action.startsWith("link:people/"))
+}
+
+export function extractPeopleReviewMeta(item: ReviewItem): PeopleReviewMeta | null {
+  if (item.peopleMeta) return item.peopleMeta
+
+  const amb = LEGACY_AMBIGUOUS_PERSON_RE.exec(item.title)
+  if (amb) {
+    const mention = amb[1].trim()
+    const pagePath = amb[2].trim()
+    const excerptMatch = /Excerpt:\s*"([\s\S]*)"$/m.exec(item.description)
+    const candidates: PeopleCandidateMeta[] = []
+    for (const opt of item.options) {
+      if (!opt.action.startsWith("link:")) continue
+      const relNoExt = opt.action.slice("link:".length).trim()
+      const slug = relNoExt.split("/").pop() ?? relNoExt
+      const title = opt.label.replace(/^Link to\s+/i, "").trim() || slug
+      candidates.push({ slug, title, relNoExt })
+    }
+    return {
+      kind: "disambiguate",
+      mention,
+      pagePath,
+      excerpt: excerptMatch?.[1],
+      candidates,
+    }
+  }
+
+  const createMatch = LEGACY_CREATE_PERSON_RE.exec(item.title)
+  if (createMatch) {
+    return {
+      kind: "new-person",
+      mention: createMatch[1].trim(),
+    }
+  }
+
+  return null
 }
 
 /**
@@ -84,6 +160,8 @@ function mergeReviewItems(a: ReviewItem, b: ReviewItem): ReviewItem {
   const resolvedAction = resolved ? a.resolvedAction ?? b.resolvedAction : undefined
   // A re-ingested copy has no score; keep the scored side's fields together.
   const scored = a.aiScore !== undefined ? a : b
+  const origin = b.origin ?? a.origin
+  const peopleMeta = b.peopleMeta ?? a.peopleMeta
   return {
     ...a, // a.id is kept; both share it by construction
     resolved,
@@ -97,6 +175,8 @@ function mergeReviewItems(a: ReviewItem, b: ReviewItem): ReviewItem {
     aiScore: scored.aiScore,
     aiTier: scored.aiTier,
     aiReason: scored.aiReason,
+    ...(origin !== undefined ? { origin } : {}),
+    ...(peopleMeta !== undefined ? { peopleMeta } : {}),
   }
 }
 

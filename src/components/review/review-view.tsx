@@ -14,6 +14,7 @@ import {
   RotateCcw,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { isPeopleReviewItem } from "@/lib/review-items"
 import { useReviewStore, type ReviewItem } from "@/stores/review-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { writeFile, readFile, deleteFile, fileExists } from "@/commands/fs"
@@ -322,8 +323,9 @@ export function ReviewView() {
     }
   }, [appDialog, project, items, resolveItem, setReviewError, setReviewWorking, t])
 
-  const pending = useMemo(() => items.filter((i) => !i.resolved), [items])
-  const resolved = useMemo(() => items.filter((i) => i.resolved), [items])
+  const generalItems = useMemo(() => items.filter((i) => !isPeopleReviewItem(i)), [items])
+  const pending = useMemo(() => generalItems.filter((i) => !i.resolved), [generalItems])
+  const resolved = useMemo(() => generalItems.filter((i) => i.resolved), [generalItems])
   const visiblePending = useMemo(() => itemsInTier(pending, tierFilter), [pending, tierFilter])
   const selectedPendingIds = useMemo(
     () => selectedVisibleIds(visiblePending, selectedReviewIds),
@@ -556,7 +558,7 @@ export function ReviewView() {
       )}
 
       <div className="flex-1 overflow-y-auto">
-        {items.length === 0 ? (
+        {generalItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
             <CheckCircle2 className="h-8 w-8 text-muted-foreground/30" />
             <p>{t("review.allClear")}</p>

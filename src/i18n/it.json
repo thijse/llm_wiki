@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} problemi"
   },
   "review": {
-    "tabs": { "items": "Da revisionare ({{count}})", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
+    "tabs": { "items": "Da revisionare ({{count}})", "people": "Persone ({{count}})", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
     "title": "Revisione",
     "clearResolved": "Rimuovi i risolti",
     "refresh": "Aggiorna",
@@ -468,6 +468,32 @@
     "tierMaybe": "Forse",
     "tierDrop": "Scarta",
     "tierEmpty": "Nessun elemento in questa fascia."
+  },
+  "peopleReview": {
+    "needsReviewTab": "Da decidere ({{count}})",
+    "directoryRulesTab": "Persone e regole ({{people}} persone, {{rules}} regole)",
+    "runNow": "Avvia risolutore",
+    "empty": "Nessuna menzione ambigua o nuova pagina persona in attesa di revisione.",
+    "batchNewPeopleHint": "{{count}} persone ricorrenti non hanno ancora una pagina dedicata.",
+    "createAllNewPeople": "Crea tutte le {{count}} pagine persona",
+    "createAndLink": "Crea pagina persona e collega",
+    "mapAsAlias": "Associa come alias",
+    "notAPerson": "Non è una persona",
+    "ambiguousTitle": "Menzione ambigua: \"{{mention}}\"",
+    "aiNote": "Nota IA: {{reason}}",
+    "linkToCandidate": "Collega a {{name}}",
+    "saveGlobalAlias": "Salva anche come regola alias globale in tutto il wiki",
+    "leaveUnlinkedHere": "Lascia non collegato qui",
+    "ignoreEverywhere": "Non collegare mai questa parola",
+    "addAliasHeading": "Aggiungi una regola di associazione",
+    "aliasPlaceholder": "Nome alternativo, iniziale o email...",
+    "addAliasButton": "Salva alias",
+    "basePagesHeading": "Pagine base delle persone ({{count}})",
+    "noBasePages": "Non ci sono ancora pagine wiki/people/*.md in questo progetto.",
+    "aliasesLabel": "Alias noti",
+    "topicsLabel": "Argomenti noti",
+    "rulesHeading": "Regole di associazione ed esclusione salvate ({{count}})",
+    "ignoredRuleLabel": "non collegare"
   },
   "settings": {
     "title": "Impostazioni",
@@ -577,6 +603,17 @@
         "builtInAfterIngestNote": "Si avvia automaticamente anche al termine dell'elaborazione delle fonti.",
         "openLintFindings": "Apri risultati del lint",
         "openDuplicateFindings": "Apri risultati duplicati",
+        "openPeopleFindings": "Apri scheda Persone",
+        "peopleResolverHeading": "Regole di risoluzione dei nomi",
+        "peopleAutoCreateLabel": "Quando creare automaticamente nuove pagine persona",
+        "peopleAutoCreateHint": "Ogni persona ha una pagina base in wiki/people/*.md dove vengono raccolti gli alias noti.",
+        "peopleAutoCreateModes": {
+          "grounded": "Solo quando confermata da intestazioni email o metadati delle fonti",
+          "allRecurring": "Per tutti i nomi completi ricorrenti",
+          "proposeOnly": "Mai automaticamente (proponi sempre nella scheda Persone)"
+        },
+        "peopleMinMentionsLabel": "Pagine o fonti minime per nuova persona",
+        "peopleConfidenceLabel": "Soglia minima di confidenza IA (50-99)",
         "duplicateScanInfo": "La ricerca duplicati usa il modello di chat attivo per raggruppare pagine sullo stesso argomento con nomi diversi."
       },
       "plugins": {

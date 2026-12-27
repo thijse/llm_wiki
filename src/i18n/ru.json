@@ -443,7 +443,7 @@
     "issues_plural": "{{count}} проблем"
   },
   "review": {
-    "tabs": { "items": "На рассмотрение ({{count}})", "lint": "Результаты проверки ({{count}})", "duplicates": "Дубликаты ({{count}})" },
+    "tabs": { "items": "На рассмотрение ({{count}})", "people": "Люди ({{count}})", "lint": "Результаты проверки ({{count}})", "duplicates": "Дубликаты ({{count}})" },
     "title": "Ревью",
     "clearResolved": "Очистить решённые",
     "refresh": "Обновить",
@@ -468,6 +468,32 @@
     "tierMaybe": "Возможно",
     "tierDrop": "Убрать",
     "tierEmpty": "В этой категории нет элементов."
+  },
+  "peopleReview": {
+    "needsReviewTab": "Ожидают решения ({{count}})",
+    "directoryRulesTab": "Люди и правила ({{people}} людей, {{rules}} правил)",
+    "runNow": "Запустить распознавание",
+    "empty": "Нет неоднозначных упоминаний или новых страниц людей, ожидающих решения.",
+    "batchNewPeopleHint": "Для {{count}} повторяющихся имён ещё нет страницы человека.",
+    "createAllNewPeople": "Создать все {{count}} страниц людей",
+    "createAndLink": "Создать страницу и связать",
+    "mapAsAlias": "Связать как псевдоним",
+    "notAPerson": "Не человек",
+    "ambiguousTitle": "Неоднозначное упоминание: «{{mention}}»",
+    "aiNote": "Заметка ИИ: {{reason}}",
+    "linkToCandidate": "Связать с {{name}}",
+    "saveGlobalAlias": "Также сохранить как глобальное правило во всей вики",
+    "leaveUnlinkedHere": "Оставить без ссылки здесь",
+    "ignoreEverywhere": "Никогда не связывать это слово",
+    "addAliasHeading": "Добавить правило сопоставления",
+    "aliasPlaceholder": "Альтернативное имя, инициалы или email...",
+    "addAliasButton": "Сохранить псевдоним",
+    "basePagesHeading": "Базовые страницы людей ({{count}})",
+    "noBasePages": "В этом проекте пока нет страниц wiki/people/*.md.",
+    "aliasesLabel": "Известные варианты имени",
+    "topicsLabel": "Известные темы",
+    "rulesHeading": "Сохранённые правила сопоставления и исключения ({{count}})",
+    "ignoredRuleLabel": "не связывать"
   },
   "settings": {
     "title": "Настройки",
@@ -577,6 +603,17 @@
         "builtInAfterIngestNote": "Также запускается автоматически после завершения обработки источников.",
         "openLintFindings": "Открыть результаты проверки",
         "openDuplicateFindings": "Открыть найденные дубликаты",
+        "openPeopleFindings": "Открыть вкладку «Люди»",
+        "peopleResolverHeading": "Правила распознавания имён",
+        "peopleAutoCreateLabel": "Когда автоматически создавать страницы людей",
+        "peopleAutoCreateHint": "У каждого человека есть базовая страница в wiki/people/*.md, где хранятся известные варианты имени.",
+        "peopleAutoCreateModes": {
+          "grounded": "Только при подтверждении email-заголовками или метаданными источников",
+          "allRecurring": "Для всех повторяющихся полных имён",
+          "proposeOnly": "Никогда автоматически (всегда предлагать во вкладке «Люди»)"
+        },
+        "peopleMinMentionsLabel": "Минимум страниц или источников для нового человека",
+        "peopleConfidenceLabel": "Минимальная уверенность ИИ (50–99)",
         "duplicateScanInfo": "Поиск дубликатов использует активную модель чата для группировки страниц об одном предмете под разными названиями."
       },
       "plugins": {

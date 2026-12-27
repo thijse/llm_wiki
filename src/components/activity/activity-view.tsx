@@ -482,6 +482,13 @@ export function ActivityView() {
       onRunNow: runBuiltInLibrarian("people-name-resolver"),
       onOpenSettings: openSettings("activity", "people-name-resolver"),
       notes: triggerNotesFor("people-name-resolver"),
+      extraButtons: [
+        {
+          key: "findings",
+          label: t("activityPage.openFindings"),
+          onClick: () => setActiveView("people-review"),
+        },
+      ],
     },
   }
 
