@@ -764,4 +764,13 @@ describe("application-managed aggregate boundaries", () => {
     expect(recent).toContain("[[new]]")
     expect(result).toContain("## Other\nKeep me")
   })
+
+  it("does not accumulate blank lines before Recently Updated across repeated ingests", () => {
+    let index = "# Wiki Index\n\n## Concepts\n"
+    for (let i = 0; i < 10; i += 1) {
+      index = updateBoundedRecentIndexSection(index, [`- [[page-${i}]] — Page ${i}`])
+    }
+    expect(index).not.toContain("\n\n\n")
+    expect(index).toContain("## Concepts\n\n## Recently Updated\n")
+  })
 })

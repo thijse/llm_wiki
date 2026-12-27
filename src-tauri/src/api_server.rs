@@ -406,6 +406,13 @@ fn handle_request(
         (&Method::Post, ["projects", project_id, "ingest", "retry-failed"]) => {
             handle_ingest_control(app, project_id, "retry-failed")
         }
+        (&Method::Get, ["projects", project_id, "runs"]) => handle_project_runs(app, project_id),
+        (&Method::Post, ["projects", project_id, "librarians", "run"]) => {
+            handle_run_librarians(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "plugins", "run"]) => {
+            handle_run_plugin(app, project_id, body)
+        }
         _ => err(404, "Not found"),
     }
 }
@@ -456,7 +463,10 @@ fn is_token_required_request(method: &Method, path: &str) -> bool {
     method == &Method::Post
         && matches!(
             parts.as_slice(),
-            ["projects", _, "pages", "embed"] | ["projects", _, "pages", "write"]
+            ["projects", _, "pages", "embed"]
+                | ["projects", _, "pages", "write"]
+                | ["projects", _, "librarians", "run"]
+                | ["projects", _, "plugins", "run"]
         )
 }
 
@@ -3225,6 +3235,15 @@ fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
 
 /// With the background worker turned on, asks it and returns its answer; `None` when it is off.
 fn call_worker(app: &AppHandle, method: &str, params: Value) -> Option<Result<Value, ApiResponse>> {
+    call_worker_with_timeout(app, method, params, INGEST_API_TIMEOUT)
+}
+
+fn call_worker_with_timeout(
+    app: &AppHandle,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Option<Result<Value, ApiResponse>> {
     let supervisor = app.try_state::<crate::worker::WorkerSupervisor>()?;
     if !supervisor.status().enabled {
         return None;
@@ -3235,8 +3254,95 @@ fn call_worker(app: &AppHandle, method: &str, params: Value) -> Option<Result<Va
             "The background worker is not ready; try again shortly",
         )));
     }
-    let call = supervisor.request(method, params, INGEST_API_TIMEOUT);
+    let call = supervisor.request(method, params, timeout);
     Some(tauri::async_runtime::block_on(call).map_err(|message| err(504, message)))
+}
+
+fn handle_project_runs(app: &AppHandle, project_id: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    match call_worker(app, "runs.list", json!({ "projectPath": project.path })) {
+        Some(Ok(runs)) => ok(json!({ "ok": true, "projectId": project.id, "runs": runs })),
+        Some(Err(response)) => response,
+        None => err(503, "Background worker is disabled"),
+    }
+}
+
+fn handle_run_librarians(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = if body.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(body) {
+            Ok(val) => val,
+            Err(_) => return err(400, "Invalid JSON body"),
+        }
+    };
+    let id = parsed.get("id").and_then(Value::as_str).unwrap_or("all");
+    let trigger = parsed
+        .get("trigger")
+        .and_then(Value::as_str)
+        .unwrap_or("api");
+    let params = json!({
+        "projectPath": project.path,
+        "id": id,
+        "trigger": trigger,
+    });
+    match call_worker_with_timeout(app, "librarians.run", params, Duration::from_secs(600)) {
+        Some(Ok(result)) => {
+            invalidate_graph_cache(&project.path);
+            ok(json!({ "ok": true, "projectId": project.id, "result": result }))
+        }
+        Some(Err(response)) => response,
+        None => err(503, "Background worker is disabled"),
+    }
+}
+
+fn handle_run_plugin(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(val) => val,
+        Err(_) => return err(400, "Invalid JSON body"),
+    };
+    let Some(plugin_id) = parsed
+        .get("pluginId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return err(400, "Missing required field: pluginId");
+    };
+    let trigger = parsed
+        .get("trigger")
+        .and_then(Value::as_str)
+        .unwrap_or("api");
+    let dry_run = parsed
+        .get("dryRun")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let command = parsed.get("command").and_then(Value::as_str);
+    let params = json!({
+        "projectPath": project.path,
+        "pluginId": plugin_id,
+        "trigger": trigger,
+        "dryRun": dry_run,
+        "command": command,
+    });
+    match call_worker_with_timeout(app, "plugins.run", params, Duration::from_secs(600)) {
+        Some(Ok(result)) => {
+            invalidate_graph_cache(&project.path);
+            ok(json!({ "ok": true, "projectId": project.id, "result": result }))
+        }
+        Some(Err(response)) => response,
+        None => err(503, "Background worker is disabled"),
+    }
 }
 
 /// With the worker on, it is the only writer of `review.json`: the change goes to it.

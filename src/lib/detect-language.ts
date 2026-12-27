@@ -3,12 +3,27 @@
  * Supports 20+ major languages. Returns an English language name.
  */
 export function detectLanguage(text: string): string {
-  // Count characters in each script range
+  // Count characters in each script range alongside Latin letters so a few
+  // quoted foreign terms inside a long Latin-script page do not flip the
+  // whole document's detected language.
   const counts: Record<string, number> = {}
+  let latinLetters = 0
 
   for (const ch of text) {
     const cp = ch.codePointAt(0)
-    if (!cp || cp < 0x80) continue // skip ASCII initially
+    if (!cp) continue
+    if ((cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A)) {
+      latinLetters += 1
+      continue
+    }
+    if (cp < 0x80) continue
+    if (
+      (cp >= 0x00C0 && cp <= 0x024F && cp !== 0x00D7 && cp !== 0x00F7) ||
+      (cp >= 0x1E00 && cp <= 0x1EFF)
+    ) {
+      latinLetters += 1
+      continue
+    }
 
     const script = getScript(cp)
     if (script) {
@@ -16,16 +31,22 @@ export function detectLanguage(text: string): string {
     }
   }
 
+  const japaneseCount = (counts.Japanese ?? 0) + (counts.Chinese ?? 0)
   // Special case: Japanese uses BOTH Hiragana/Katakana and Kanji. Pure
   // Chinese uses ONLY Kanji. If we see any Japanese script characters at
   // all alongside Kanji, the language is Japanese, regardless of which
   // count dominates. (Kanji-heavy Japanese text would otherwise be
   // misclassified as Chinese.)
-  if ((counts.Japanese ?? 0) > 0 && (counts.Chinese ?? 0) > 0) {
+  if (
+    (counts.Japanese ?? 0) > 0 &&
+    (counts.Chinese ?? 0) > 0 &&
+    japaneseCount * 5 >= latinLetters
+  ) {
     return "Japanese"
   }
 
-  // If non-Latin scripts detected, return the dominant one
+  // If non-Latin scripts detected and represent a substantial share of the
+  // text relative to Latin letters, return the dominant one.
   let maxScript = ""
   let maxCount = 0
   for (const [script, count] of Object.entries(counts)) {
@@ -35,11 +56,10 @@ export function detectLanguage(text: string): string {
     }
   }
 
-  if (maxScript === "Arabic" && maxCount >= 2) {
-    return detectArabicScriptLanguage(text)
-  }
-
-  if (maxScript && maxCount >= 2) {
+  if (maxScript && maxCount >= 2 && maxCount * 5 >= latinLetters) {
+    if (maxScript === "Arabic") {
+      return detectArabicScriptLanguage(text)
+    }
     return maxScript
   }
 

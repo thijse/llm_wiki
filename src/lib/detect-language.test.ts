@@ -66,6 +66,14 @@ describe("detectLanguage", () => {
       // Mostly Chinese with a few English words
       expect(detectLanguage("机器学习 machine learning 深度学习 神经网络")).toBe("Chinese")
     })
+
+    it("keeps English when an English paragraph quotes a few foreign script characters", () => {
+      const englishWithQuotes = [
+        "Tokyo (東京) is a major research hub with laboratories across Europe and North America.",
+        "The optical sensor measures 10 μm eye-tracking shifts at α = 0.05 significance.",
+      ].join(" ")
+      expect(detectLanguage(englishWithQuotes)).toBe("English")
+    })
   })
 
   describe("Latin-script languages", () => {

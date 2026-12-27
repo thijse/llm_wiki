@@ -9,6 +9,55 @@ import type { FileNode } from "@/types/wiki"
 const SECTION_START = "<!-- list-builder:inventory:start -->"
 const SECTION_END = "<!-- list-builder:inventory:end -->"
 const TASK_LINE_RE = /^\s*[-*]\s+\[\s\]\s+(.+?)\s*$/
+const INLINE_OPEN_ITEM_RE = /^\s*(?:[-*]\s+)?\*\*Open\s+(?:action|actions|item|items|question|questions):\*\*\s*(.+?)\s*$/i
+const OPEN_HEADING_RE = /^(#{2,6})\s+open\s+(?:action|actions|item|items|question|questions)\b/i
+const ANY_HEADING_RE = /^(#{1,6})\s+/
+const BULLET_OR_NUMBERED_RE = /^\s*(?:[-*]|\d+\.)\s+(?!\[[xX]\])(?:\[\s\]\s+)?(.+?)\s*$/
+
+function extractOpenItemsFromBody(body: string): string[] {
+  const seen = new Set<string>()
+  const items: string[] = []
+  const pushItem = (raw: string) => {
+    const cleaned = raw.trim()
+    if (!cleaned) return
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    items.push(cleaned)
+  }
+
+  let openSectionLevel = 0
+  for (const line of body.split(/\r?\n/)) {
+    const openHeading = OPEN_HEADING_RE.exec(line.trim())
+    if (openHeading) {
+      openSectionLevel = openHeading[1].length
+      continue
+    }
+    const anyHeading = ANY_HEADING_RE.exec(line.trim())
+    if (anyHeading) {
+      if (openSectionLevel > 0 && anyHeading[1].length <= openSectionLevel) {
+        openSectionLevel = 0
+      }
+      continue
+    }
+
+    const taskMatch = TASK_LINE_RE.exec(line)
+    if (taskMatch) {
+      pushItem(taskMatch[1])
+      continue
+    }
+    const inlineMatch = INLINE_OPEN_ITEM_RE.exec(line)
+    if (inlineMatch) {
+      pushItem(inlineMatch[1])
+      continue
+    }
+    if (openSectionLevel > 0) {
+      const bulletMatch = BULLET_OR_NUMBERED_RE.exec(line)
+      if (bulletMatch) pushItem(bulletMatch[1])
+    }
+  }
+  return items
+}
 
 export interface ListBuilderResult {
   writtenLists: number
@@ -133,19 +182,17 @@ export async function runListBuilder(
         sourceCount += 1
         const date = extractDate(frontmatter, stem)
         const month = date ? date.slice(0, 7) : "Undated"
-        const kind = typeof frontmatter?.type === "string" && frontmatter.type.trim()
-          ? frontmatter.type.trim()
-          : "source"
+        const kind = typeof frontmatter?.connector === "string" && frontmatter.connector.trim()
+          ? frontmatter.connector.trim()
+          : typeof frontmatter?.type === "string" && frontmatter.type.trim()
+            ? frontmatter.type.trim()
+            : "source"
         const list = sourcesByMonth.get(month) ?? []
         list.push({ date, stem, title, kind })
         sourcesByMonth.set(month, list)
       }
 
-      const items: string[] = []
-      for (const line of body.split(/\r?\n/)) {
-        const m = TASK_LINE_RE.exec(line)
-        if (m) items.push(m[1].trim())
-      }
+      const items = extractOpenItemsFromBody(body)
       if (items.length > 0) {
         openItemCount += items.length
         openItemsByPage.push({ relNoExt, title, items })
@@ -223,6 +270,43 @@ export async function runListBuilder(
         () => writeFile(target.path, next),
       )
       writtenLists += 1
+    }
+
+    const indexPath = `${pp}/wiki/index.md`
+    const existingIndex = await readFile(indexPath).catch(() => null)
+    if (existingIndex && !isProtectedFromListBuilder(existingIndex)) {
+      const indexStart = "<!-- list-builder:lists:start -->"
+      const indexEnd = "<!-- list-builder:lists:end -->"
+      const indexBlock = [
+        indexStart,
+        "## Inventories",
+        `- [[lists/pages-by-type|Pages by Type]] — Directory of ${total} wiki pages grouped by folder`,
+        `- [[lists/sources-inventory|Sources Inventory]] — Chronological inventory of ${sourceCount} sources by month`,
+        `- [[lists/open-items|Open Items]] — ${openItemCount} open actions, tasks, and questions`,
+        indexEnd,
+      ].join("\n")
+      const normalizedIndex = existingIndex.replace(/\n{3,}/g, "\n\n")
+      const sIdx = normalizedIndex.indexOf(indexStart)
+      const eIdx = normalizedIndex.indexOf(indexEnd)
+      let nextIndex: string
+      if (sIdx !== -1 && eIdx > sIdx) {
+        nextIndex = `${normalizedIndex.slice(0, sIdx)}${indexBlock}${normalizedIndex.slice(eIdx + indexEnd.length)}`
+      } else {
+        const headingMatch = /^#\s+[^\r\n]+\r?\n/.exec(normalizedIndex)
+        if (headingMatch) {
+          const splitAt = headingMatch[0].length
+          const rest = normalizedIndex.slice(splitAt).replace(/^\r?\n+/, "")
+          nextIndex = `${headingMatch[0]}\n${indexBlock}\n\n${rest}`
+        } else {
+          nextIndex = `${indexBlock}\n\n${normalizedIndex}`
+        }
+      }
+      if (nextIndex !== existingIndex) {
+        await withWriteAuthor(
+          { author: "librarian:list-builder", reason: "Linked list inventories in wiki/index.md", run },
+          () => writeFile(indexPath, nextIndex),
+        )
+      }
     }
 
     runs().update(run, { stats: { writtenLists, sourceCount, openItemCount, pageCount: total } })

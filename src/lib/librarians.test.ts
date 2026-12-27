@@ -95,4 +95,42 @@ describe("built-in librarians", () => {
     const second = await runListBuilder("/proj")
     expect(second.writtenLists).toBe(0)
   })
+
+  it("list-builder extracts open actions from headings, inline markers, and connector frontmatter", async () => {
+    files.set(
+      "/proj/wiki/sources/mail-2026-10-12-update.md",
+      "---\ntype: source\nconnector: mail\ntitle: \"October Update\"\ndate: 2026-10-12\n---\n\nSummary.\n",
+    )
+    files.set(
+      "/proj/wiki/projects/alpha.md",
+      [
+        "---",
+        "type: project",
+        "title: \"Project Alpha\"",
+        "---",
+        "",
+        "## Overview",
+        "",
+        "**Open action:** Confirm the license key with the vendor.",
+        "",
+        "## Open actions",
+        "",
+        "- Finalize the benchmark dataset by Friday",
+        "- Share the draft slides with the review team",
+        "",
+        "## Risks",
+        "",
+        "- Hardware delivery could slip",
+      ].join("\n"),
+    )
+
+    const res = await runListBuilder("/proj")
+    expect(res.openItemCount).toBe(3)
+    const openMd = files.get("/proj/wiki/lists/open-items.md") ?? ""
+    expect(openMd).toContain("Confirm the license key with the vendor.")
+    expect(openMd).toContain("Finalize the benchmark dataset by Friday")
+    expect(openMd).toContain("Share the draft slides with the review team")
+    expect(openMd).not.toContain("Hardware delivery could slip")
+    expect(files.get("/proj/wiki/lists/sources-inventory.md")).toContain("(mail)")
+  })
 })

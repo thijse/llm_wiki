@@ -127,9 +127,11 @@ export async function runSourceListLinker(
       const title = typeof frontmatter?.title === "string" && frontmatter.title.trim()
         ? frontmatter.title.trim()
         : stem
-      const kind = typeof frontmatter?.type === "string" && frontmatter.type.trim()
-        ? frontmatter.type.trim()
-        : "source"
+      const kind = typeof frontmatter?.connector === "string" && frontmatter.connector.trim()
+        ? frontmatter.connector.trim()
+        : typeof frontmatter?.type === "string" && frontmatter.type.trim()
+          ? frontmatter.type.trim()
+          : "source"
       const date = extractDate(frontmatter, stem)
       const rawSources = Array.isArray(frontmatter?.sources)
         ? frontmatter.sources.map((s) => String(s).trim()).filter(Boolean)

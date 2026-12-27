@@ -375,6 +375,8 @@ import { getLanguagePromptName, sameScriptFamily } from "@/lib/language-metadata
 import {
   correctWikiPageRouting,
   loadProjectWikiSchemaRouting,
+  parseWikiSchemaRouting,
+  schemaDefinesType,
   validateWikiPageRouting,
 } from "@/lib/wiki-schema"
 import { resolveIngestReasoning } from "@/lib/reasoning-capabilities"
@@ -1872,6 +1874,9 @@ export function updateBoundedRecentIndexSection(index: string, additions: string
   const lines = index.trimEnd().split("\n")
   const start = lines.findIndex((line) => line.trim() === section)
   const prefix = start >= 0 ? lines.slice(0, start) : lines
+  while (prefix.length > 0 && prefix[prefix.length - 1].trim() === "") {
+    prefix.pop()
+  }
   const sectionEnd = start >= 0
     ? lines.findIndex((line, position) => position > start && /^##\s+/.test(line))
     : -1
@@ -1879,6 +1884,9 @@ export function updateBoundedRecentIndexSection(index: string, additions: string
     ? lines.slice(start + 1, sectionEnd >= 0 ? sectionEnd : undefined).filter((line) => /^-\s+/.test(line))
     : []
   const suffix = sectionEnd >= 0 ? lines.slice(sectionEnd) : []
+  while (suffix.length > 0 && suffix[0].trim() === "") {
+    suffix.shift()
+  }
   const recent = Array.from(new Set([...additions, ...existing])).slice(0, 200)
   return [...prefix, "", section, ...recent, ...(suffix.length ? ["", ...suffix] : []), ""].join("\n")
 }
@@ -2694,6 +2702,11 @@ export function buildGenerationPrompt(
   const sourceBaseName = sourceFileName.replace(/\.[^.]+$/, "")
   const summaryPath = sourceSummaryPath ?? `wiki/sources/${sourceBaseName}.md`
   const today = currentWikiDate()
+  const parsedRouting = schema ? parseWikiSchemaRouting(schema) : null
+  const hasCustomSchemaWithoutEntity =
+    parsedRouting !== null &&
+    Object.keys(parsedRouting.typeDirs).length > 0 &&
+    !schemaDefinesType(parsedRouting, "entity")
 
   return [
     "You are a wiki maintainer. Based on the analysis provided, generate wiki files.",
@@ -2712,8 +2725,12 @@ export function buildGenerationPrompt(
           schema,
           "",
           "Use this schema as the primary routing rule for page types and directories.",
-          "If it defines custom folders or distinctions (for example people, technologies, organizations, methods, or cases), write pages into those schema-defined folders instead of forcing them into wiki/entities/ or wiki/concepts/.",
-          "Use wiki/entities/ and wiki/concepts/ only when the schema does not provide a more specific destination.",
+          hasCustomSchemaWithoutEntity
+            ? "Write every non-source page using only the page types and directories defined in the Page Types table above; do not create wiki/entities/ pages when `entity` is not in the schema."
+            : "If it defines custom folders or distinctions (for example people, technologies, organizations, methods, or cases), write pages into those schema-defined folders instead of forcing them into wiki/entities/ or wiki/concepts/.",
+          hasCustomSchemaWithoutEntity
+            ? "Choose the closest matching schema-defined page type (such as product, organization, person, resource, or concept) for each page-worthy subject."
+            : "Use wiki/entities/ and wiki/concepts/ only when the schema does not provide a more specific destination.",
           "Every generated page's frontmatter type must match the schema directory used in its FILE path.",
         ].join("\n")
       : "",
@@ -2722,7 +2739,9 @@ export function buildGenerationPrompt(
     "",
     `1. A source summary page at **${summaryPath}** (MUST use this exact path). The application sets this path, so link to this page as [[${getFileName(summaryPath).replace(/\.md$/, "")}]] everywhere, and use that same name in any \`source:\` field, even if the schema describes source page names differently.`,
     "Emit exactly one source summary FILE block. Do not create additional wiki/sources/ pages for works merely cited by the source; keep those citations in the summary or link to existing pages.",
-    "2. Entity or schema-defined typed pages for key named things identified in the analysis. Prefer schema-defined directories when present; otherwise use wiki/entities/.",
+    hasCustomSchemaWithoutEntity
+      ? "2. Schema-defined typed pages for key named things identified in the analysis, placed strictly under their schema-defined directories."
+      : "2. Entity or schema-defined typed pages for key named things identified in the analysis. Prefer schema-defined directories when present; otherwise use wiki/entities/.",
     "3. Concept or schema-defined typed pages for key ideas, methods, techniques, and abstractions. Prefer schema-defined directories when present; otherwise use wiki/concepts/.",
     "4. A log entry for wiki/log.md (just the new entry to append, format: ## [YYYY-MM-DD] ingest | Title)",
     ...ENTITY_PAGE_RULES,

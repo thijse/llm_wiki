@@ -339,16 +339,22 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 fn snippet_around(content: &str, needle_lower: &str) -> String {
-    let lower = content.to_lowercase();
+    let body = super::search::strip_yaml_frontmatter(content);
+    let target = if body.trim().is_empty() {
+        content
+    } else {
+        body
+    };
+    let lower = target.to_lowercase();
     if let Some(byte_pos) = lower.find(needle_lower) {
-        let chars: Vec<char> = content.chars().collect();
-        let char_pos = content[..byte_pos].chars().count();
+        let chars: Vec<char> = target.chars().collect();
+        let char_pos = target[..byte_pos].chars().count();
         let start = char_pos.saturating_sub(SNIPPET_WINDOW / 2);
         let end = (char_pos + needle_lower.chars().count() + SNIPPET_WINDOW / 2).min(chars.len());
         let slice: String = chars[start..end].iter().collect();
         return slice.replace('\n', " ").trim().to_string();
     }
-    content
+    target
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.trim().starts_with("---"))
         .take(2)

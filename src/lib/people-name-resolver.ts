@@ -29,7 +29,58 @@ const STOP_WORDS = new Set([
   "november", "december", "overview", "summary", "project", "source", "sources",
   "wiki", "notes", "action", "items", "open", "status", "review", "update",
   "table", "section", "version", "page", "pages", "index", "team", "meeting",
+  "hey", "hoi", "hi", "hello", "dear", "best", "regards", "thanks", "good",
+  "north", "south", "east", "west", "united", "kingdom", "valley", "province", "new",
+  "python", "rust", "node", "code", "model", "models", "tool", "tools",
+  "system", "systems", "control", "research", "framework", "assessment",
+  "planning", "automation", "orchestration", "intelligence", "visualization",
+  "detection", "selection", "navigation", "imaging", "brief", "report",
+  "demo", "demos", "session", "sessions", "using", "aware", "smart", "active",
+  "remote", "weekly", "monthly", "annual", "daily", "copilot", "claude", "gpt",
+  "chat", "chats", "board", "sprint", "feature", "story", "task", "tasks",
+  "data", "dataset", "datasets", "video", "audio", "speech", "voice",
+  "wakeword", "device", "devices", "clinical", "medical", "patent", "invention",
+  "standup", "sync", "dry", "run", "check", "group", "one", "two", "three",
+  "angle", "mesh", "viewer", "packages", "comparison", "quality", "findings",
+  "extensions", "distillation", "prototyping", "roadmap",
+  "left", "right", "upper", "lower", "mode", "education", "training", "internal",
+  "gateway", "service", "services", "suite", "intelligent", "lab",
+  "business", "wire", "area", "experience", "next", "gen", "dual", "stream",
+  "single", "shot", "limited", "context", "potentially", "stale", "linter",
+  "import", "recall", "canary",
+  "his", "her", "its", "our", "their", "your", "what", "when", "where",
+  "which", "while", "who", "whom", "whose", "why", "how", "they", "them",
+  "then", "there", "these", "those", "here", "have", "has", "had", "some",
+  "same", "each", "both", "most", "more", "many", "much", "only", "also",
+  "into", "over", "after", "before", "under", "since", "until", "other",
+  "such", "none", "all", "any", "every", "will", "would", "could", "should",
+  "may", "might", "must", "can", "shall", "does", "did", "done", "been",
+  "being", "were", "was", "are", "not", "but", "yet", "still", "even", "just",
+  "very", "well", "back", "down", "out", "off", "above", "below", "across",
+  "through", "during", "without", "within", "along", "around", "against",
+  "among", "whether", "however", "therefore", "although", "though", "because",
+  "unless", "once", "twice",
 ])
+
+const PERSON_LIST_LINE_RE =
+  /^(?:[-*]\s+)?(?:\*\*)?(?:invitees|participants|attendees|inventors|authors|presenters|people|cc|to|organizers?)(?:\*\*)?\s*:/i
+const PERSON_PRE_CONTEXT_RE =
+  /\b(?:with|by|from|to|between|cc|organizer|invitees|participants|attendees|inventors|authors|presenters|owner|lead|contact)\s*:?\s*(?:[A-Z][a-z]+\s+[A-Z][a-z]+\s+and\s+)?$/i
+const PERSON_POST_CONTEXT_RE =
+  /^(?:\s+(?:and\s+[A-Z][a-z]+\s+[A-Z][a-z]+\s+(?:sent|asked|confirmed|wrote|shared|reported|joined|organized|presented|agreed|noted|replied|reviewed|proposed|discussed|mentioned|said|attended|led)|sent|asked|confirmed|wrote|shared|reported|joined|organized|presented|agreed|noted|replied|reviewed|proposed|discussed|mentioned|said|added|created|updated|requested|assigned|attended|led|explained|suggested|warned|acknowledged|followed)\b|\s*<[a-zA-Z0-9._%+-]+@)/
+
+function capitalizeWord(word: string): string {
+  if (!word) return ""
+  return word[0].toUpperCase() + word.slice(1)
+}
+
+function normalizeAliasDisplay(alias: string): string {
+  const m = /^([a-zA-Z])\.\s+(\S+)$/.exec(alias.trim())
+  if (m) {
+    return `${m[1].toUpperCase()}. ${capitalizeWord(m[2])}`
+  }
+  return alias.trim()
+}
 
 export interface PeopleResolverResult {
   scannedPages: number
@@ -156,27 +207,33 @@ function buildPersonProfile(fullPath: string, projectPath: string, content: stri
 
   const relNoExt = relPath.replace(/^wiki\//i, "").replace(/\.md$/i, "")
   const slug = getFileStem(relPath)
+  const headingTitle = body.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? ""
+  const fallbackSlugTitle = slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(capitalizeWord)
+    .join(" ")
   const title = typeof frontmatter?.title === "string" && frontmatter.title.trim()
     ? frontmatter.title.trim()
-    : slug.replace(/[-_]+/g, " ")
+    : headingTitle || fallbackSlugTitle
   const parts = title.split(/\s+/).filter(Boolean)
-  const firstName = parts[0] ?? ""
-  const lastName = parts.length > 1 ? parts[parts.length - 1] : ""
-  const initials = firstName && lastName ? `${firstName[0]}. ${lastName}` : ""
+  const firstName = capitalizeWord(parts[0] ?? "")
+  const lastName = parts.length > 1 ? capitalizeWord(parts[parts.length - 1]) : ""
+  const initials = firstName && lastName ? `${firstName[0].toUpperCase()}. ${lastName}` : ""
 
   const aliases = new Set<string>()
   if (initials) aliases.add(initials)
   const rawAliases = frontmatter?.aliases
   if (Array.isArray(rawAliases)) {
     for (const a of rawAliases) {
-      const s = String(a).trim()
+      const s = normalizeAliasDisplay(String(a))
       if (s) aliases.add(s)
     }
   } else if (typeof rawAliases === "string" && rawAliases.trim()) {
-    aliases.add(rawAliases.trim())
+    aliases.add(normalizeAliasDisplay(rawAliases))
   }
   for (const a of extractOwnedAliases(content)) {
-    aliases.add(a)
+    aliases.add(normalizeAliasDisplay(a))
   }
 
   const emails = new Set<string>()
@@ -282,6 +339,60 @@ function isEligibleContentPage(relPath: string): boolean {
   return !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(lower)
 }
 
+function scanUnknownPeopleInBody(
+  bodyText: string,
+  nonPersonTitles: ReadonlySet<string>,
+  exactFullMap: ReadonlyMap<string, PersonProfile[]>,
+): Array<{ name: string; hasPersonContext: boolean }> {
+  const results = new Map<string, boolean>()
+  const twoWordRe = /(?<![A-Z][a-zA-Z-]*\s+)\b([A-Z][a-z]{2,20}\s+[A-Z][a-z]{2,25})\b(?!\s+[A-Z][a-z]{2,})/g
+  let inFence = false
+  let inOwnedComment = false
+
+  for (const rawLine of bodyText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence
+      continue
+    }
+    if (/<!--\s*[^>]+\s*:start\s*-->/i.test(trimmed)) inOwnedComment = true
+    if (inFence || inOwnedComment || trimmed.startsWith("#")) {
+      if (/<!--\s*[^>]+\s*:end\s*-->/i.test(trimmed)) inOwnedComment = false
+      continue
+    }
+    const isPersonListLine = PERSON_LIST_LINE_RE.test(trimmed)
+
+    replaceOutsideProtectedSpans(rawLine, (segment) => {
+      for (const m of segment.matchAll(twoWordRe)) {
+        const candidateName = m[1].trim()
+        const lowerCandidate = candidateName.toLowerCase()
+        const collapsedCandidate = lowerCandidate.replace(/\s+/g, "")
+        if (
+          exactFullMap.has(lowerCandidate) ||
+          nonPersonTitles.has(lowerCandidate) ||
+          nonPersonTitles.has(collapsedCandidate)
+        ) {
+          continue
+        }
+        const words = lowerCandidate.split(/\s+/)
+        if (words.some((w) => STOP_WORDS.has(w))) continue
+
+        const startIdx = m.index ?? 0
+        const before = segment.slice(Math.max(0, startIdx - 48), startIdx)
+        const after = segment.slice(startIdx + m[0].length, startIdx + m[0].length + 64)
+        const hasContext =
+          isPersonListLine ||
+          PERSON_PRE_CONTEXT_RE.test(before) ||
+          PERSON_POST_CONTEXT_RE.test(after)
+        results.set(candidateName, (results.get(candidateName) ?? false) || hasContext)
+      }
+      return segment
+    })
+  }
+
+  return Array.from(results.entries()).map(([name, hasPersonContext]) => ({ name, hasPersonContext }))
+}
+
 export async function runPeopleNameResolver(
   projectPath: string,
   options: { signal?: AbortSignal; trigger?: string } = {},
@@ -299,6 +410,7 @@ export async function runPeopleNameResolver(
     const allFiles = flattenMarkdownFiles(wikiNodes)
 
     const people: PersonProfile[] = []
+    const nonPersonTitles = new Set<string>()
     const contentPages: Array<{ fullPath: string; relPath: string; content: string }> = []
 
     for (const fullPath of allFiles) {
@@ -306,10 +418,22 @@ export async function runPeopleNameResolver(
       const content = await readFile(fullPath).catch(() => "")
       if (!content) continue
       const profile = buildPersonProfile(fullPath, pp, content)
+      const relPath = getRelativePath(fullPath, pp)
       if (profile) {
         people.push(profile)
+      } else {
+        const { frontmatter } = parseFrontmatter(content)
+        if (typeof frontmatter?.title === "string" && frontmatter.title.trim()) {
+          const tLower = frontmatter.title.trim().toLowerCase()
+          nonPersonTitles.add(tLower)
+          nonPersonTitles.add(tLower.replace(/\s+/g, ""))
+        }
+        const slugPhrase = getFileStem(relPath).replace(/[-_]+/g, " ").trim().toLowerCase()
+        if (slugPhrase) {
+          nonPersonTitles.add(slugPhrase)
+          nonPersonTitles.add(slugPhrase.replace(/\s+/g, ""))
+        }
       }
-      const relPath = getRelativePath(fullPath, pp)
       if (isEligibleContentPage(relPath) && !isProtectedFromIngest(content)) {
         contentPages.push({ fullPath, relPath, content })
       }
@@ -320,7 +444,7 @@ export async function runPeopleNameResolver(
     const aiAvailable = hasUsableLlm(settings().llmConfig)
     const pendingReviews: ReviewItem[] = []
     const discoveredAliases = new Map<string, Set<string>>()
-    const unknownFullNamePages = new Map<string, Set<string>>()
+    const unknownFullNamePages = new Map<string, { pages: Set<string>; hasPersonContext: boolean }>()
 
     let updatedPages = 0
     let resolvedByRules = 0
@@ -338,6 +462,11 @@ export async function runPeopleNameResolver(
     }
     for (const p of people) {
       addExact(p.title, p)
+      const nameParts = p.title.split(/\s+/).filter(Boolean)
+      if (nameParts.length >= 3) {
+        addExact(`${nameParts[0]} ${nameParts[1]}`, p)
+        addExact(`${nameParts[0]} ${nameParts[nameParts.length - 1]}`, p)
+      }
       for (const alias of p.aliases) addExact(alias, p)
       for (const email of p.emails) {
         addExact(email, p)
@@ -374,17 +503,12 @@ export async function runPeopleNameResolver(
         }
       }
 
-      // Collect unknown two-word capitalized names for new-person proposals.
-      for (const m of bodyText.matchAll(/\b([A-Z][a-z]{2,20}\s+[A-Z][a-z]{2,25})\b/g)) {
-        const candidateName = m[1].trim()
-        const words = candidateName.toLowerCase().split(/\s+/)
-        if (words.some((w) => STOP_WORDS.has(w))) continue
-        const matchesKnown = exactFullMap.has(candidateName.toLowerCase())
-        if (!matchesKnown) {
-          const pagesSet = unknownFullNamePages.get(candidateName) ?? new Set<string>()
-          pagesSet.add(page.relPath)
-          unknownFullNamePages.set(candidateName, pagesSet)
-        }
+      // Collect unknown two-word capitalized names with person-context signals for new-person proposals.
+      for (const cand of scanUnknownPeopleInBody(bodyText, nonPersonTitles, exactFullMap)) {
+        const entry = unknownFullNamePages.get(cand.name) ?? { pages: new Set<string>(), hasPersonContext: false }
+        entry.pages.add(page.relPath)
+        entry.hasPersonContext = entry.hasPersonContext || cand.hasPersonContext
+        unknownFullNamePages.set(cand.name, entry)
       }
 
       if (people.length === 0) continue
@@ -421,9 +545,9 @@ export async function runPeopleNameResolver(
             seg.replace(pattern, (found) => {
               resolvedByRules += 1
               coMentionedSlugs.add(target.slug)
-              if (/^[A-Z]\.\s+\S+/.test(found) || found.includes("@")) {
+              if (/^[A-Za-z]\.\s+\S+/.test(found) || found.includes("@")) {
                 const set = discoveredAliases.get(target.slug) ?? new Set(target.aliases)
-                set.add(found)
+                set.add(normalizeAliasDisplay(found))
                 discoveredAliases.set(target.slug, set)
               }
               return `[[${target.relNoExt}|${found}]]`
@@ -456,7 +580,13 @@ export async function runPeopleNameResolver(
             const fnLower = p.firstName.toLowerCase()
             const lnLower = p.lastName.toLowerCase()
             if (fnLower === lower || lnLower === lower) return true
-            if (lnLower.length >= 5 && (editDistance(lower, lnLower) <= 1 || phoneticKey(lower) === phoneticKey(lnLower))) {
+            if (
+              lower.length >= 5 &&
+              lnLower.length >= 5 &&
+              editDistance(lower, lnLower) <= 2 &&
+              (editDistance(lower, lnLower) <= 1 ||
+                (phoneticKey(lnLower).length >= 3 && phoneticKey(lower) === phoneticKey(lnLower)))
+            ) {
               return true
             }
             return false
@@ -598,12 +728,12 @@ export async function runPeopleNameResolver(
       }
     }
 
-    // Propose new person pages for unknown full names appearing across 2+ pages.
+    // Propose new person pages for unknown full names appearing across 2+ pages with person-context evidence.
     let proposedNewPeople = 0
-    for (const [fullName, pagesSet] of unknownFullNamePages.entries()) {
-      if (pagesSet.size < 2) continue
+    for (const [fullName, info] of unknownFullNamePages.entries()) {
+      if (info.pages.size < 2 || !info.hasPersonContext) continue
       proposedNewPeople += 1
-      const pageList = Array.from(pagesSet).sort()
+      const pageList = Array.from(info.pages).sort()
       const title = `Create person page: ${fullName}`
       pendingReviews.push({
         id: reviewIdFor({ type: "missing-page", title }),

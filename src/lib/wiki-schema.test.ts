@@ -137,4 +137,51 @@ describe("validateWikiPageRouting", () => {
   it("does not enforce pages without a parseable type", () => {
     expect(validateWikiPageRouting("wiki/concepts/no-type.md", "# No Type", routing)).toBeNull()
   })
+
+  it("allows multiple schema page types mapped to the same directory", () => {
+    const multiTypeRouting = parseWikiSchemaRouting([
+      "# Wiki Schema",
+      "",
+      "## Page Types",
+      "",
+      "| Type | Directory | Purpose |",
+      "| ---- | --------- | ------- |",
+      "| invention | wiki/ip/ | Invention disclosures |",
+      "| patent | wiki/ip/ | Patents |",
+      "| ip-landscape | wiki/ip/ | IP overviews |",
+      "| journal | wiki/activities/ | Weekly journals |",
+      "| meeting-series | wiki/activities/ | Recurring meetings |",
+      "| event | wiki/activities/ | Events |",
+    ].join("\n"))
+
+    expect(
+      validateWikiPageRouting(
+        "wiki/ip/patent-101.md",
+        "---\ntype: patent\ntitle: Patent 101\n---\n# Patent 101",
+        multiTypeRouting,
+      ),
+    ).toBeNull()
+    expect(
+      validateWikiPageRouting(
+        "wiki/activities/weekly-sync.md",
+        "---\ntype: meeting-series\ntitle: Weekly Sync\n---\n# Weekly Sync",
+        multiTypeRouting,
+      ),
+    ).toBeNull()
+    expect(
+      validateWikiPageRouting(
+        "wiki/activities/annual-summit.md",
+        "---\ntype: event\ntitle: Annual Summit\n---\n# Annual Summit",
+        multiTypeRouting,
+      ),
+    ).toBeNull()
+
+    const wrongTypeIssue = validateWikiPageRouting(
+      "wiki/ip/wrong.md",
+      "---\ntype: custom-other\ntitle: Wrong\n---\n# Wrong",
+      multiTypeRouting,
+    )
+    expect(wrongTypeIssue?.message).toContain('"wiki/ip/"')
+    expect(wrongTypeIssue?.message).toContain('"patent"')
+  })
 })

@@ -2542,11 +2542,24 @@ fn extract_frontmatter_list(content: &str, key: &str) -> Vec<String> {
 }
 
 pub fn read_wiki_page(project_path: &str, rel_path: &str) -> Result<String, String> {
-    let rel = normalize_rel_path(rel_path);
-    if !is_public_read_rel(&rel) || !rel.to_ascii_lowercase().starts_with("wiki/") {
+    let raw_trimmed = rel_path.trim();
+    if raw_trimmed.is_empty()
+        || raw_trimmed.starts_with('/')
+        || raw_trimmed.starts_with('\\')
+        || raw_trimmed
+            .replace('\\', "/")
+            .split('/')
+            .any(|seg| seg == ".." || seg.starts_with('.'))
+    {
         return Err("wiki.read_page path must stay under wiki/".to_string());
     }
-    let path = safe_project_join(project_path, &rel)?;
+    let resolved_rel = resolve_wiki_page_rel(project_path, &normalize_rel_path(rel_path))
+        .ok_or_else(|| "wiki.read_page path must stay under wiki/".to_string())?;
+    if !is_public_read_rel(&resolved_rel) || !resolved_rel.to_ascii_lowercase().starts_with("wiki/")
+    {
+        return Err("wiki.read_page path must stay under wiki/".to_string());
+    }
+    let path = safe_project_join(project_path, &resolved_rel)?;
     let meta = fs::metadata(&path).map_err(|err| format!("Failed to read page metadata: {err}"))?;
     if !meta.is_file() {
         return Err("wiki.read_page path is not a file".to_string());
@@ -2555,6 +2568,100 @@ pub fn read_wiki_page(project_path: &str, rel_path: &str) -> Result<String, Stri
         return Err("wiki.read_page file is too large".to_string());
     }
     fs::read_to_string(path).map_err(|err| format!("Failed to read wiki page: {err}"))
+}
+
+fn resolve_wiki_page_rel(project_path: &str, rel: &str) -> Option<String> {
+    let clean = rel
+        .split('#')
+        .next()
+        .unwrap_or(rel)
+        .split('|')
+        .next()
+        .unwrap_or(rel)
+        .trim()
+        .trim_start_matches("[[")
+        .trim_end_matches("]]")
+        .trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let lower = clean.to_ascii_lowercase();
+    if lower.starts_with("wiki/") {
+        let with_ext = if lower.ends_with(".md") {
+            clean.to_string()
+        } else {
+            format!("{clean}.md")
+        };
+        if safe_project_join(project_path, &with_ext)
+            .map(|p| p.is_file())
+            .unwrap_or(false)
+        {
+            return Some(with_ext);
+        }
+        return Some(clean.to_string());
+    }
+
+    if let Some(raw_rest) = clean.strip_prefix("raw/sources/").or_else(|| {
+        lower
+            .starts_with("raw/sources/")
+            .then(|| &clean["raw/sources/".len()..])
+    }) {
+        let stem = Path::new(raw_rest).file_stem().and_then(|s| s.to_str())?;
+        let candidate = format!("wiki/sources/{stem}.md");
+        if safe_project_join(project_path, &candidate)
+            .map(|p| p.is_file())
+            .unwrap_or(false)
+        {
+            return Some(candidate);
+        }
+        return None;
+    }
+
+    let direct = if lower.ends_with(".md") {
+        format!("wiki/{clean}")
+    } else {
+        format!("wiki/{clean}.md")
+    };
+    if safe_project_join(project_path, &direct)
+        .map(|p| p.is_file())
+        .unwrap_or(false)
+    {
+        return Some(direct);
+    }
+
+    if !clean.contains('/') {
+        let wanted_stem = clean.trim_end_matches(".md").to_ascii_lowercase();
+        let wiki_root = Path::new(project_path).join("wiki");
+        if wiki_root.is_dir() {
+            let mut matches = Vec::new();
+            for entry in WalkDir::new(&wiki_root).into_iter().filter_map(Result::ok) {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                if entry
+                    .path()
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                    && entry
+                        .path()
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|st| st.eq_ignore_ascii_case(&wanted_stem))
+                {
+                    let found_rel = relative_to_project(project_path, entry.path());
+                    if !is_hidden_rel(&found_rel) {
+                        matches.push(found_rel);
+                    }
+                }
+            }
+            if matches.len() == 1 {
+                return matches.pop();
+            }
+        }
+    }
+
+    None
 }
 
 pub fn search_graph(
@@ -3058,6 +3165,32 @@ mod tests {
     fn read_wiki_page_rejects_traversal() {
         let err = read_wiki_page("/tmp/project", "../secret.md").unwrap_err();
         assert!(err.contains("wiki.read_page"));
+    }
+
+    #[test]
+    fn read_wiki_page_resolves_bare_slug_and_raw_source_summary_inside_wiki() {
+        let root = std::env::temp_dir().join(format!("llm-wiki-read-page-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("wiki/sources")).unwrap();
+        fs::create_dir_all(root.join("raw/sources")).unwrap();
+        fs::write(
+            root.join("wiki/sources/activity-2026-10.md"),
+            "# October Overview\n\nOrganized 4 meetings.",
+        )
+        .unwrap();
+        fs::write(root.join("raw/sources/activity-2026-10.md"), "raw text").unwrap();
+
+        let by_slug = read_wiki_page(root.to_str().unwrap(), "activity-2026-10").unwrap();
+        assert!(by_slug.contains("Organized 4 meetings."));
+
+        let by_subpath =
+            read_wiki_page(root.to_str().unwrap(), "sources/activity-2026-10.md").unwrap();
+        assert!(by_subpath.contains("Organized 4 meetings."));
+
+        let by_raw_ref =
+            read_wiki_page(root.to_str().unwrap(), "raw/sources/activity-2026-10.md").unwrap();
+        assert!(by_raw_ref.contains("Organized 4 meetings."));
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

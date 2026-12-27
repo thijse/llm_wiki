@@ -202,4 +202,76 @@ describe("people-name-resolver", () => {
     expect(addedReviews.some((r) => r.type === "missing-page" && r.title.includes("Clara Novak"))).toBe(true)
     expect(authors.every((a) => a === "librarian:people-name-resolver")).toBe(true)
   })
+
+  it("ignores headings, existing non-person titles, greetings, and technical phrases while resolving multi-part names", async () => {
+    files.set(
+      "/proj/wiki/people/carlos-alvarez-morales.md",
+      "---\ntype: person\n---\n\n# Carlos Alvarez Morales\n\nContact: carlos.alvarez.morales@example.com\n",
+    )
+    files.set(
+      "/proj/wiki/projects/voice-control.md",
+      '---\ntype: project\ntitle: "Voice Control"\n---\n\n# Voice Control\n',
+    )
+    files.set(
+      "/proj/wiki/sources/meeting-1.md",
+      [
+        "---",
+        "type: source",
+        'title: "Meeting 1"',
+        "---",
+        "",
+        "## Synchronized Visualization",
+        "",
+        "Hey Carlos, we discussed Voice Control, Python Code, and North Valley.",
+        "Carlos Alvarez and Elena Rostova presented the Multi-Angle Camera Calibration results.",
+        "C. morales followed up by email.",
+      ].join("\n"),
+    )
+    files.set(
+      "/proj/wiki/sources/meeting-2.md",
+      [
+        "---",
+        "type: source",
+        'title: "Meeting 2"',
+        "---",
+        "",
+        "## Synchronized Visualization",
+        "",
+        "Hoi Carlos, Voice Control and Python Code updates in North Valley.",
+        "Invitees: Elena Rostova, Carlos Alvarez Morales.",
+      ].join("\n"),
+    )
+
+    const res = await runPeopleNameResolver("/proj")
+    expect(res.proposedNewPeople).toBe(1)
+    const missingTitles = addedReviews.filter((r) => r.type === "missing-page").map((r) => r.title)
+    expect(missingTitles).toEqual(["Create person page: Elena Rostova"])
+
+    const m1 = files.get("/proj/wiki/sources/meeting-1.md") ?? ""
+    expect(m1).toContain("[[people/carlos-alvarez-morales|Carlos Alvarez]]")
+    const personPage = files.get("/proj/wiki/people/carlos-alvarez-morales.md") ?? ""
+    expect(personPage).toContain("C. Morales")
+    expect(personPage).not.toContain("C. morales")
+  })
+
+  it("does not phonetically link short or common sentence-starting words like His or What to surnames", async () => {
+    files.set(
+      "/proj/wiki/people/thomas-hayes.md",
+      '---\ntype: person\ntitle: "Thomas Hayes"\n---\n\n# Thomas Hayes\n',
+    )
+    files.set(
+      "/proj/wiki/people/marco-vatta.md",
+      '---\ntype: person\ntitle: "Marco Vatta"\n---\n\n# Marco Vatta\n',
+    )
+    files.set(
+      "/proj/wiki/sources/mail-1.md",
+      '---\ntype: source\ntitle: "Mail 1"\n---\n\nHis note arrived early. What he added next clarified the timeline.\n',
+    )
+
+    const res = await runPeopleNameResolver("/proj")
+    expect(res.resolvedByRules).toBe(0)
+    const mail1 = files.get("/proj/wiki/sources/mail-1.md") ?? ""
+    expect(mail1).not.toContain("thomas-hayes")
+    expect(mail1).not.toContain("marco-vatta")
+  })
 })

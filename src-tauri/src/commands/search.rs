@@ -670,7 +670,7 @@ fn blend_graph_results(
             continue;
         };
         for neighbor in neighbors {
-            if seed_set.contains(neighbor) {
+            if seed_set.contains(neighbor) || is_aggregate_hub_page(neighbor) {
                 continue;
             }
             *candidate_scores.entry(neighbor.clone()).or_default() += 1.0 / (rank + 1) as f64;
@@ -1780,11 +1780,54 @@ fn doubao_multimodal_embedding_body(model: &str, text: &str) -> Value {
     })
 }
 
+fn is_aggregate_hub_page(normalized_path: &str) -> bool {
+    let lower = normalized_path.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "wiki/index.md" | "wiki/overview.md" | "wiki/log.md"
+    ) || lower.starts_with("wiki/lists/")
+}
+
+pub(crate) fn strip_yaml_frontmatter(content: &str) -> &str {
+    let rest = if let Some(r) = content.strip_prefix("---\n") {
+        r
+    } else if let Some(r) = content.strip_prefix("---\r\n") {
+        r
+    } else {
+        return content;
+    };
+    for marker in ["\n---\n", "\n---\r\n"] {
+        if let Some(end_idx) = rest.find(marker) {
+            return rest[end_idx + marker.len()..].trim_start_matches(['\r', '\n']);
+        }
+    }
+    content
+}
+
 pub fn build_snippet(content: &str, query: &str) -> String {
-    let lower = content.to_lowercase();
+    let stripped = strip_yaml_frontmatter(content);
+    let body = if stripped.trim().is_empty() {
+        content
+    } else {
+        stripped
+    };
+    let lower = body.to_lowercase();
     let q = query.to_lowercase();
-    let idx = lower.find(&q).unwrap_or(0);
-    let char_positions: Vec<usize> = content.char_indices().map(|(idx, _)| idx).collect();
+    let (idx, match_len_chars) = if !q.is_empty() {
+        if let Some(pos) = lower.find(&q) {
+            (pos, query.chars().count().max(1))
+        } else if let Some((pos, tok)) = tokenize_query(query)
+            .into_iter()
+            .find_map(|tok| lower.find(&tok).map(|pos| (pos, tok)))
+        {
+            (pos, tok.chars().count().max(1))
+        } else {
+            (0, 1)
+        }
+    } else {
+        (0, 1)
+    };
+    let char_positions: Vec<usize> = body.char_indices().map(|(idx, _)| idx).collect();
     if char_positions.is_empty() {
         return String::new();
     }
@@ -1792,20 +1835,19 @@ pub fn build_snippet(content: &str, query: &str) -> String {
         .iter()
         .position(|byte| *byte >= idx)
         .unwrap_or(char_positions.len().saturating_sub(1));
-    let query_chars = query.chars().count().max(1);
     let start_char = match_char.saturating_sub(SNIPPET_CONTEXT);
-    let end_char = (match_char + query_chars + SNIPPET_CONTEXT).min(char_positions.len());
+    let end_char = (match_char + match_len_chars + SNIPPET_CONTEXT).min(char_positions.len());
     let start = char_positions[start_char];
     let end = if end_char < char_positions.len() {
         char_positions[end_char]
     } else {
-        content.len()
+        body.len()
     };
-    let mut snippet = content[start..end].replace('\n', " ");
+    let mut snippet = body[start..end].replace('\n', " ");
     if start > 0 {
         snippet = format!("...{snippet}");
     }
-    if end < content.len() {
+    if end < body.len() {
         snippet.push_str("...");
     }
     snippet
@@ -2230,7 +2272,11 @@ mod tests {
     #[test]
     fn vector_only_materialization_prefers_qualified_rows_over_legacy_rows() {
         let root = tmp_project();
-        write_page(&root, "wiki/entities/topic.md", "# Topic\n\nCurrent content.");
+        write_page(
+            &root,
+            "wiki/entities/topic.md",
+            "# Topic\n\nCurrent content.",
+        );
         let vector_results = vec![
             PageVectorResult {
                 id: "topic".to_string(),
@@ -2249,10 +2295,7 @@ mod tests {
             "entities/topic".to_string(),
             "wiki/entities/topic.md".to_string(),
         )]);
-        let legacy = BTreeMap::from([(
-            "topic".to_string(),
-            "wiki/entities/topic.md".to_string(),
-        )]);
+        let legacy = BTreeMap::from([("topic".to_string(), "wiki/entities/topic.md".to_string())]);
         let mut results = Vec::new();
 
         materialize_vector_only_results(
@@ -2516,5 +2559,58 @@ mod tests {
         assert!(parse_embedding_batch_values(&response, 2)
             .unwrap_err()
             .contains("duplicate"));
+    }
+
+    #[test]
+    fn build_snippet_skips_yaml_frontmatter_and_finds_body_terms() {
+        let long_tags = (0..40)
+            .map(|i| format!("tag-item-{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let doc = format!(
+            "---\ntype: source\ntitle: Demo Check-in\ntags: [prototyping, lab-demos, {long_tags}]\n---\n\n# Demo Check-in\n\nParticipants agreed to lock the display setup before Friday."
+        );
+        let snippet = build_snippet(&doc, "lab-demos display");
+        assert!(
+            snippet.contains("Participants agreed to lock the display setup"),
+            "snippet should show body prose instead of frontmatter: {snippet}"
+        );
+        assert!(!snippet.contains("type: source"));
+    }
+
+    #[tokio::test]
+    async fn graph_expansion_skips_aggregate_list_hub_pages() {
+        let root = tmp_project();
+        for idx in 1..=5 {
+            write_page(
+                &root,
+                &format!("wiki/sources/meeting-{idx}.md"),
+                &format!("---\ntitle: October Meeting {idx}\n---\n\n# October Meeting {idx}\n\nOrganized sprint planning review {idx}."),
+            );
+        }
+        write_page(
+            &root,
+            "wiki/lists/pages-by-type.md",
+            "---\ntitle: Pages by Type\n---\n\n# Pages by Type\n\n- [[sources/meeting-1]]\n- [[sources/meeting-2]]\n- [[sources/meeting-3]]\n- [[sources/meeting-4]]\n- [[sources/meeting-5]]\n",
+        );
+
+        let out = search_project_inner(
+            root.to_string_lossy().to_string(),
+            "October Meeting organized".into(),
+            5,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out.results.len(), 5);
+        assert!(
+            !out.results
+                .iter()
+                .any(|r| r.path.contains("wiki/lists/pages-by-type.md")),
+            "aggregate list hub should not evict real top-5 results"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

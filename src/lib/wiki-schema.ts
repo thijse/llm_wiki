@@ -68,6 +68,14 @@ function pageTypesSectionLines(markdown: string): string[] {
   return out
 }
 
+export function schemaDefinesType(
+  routing: WikiSchemaRouting | null,
+  typeName: string,
+): boolean {
+  if (!routing) return false
+  return Object.prototype.hasOwnProperty.call(routing.typeDirs, typeName)
+}
+
 export function validateWikiPageRouting(
   relativePath: string,
   content: string,
@@ -86,10 +94,14 @@ export function validateWikiPageRouting(
     }
   }
 
-  const typeFromPath = inferTypeFromSchemaPath(normalizedPath, routing)
-  if (typeFromPath && typeFromPath !== type) {
+  const allowedTypes = allowedTypesForSchemaPath(normalizedPath, routing)
+  if (allowedTypes.length > 0 && !allowedTypes.includes(type)) {
+    const formatted =
+      allowedTypes.length === 1
+        ? `type "${allowedTypes[0]}"`
+        : `one of types ${allowedTypes.map((t) => `"${t}"`).join(", ")}`
     return {
-      message: `Pages under "${actualDir}/" must use type "${typeFromPath}", but found "${type}".`,
+      message: `Pages under "${actualDir}/" must use ${formatted}, but found "${type}".`,
     }
   }
 
@@ -121,15 +133,16 @@ export function correctWikiPageRouting(
   }
 }
 
-function inferTypeFromSchemaPath(
+function allowedTypesForSchemaPath(
   relativePath: string,
   routing: WikiSchemaRouting,
-): string | null {
+): string[] {
   const actualDir = dirname(relativePath)
+  const out: string[] = []
   for (const [type, dir] of Object.entries(routing.typeDirs)) {
-    if (actualDir === dir) return type
+    if (actualDir === dir) out.push(type)
   }
-  return null
+  return out
 }
 
 function normalizeRelativePath(relativePath: string): string {
