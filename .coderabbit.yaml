@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+  auto_approvals:
+    enabled: true
+    min_blocking_severity: major
+    approve_on_skipped_review: false
+    allow_author_approval: false
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Review against GOVERNANCE.md, CONTRIBUTING.md and AGENTS.md.
+        Prioritize correctness, data loss, security, regressions, API compatibility
+        and unnecessary complexity. Avoid style-only noise. Verify claims against
+        repository code, distinguish confirmed defects from suggestions, and
+        prefer small changes over unrelated rewrites. Preserve upstream credits.
+    - path: "src-tauri/**"
+      instructions: |
+        Check Rust/Tauri trust boundaries, command inputs, path traversal,
+        cancellation, error propagation, locking, portability and resource use.
+        Treat filesystem writes, shell execution and capability changes as sensitive.
+    - path: "src/**"
+      instructions: |
+        Check TypeScript types, React state ownership, async races, translations,
+        persistence compatibility and clear error feedback. Avoid duplicated abstractions.
+    - path: "mcp-server/**"
+      instructions: |
+        Check API compatibility, input schemas, untrusted tool parameters, errors
+        and consistency with the local Rust HTTP API.
+    - path: "extension/**"
+      instructions: |
+        Check browser permission scope, untrusted page content and credential handling.

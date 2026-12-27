@@ -1,0 +1,18 @@
+# Bootstrap core maintainer; update this file and governance/config.json together on succession.
+# Community reviewers do not need GitHub write permissions.
+/.github/ @thijse
+/.coderabbit.yaml @thijse
+/GOVERNANCE.md @thijse
+/CONTRIBUTING.md @thijse
+/AGENTS.md @thijse
+/scripts/ @thijse
+**/package.json @thijse
+**/package-lock.json @thijse
+**/Cargo.toml @thijse
+**/Cargo.lock @thijse
+**/build.rs @thijse
+/src-tauri/capabilities/ @thijse
+/src-tauri/pdfium/ @thijse
+/src-tauri/tauri*.conf.json @thijse
+/src-tauri/windows-app-manifest.xml @thijse
+/extension/manifest.json @thijse
