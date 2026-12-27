@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore } from "@/stores/wiki-store"
-import { listDirectory, openPathInProject, readFile } from "@/commands/fs"
+import { isDirectory, listDirectory, openPathInProject, readFile } from "@/commands/fs"
+import { windowDragDropSource } from "@/commands/drag-drop"
+import { importDroppedSourcePaths, subscribeToSourceDrops } from "@/lib/source-drop-import"
 import type { FileNode } from "@/types/wiki"
 import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
@@ -33,6 +35,38 @@ import { getQueue, subscribeIngestQueue, type IngestTask } from "@/lib/ingest-qu
 const SOURCE_TREE_INITIAL_ROWS = 160
 const SOURCE_TREE_LOAD_BATCH = 160
 const IMPORT_SKIP_INITIAL_ROWS = 100
+const IMPORT_FILE_FILTERS = [
+  {
+    name: "Documents",
+    extensions: [
+      "md", "mdx", "txt", "org", "rtf", "pdf",
+      "html", "htm", "xml",
+      "doc", "docx", "docm", "xls", "xlsx", "xlsm", "xlsb",
+      "ppt", "pps", "pot", "pptx", "pptm", "ppsx", "ppsm",
+      "odt", "ods", "odp", "epub", "mobi", "pages", "numbers", "key",
+    ],
+  },
+  {
+    name: "Data",
+    extensions: ["json", "jsonl", "csv", "tsv", "yaml", "yml", "ndjson"],
+  },
+  {
+    name: "Code",
+    extensions: [
+      "py", "js", "ts", "jsx", "tsx", "rs", "go", "java",
+      "c", "cpp", "h", "rb", "php", "swift", "sql", "sh",
+    ],
+  },
+  {
+    name: "Images",
+    extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "avif", "heic"],
+  },
+  {
+    name: "Media",
+    extensions: ["mp4", "webm", "mov", "avi", "mkv", "mp3", "wav", "ogg", "flac", "m4a"],
+  },
+  { name: "All Files", extensions: ["*"] },
+]
 type SourceIngestStatus = "not-ingested" | "ingested" | IngestTask["status"]
 
 export function SourcesView() {
@@ -71,6 +105,24 @@ export function SourcesView() {
    *      anchored here is the right scope.
    */
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null)
+  const [isDraggingOver, setIsDraggingOver] = useState(false)
+  const [dropNotice, setDropNotice] = useState<string | null>(null)
+  const importingRef = useRef(false)
+  const handleNativeDropRef = useRef<(paths: string[]) => void>(() => undefined)
+
+  // The ref closes the gap between a click or drop and React re-rendering `importing`.
+  const tryStartImport = useCallback(() => {
+    if (importingRef.current) return false
+    importingRef.current = true
+    setDropNotice(null)
+    setImporting(true)
+    return true
+  }, [])
+
+  const finishImport = useCallback(() => {
+    importingRef.current = false
+    setImporting(false)
+  }, [])
 
   // Auto-disarm: 5 seconds without a second click resets the
   // pending state. Prevents a stale armed button from firing if
@@ -146,6 +198,56 @@ export function SourcesView() {
   const totalSourceCount = useMemo(() => countFiles(sources), [sources])
   const filteredSourceCount = useMemo(() => countFiles(filteredSources), [filteredSources])
 
+  const handleNativeDrop = useCallback(async (paths: string[]) => {
+    if (!project) return
+    if (!tryStartImport()) {
+      setDropNotice(t("sources.dropImportBusy"))
+      return
+    }
+    setImportOutcome(null)
+    setShowAllImportSkips(false)
+    try {
+      const { results, errors } = await importDroppedSourcePaths(paths, {
+        isDirectory,
+        importFiles: (filePaths) => importSourceFiles(project, filePaths, llmConfig, sourceWatchConfig),
+        importFolder: (folderPath) => importSourceFolder(project, folderPath, llmConfig, sourceWatchConfig),
+      })
+      const combined = {
+        imported: results.flatMap((result) => result.imported),
+        skipped: results.flatMap((result) => result.skipped),
+      }
+      const error = errors.length > 0 ? new Error(errors.join("; ")) : null
+      setImportOutcome(summarizeImportOutcome(combined, error))
+      if (!error && combined.imported.length === 0 && combined.skipped.length === 0) {
+        setDropNotice(t("sources.dropImportEmpty"))
+      }
+      await loadSources()
+    } catch (err) {
+      console.error("[sources] failed to import dropped items:", err)
+      setImportOutcome(summarizeImportOutcome(null, err))
+    } finally {
+      finishImport()
+    }
+  }, [finishImport, llmConfig, loadSources, project, sourceWatchConfig, t, tryStartImport])
+
+  handleNativeDropRef.current = (paths) => {
+    void handleNativeDrop(paths)
+  }
+
+  useEffect(() => {
+    const source = windowDragDropSource()
+    if (!source) return
+    return subscribeToSourceDrops(source, {
+      isActive: () => useWikiStore.getState().activeView === "sources",
+      onDraggingChange: setIsDraggingOver,
+      onDrop: (paths) => handleNativeDropRef.current(paths),
+      onError: (error) => {
+        console.error("[sources] failed to listen for native drag-and-drop:", error)
+        setDropNotice(t("sources.dropUnavailable", { error: String(error) }))
+      },
+    })
+  }, [t])
+
   async function handleRefreshSources() {
     if (!project || refreshing) return
     setRefreshing(true)
@@ -162,52 +264,19 @@ export function SourcesView() {
   }
 
   async function handleImport() {
-    if (!project) return
-
-    const selected = await open({
-      multiple: true,
-      title: t("sources.importSourceFiles"),
-      filters: [
-        {
-          name: "Documents",
-          extensions: [
-            "md", "mdx", "txt", "org", "rtf", "pdf",
-            "html", "htm", "xml",
-            "doc", "docx", "docm", "xls", "xlsx", "xlsm", "xlsb",
-            "ppt", "pps", "pot", "pptx", "pptm", "ppsx", "ppsm",
-            "odt", "ods", "odp", "epub", "mobi", "pages", "numbers", "key",
-          ],
-        },
-        {
-          name: "Data",
-          extensions: ["json", "jsonl", "csv", "tsv", "yaml", "yml", "ndjson"],
-        },
-        {
-          name: "Code",
-          extensions: [
-            "py", "js", "ts", "jsx", "tsx", "rs", "go", "java",
-            "c", "cpp", "h", "rb", "php", "swift", "sql", "sh",
-          ],
-        },
-        {
-          name: "Images",
-          extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "avif", "heic"],
-        },
-        {
-          name: "Media",
-          extensions: ["mp4", "webm", "mov", "avi", "mkv", "mp3", "wav", "ogg", "flac", "m4a"],
-        },
-        { name: "All Files", extensions: ["*"] },
-      ],
-    })
-
-    if (!selected || selected.length === 0) return
-
-    setImporting(true)
-    setImportOutcome(null)
-    setShowAllImportSkips(false)
-    const paths = Array.isArray(selected) ? selected : [selected]
+    if (!project || !tryStartImport()) return
     try {
+      const selected = await open({
+        multiple: true,
+        title: t("sources.importSourceFiles"),
+        filters: IMPORT_FILE_FILTERS,
+      })
+
+      if (!selected || selected.length === 0) return
+
+      setImportOutcome(null)
+      setShowAllImportSkips(false)
+      const paths = Array.isArray(selected) ? selected : [selected]
       const result = await importSourceFiles(project, paths, llmConfig, sourceWatchConfig)
       setImportOutcome(summarizeImportOutcome(result, null))
       await loadSources()
@@ -215,24 +284,22 @@ export function SourcesView() {
       console.error("Failed to import files:", err)
       setImportOutcome(summarizeImportOutcome(null, err))
     } finally {
-      setImporting(false)
+      finishImport()
     }
   }
 
   async function handleImportFolder() {
-    if (!project) return
-
-    const selected = await open({
-      directory: true,
-      title: t("sources.importSourceFolder"),
-    })
-
-    if (!selected || typeof selected !== "string") return
-
-    setImporting(true)
-    setImportOutcome(null)
-    setShowAllImportSkips(false)
+    if (!project || !tryStartImport()) return
     try {
+      const selected = await open({
+        directory: true,
+        title: t("sources.importSourceFolder"),
+      })
+
+      if (!selected || typeof selected !== "string") return
+
+      setImportOutcome(null)
+      setShowAllImportSkips(false)
       const result = await importSourceFolder(project, selected, llmConfig, sourceWatchConfig)
       setImportOutcome(summarizeImportOutcome(result, null))
       await loadSources()
@@ -240,12 +307,12 @@ export function SourcesView() {
       console.error(`Failed to import folder:`, err)
       setImportOutcome(summarizeImportOutcome(null, err))
     } finally {
-      setImporting(false)
+      finishImport()
     }
   }
 
   async function handleImportUrls() {
-    if (!project || importing) return
+    if (!project) return
     let urls: string[]
     try {
       urls = parseImportUrls(urlInput)
@@ -254,7 +321,7 @@ export function SourcesView() {
       setUrlError(error instanceof Error ? error.message : String(error))
       return
     }
-    setImporting(true)
+    if (!tryStartImport()) return
     setUrlError(null)
     setUrlResults([])
     try {
@@ -263,7 +330,7 @@ export function SourcesView() {
       await loadSources()
       if (results.every((result) => result.path && !result.error)) setUrlInput("")
     } finally {
-      setImporting(false)
+      finishImport()
     }
   }
 
@@ -477,7 +544,14 @@ export function SourcesView() {
         </div>
       )}
 
-      <ScrollArea className="min-h-0 flex-1 overflow-hidden">
+      <ScrollArea className={`min-h-0 flex-1 overflow-hidden border-2 border-dashed ${
+        isDraggingOver ? "border-primary/50 bg-primary/10" : "border-transparent"
+      }`}>
+        {dropNotice && (
+          <div className="mx-4 mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {dropNotice}
+          </div>
+        )}
         {refreshError && (
           <div className="mx-4 mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {t("sources.refreshFailed", {
@@ -541,12 +615,15 @@ export function SourcesView() {
           <div className="flex flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
             <p>{t("sources.noSources")}</p>
             <p>{t("sources.importHint")}</p>
+            <p className="text-xs opacity-70">
+              {isDraggingOver ? t("sources.dragDropHint") : t("sources.dragAndDropHint")}
+            </p>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={handleImport}>
+              <Button variant="outline" size="sm" onClick={handleImport} disabled={importing}>
                 <Plus className="mr-1 h-4 w-4" />
                 {t("sources.importFiles")}
               </Button>
-              <Button variant="outline" size="sm" onClick={handleImportFolder}>
+              <Button variant="outline" size="sm" onClick={handleImportFolder} disabled={importing}>
                 <Plus className="mr-1 h-4 w-4" />
                 {t("sources.importFolder")}
               </Button>
