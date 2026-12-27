@@ -60,6 +60,9 @@ export function createReviewService(publish: Publish) {
         if (result.changed) {
           await saveReviewItems(projectPath, result.items)
           publish("reviews.changed", { projectPath, items: result.items })
+          if (ops.some((op) => op.kind === "resolve" || op.kind === "dismiss")) {
+            publish("review.resolved", { projectPath })
+          }
         }
         return { items: result.items, notFound: result.notFound }
       })

@@ -32,6 +32,7 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common"],
     "schema": "schemas/config.json",
     "defaults": {
       "exportFolder": "",

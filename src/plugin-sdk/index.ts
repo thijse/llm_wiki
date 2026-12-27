@@ -67,6 +67,71 @@ export function upsertOwnedSection(
   return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`
 }
 
+/**
+ * Places or updates an owned section directly beneath the first `#` heading (or right after YAML
+ * frontmatter when no `#` heading exists), matching how person directory cards and photos sit at
+ * the top of a page.
+ */
+export function upsertHeaderOwnedSection(
+  existingContent: string | null,
+  pluginId: string,
+  sectionName: string,
+  sectionBody: string,
+  newPageFrontmatterAndHeading?: string,
+): string {
+  const startMarker = `<!-- ${pluginId}:${sectionName}:start -->`
+  const endMarker = `<!-- ${pluginId}:${sectionName}:end -->`
+  const block = `${startMarker}\n${sectionBody.trim()}\n${endMarker}`
+
+  if (!existingContent) {
+    const header = (newPageFrontmatterAndHeading ?? "").trim()
+    return header ? `${header}\n\n${block}\n` : `${block}\n`
+  }
+
+  let normalized = existingContent.replace(/\r\n/g, "\n")
+  const startIdx = normalized.indexOf(startMarker)
+  const endIdx = normalized.indexOf(endMarker)
+  if (startIdx !== -1 && endIdx > startIdx) {
+    normalized = `${normalized.slice(0, startIdx)}${normalized.slice(endIdx + endMarker.length)}`
+      .replace(/\n{3,}/g, "\n\n")
+      .trimEnd()
+    normalized = `${normalized}\n`
+  }
+
+  let fmEnd = 0
+  if (normalized.startsWith("---\n")) {
+    const closeIdx = normalized.indexOf("\n---\n", 4)
+    if (closeIdx !== -1) fmEnd = closeIdx + 5
+  }
+  const afterFm = normalized.slice(fmEnd)
+  const h1Match = /^#\s+[^\n]+/m.exec(afterFm)
+  const splitAt = h1Match ? fmEnd + (h1Match.index ?? 0) + h1Match[0].length : fmEnd
+  const prefix = normalized.slice(0, splitAt).replace(/\n+$/, "")
+  const suffix = normalized.slice(splitAt).replace(/^\n+/, "")
+  if (!prefix) {
+    return suffix ? `${block}\n\n${suffix}` : `${block}\n`
+  }
+  return suffix ? `${prefix}\n\n${block}\n\n${suffix}` : `${prefix}\n\n${block}\n`
+}
+
+/**
+ * Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+ * before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+ */
+export class PluginConfigurationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "PluginConfigurationError"
+  }
+}
+
+export interface PluginMediaWriteResult {
+  path: string
+  written: boolean
+  unchanged?: boolean
+  dryRun?: boolean
+}
+
 export interface PluginPageRead {
   path: string
   content: string
@@ -155,6 +220,7 @@ export interface PluginRunContext {
     search(query: string, options?: PluginSearchOptions): Promise<unknown>
     graph(path: string): Promise<unknown>
     readiness(paths: string[]): Promise<unknown>
+    writeMedia(path: string, base64: string): Promise<PluginMediaWriteResult>
   }
   models: {
     generate(options: {
@@ -353,6 +419,22 @@ export function startPluginWorker(definition: PluginDefinition): void {
           peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
         readiness: (paths) =>
           peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+        writeMedia: async (relPath, base64) => {
+          const res = await peer.request<unknown>(
+            "wiki.writeMedia",
+            { path: relPath, base64 },
+            { signal: cancelController.signal },
+          )
+          if (!isRecord(res) || typeof res.path !== "string") {
+            throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`)
+          }
+          return {
+            path: res.path,
+            written: res.written === true,
+            unchanged: res.unchanged === true,
+            dryRun: res.dryRun === true,
+          }
+        },
       },
       models: {
         generate: async (opts) => {
@@ -425,14 +507,30 @@ export function startPluginWorker(definition: PluginDefinition): void {
             needsAttention: output?.needsAttention,
           })
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (cancelController.signal.aborted) {
             process.exit(0)
             return
           }
           const msg = err instanceof Error ? err.message : String(err)
-          process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`)
-          process.exit(1)
+          if (err instanceof PluginConfigurationError) {
+            await peer
+              .request("run.finish", {
+                summary: "Waiting for setup",
+                needsAttention: msg,
+              })
+              .catch(() => undefined)
+            return
+          }
+          await peer
+            .request("run.finish", {
+              summary: "Run failed",
+              error: msg,
+            })
+            .catch(() => {
+              process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`)
+              process.exit(1)
+            })
         })
     })
 
@@ -443,4 +541,162 @@ export function startPluginWorker(definition: PluginDefinition): void {
   process.stdin.setEncoding("utf8")
   process.stdin.on("data", (chunk: string) => splitter(chunk))
   process.stdin.on("end", () => process.exit(0))
+}
+
+export interface CommonConnectorConfig {
+  dataClass: "public" | "internal" | "restricted"
+  lookbackDays: number
+  confirmLargeDelete: boolean
+  useAiTriage: boolean
+  modelRole: "light" | "heavy" | "vision"
+  sourceFolder: string
+}
+
+export function readCommonConnectorConfig(
+  ctx: Pick<PluginRunContext, "config">,
+  folderKeys: readonly string[] = ["sourceFolder", "exportFolder", "reposRoot"],
+): CommonConnectorConfig {
+  const raw = ctx.config
+  const dcRaw = raw.dataClass
+  const dataClass: CommonConnectorConfig["dataClass"] =
+    dcRaw === "public" || dcRaw === "restricted" ? dcRaw : "internal"
+
+  const lookbackDays = typeof raw.lookbackDays === "number" && Number.isFinite(raw.lookbackDays)
+    ? Math.max(1, Math.min(3650, Math.floor(raw.lookbackDays)))
+    : 30
+
+  const confirmLargeDelete = raw.confirmLargeDelete === true
+  const useAiTriage = raw.useAiTriage === true
+  const roleRaw = raw.modelRole
+  const modelRole: CommonConnectorConfig["modelRole"] =
+    roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
+
+  let sourceFolder = ""
+  for (const key of folderKeys) {
+    const candidate = raw[key]
+    if (typeof candidate === "string" && candidate.trim()) {
+      sourceFolder = candidate.trim()
+      break
+    }
+  }
+
+  return {
+    dataClass,
+    lookbackDays,
+    confirmLargeDelete,
+    useAiTriage,
+    modelRole,
+    sourceFolder,
+  }
+}
+
+export function requireConfiguredFolder(
+  ctx: Pick<PluginRunContext, "config">,
+  pluginDisplayName: string,
+  folderKeys: readonly string[] = ["sourceFolder", "exportFolder", "reposRoot"],
+): string {
+  const { sourceFolder } = readCommonConnectorConfig(ctx, folderKeys)
+  if (!sourceFolder) {
+    throw new PluginConfigurationError(
+      `Choose a folder in Settings, Activity, ${pluginDisplayName} first.`,
+    )
+  }
+  return sourceFolder
+}
+
+export function splitCsvList(value: unknown, fallback: string = ""): string[] {
+  const str = typeof value === "string" ? value : fallback
+  return str
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+export function parseSourceSubmitCounts(submitRes: unknown): {
+  accepted: number
+  unchanged: number
+  held: number
+} {
+  const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []
+  const accepted = receipts.filter(
+    (r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project"),
+  ).length
+  const unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length
+  const held = isRecord(submitRes) && Array.isArray(submitRes.heldDeletions)
+    ? submitRes.heldDeletions.length
+    : 0
+  return { accepted, unchanged, held }
+}
+
+export async function submitConnectorBatch(
+  ctx: PluginRunContext,
+  options: {
+    records: PluginSourceRecord[]
+    checkpoint: string
+    listingMode?: "cursor" | "full"
+    completeListing?: boolean
+    confirmLargeDelete?: boolean
+    itemLabel?: string
+    totalSourceItems?: number
+    extraStats?: Record<string, number>
+    nextState?: Record<string, unknown>
+  },
+): Promise<PluginCommandOutput> {
+  const itemCount = options.totalSourceItems ?? options.records.length
+  const label = options.itemLabel ?? "item"
+  if (ctx.dryRun) {
+    return {
+      summary: `Preview: ${itemCount} ${label}(s) grouped into ${options.records.length} source file(s)`,
+      stats: {
+        itemsRead: itemCount,
+        sourceFiles: options.records.length,
+        ...(options.extraStats ?? {}),
+      },
+    }
+  }
+
+  let accepted = 0
+  let unchanged = 0
+  let held = 0
+
+  if (options.records.length > 0 || options.completeListing) {
+    const submitRes = await ctx.sources.submit({
+      records: options.records,
+      checkpoint: options.checkpoint,
+      listingMode: options.listingMode ?? "cursor",
+      completeListing: options.completeListing === true,
+      confirmLargeDelete: options.confirmLargeDelete === true,
+    })
+    const counts = parseSourceSubmitCounts(submitRes)
+    accepted = counts.accepted
+    unchanged = counts.unchanged
+    held = counts.held
+  }
+
+  if (options.nextState) {
+    await ctx.state.write(options.nextState)
+  }
+
+  const heldSuffix = held > 0 ? `, ${held} deletion(s) held` : ""
+  const summary = itemCount === 0 && accepted === 0 && held === 0
+    ? `No new ${label}s since last sync`
+    : `Synced ${itemCount} ${label}(s): ${accepted} new or updated, ${unchanged} unchanged${heldSuffix}`
+
+  return {
+    summary,
+    stats: {
+      itemsRead: itemCount,
+      accepted,
+      unchanged,
+      held,
+      sourcesAccepted: accepted,
+      sourcesUnchanged: unchanged,
+      ...(held > 0 ? { deletionsHeld: held } : {}),
+      ...(options.extraStats ?? {}),
+    },
+    needsAttention:
+      held > 0
+        ? `Held back ${held} deletion(s) because more than 10% of sources disappeared at once. Turn on "Confirm bulk deletions" in plugin settings to remove them.`
+        : undefined,
+  }
 }

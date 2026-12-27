@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { spawn } from "node:child_process";
 //#region node_modules/js-yaml/dist/js-yaml.mjs
 /*! js-yaml 4.1.1 https://github.com/nodeca/js-yaml @license MIT */
 function isNothing(subject) {
@@ -2256,7 +2257,12 @@ function isRecord$1(value) {
 function slugify(value) {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "") || "item";
 }
-function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody, newPageFrontmatterAndHeading) {
+/**
+* Places or updates an owned section directly beneath the first `#` heading (or right after YAML
+* frontmatter when no `#` heading exists), matching how person directory cards and photos sit at
+* the top of a page.
+*/
+function upsertHeaderOwnedSection(existingContent, pluginId, sectionName, sectionBody, newPageFrontmatterAndHeading) {
 	const startMarker = `<!-- ${pluginId}:${sectionName}:start -->`;
 	const endMarker = `<!-- ${pluginId}:${sectionName}:end -->`;
 	const block = `${startMarker}\n${sectionBody.trim()}\n${endMarker}`;
@@ -2264,12 +2270,36 @@ function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody,
 		const header = (newPageFrontmatterAndHeading ?? "").trim();
 		return header ? `${header}\n\n${block}\n` : `${block}\n`;
 	}
-	const startIdx = existingContent.indexOf(startMarker);
-	const endIdx = existingContent.indexOf(endMarker);
-	if (startIdx !== -1 && endIdx > startIdx) return `${existingContent.slice(0, startIdx)}${block}${existingContent.slice(endIdx + endMarker.length)}`;
-	const trimmed = existingContent.trimEnd();
-	return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+	let normalized = existingContent.replace(/\r\n/g, "\n");
+	const startIdx = normalized.indexOf(startMarker);
+	const endIdx = normalized.indexOf(endMarker);
+	if (startIdx !== -1 && endIdx > startIdx) {
+		normalized = `${normalized.slice(0, startIdx)}${normalized.slice(endIdx + endMarker.length)}`.replace(/\n{3,}/g, "\n\n").trimEnd();
+		normalized = `${normalized}\n`;
+	}
+	let fmEnd = 0;
+	if (normalized.startsWith("---\n")) {
+		const closeIdx = normalized.indexOf("\n---\n", 4);
+		if (closeIdx !== -1) fmEnd = closeIdx + 5;
+	}
+	const afterFm = normalized.slice(fmEnd);
+	const h1Match = /^#\s+[^\n]+/m.exec(afterFm);
+	const splitAt = h1Match ? fmEnd + (h1Match.index ?? 0) + h1Match[0].length : fmEnd;
+	const prefix = normalized.slice(0, splitAt).replace(/\n+$/, "");
+	const suffix = normalized.slice(splitAt).replace(/^\n+/, "");
+	if (!prefix) return suffix ? `${block}\n\n${suffix}` : `${block}\n`;
+	return suffix ? `${prefix}\n\n${block}\n\n${suffix}` : `${prefix}\n\n${block}\n`;
 }
+/**
+* Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+* before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+*/
+var PluginConfigurationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "PluginConfigurationError";
+	}
+};
 function definePlugin(definition) {
 	return definition;
 }
@@ -2396,7 +2426,20 @@ function startPluginWorker(definition) {
 					dateTo: opts?.dateTo
 				}, { signal: cancelController.signal }),
 				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
-				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+				writeMedia: async (relPath, base64) => {
+					const res = await peer.request("wiki.writeMedia", {
+						path: relPath,
+						base64
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string") throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`);
+					return {
+						path: res.path,
+						written: res.written === true,
+						unchanged: res.unchanged === true,
+						dryRun: res.dryRun === true
+					};
+				}
 			},
 			models: { generate: async (opts) => {
 				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
@@ -2446,14 +2489,26 @@ function startPluginWorker(definition) {
 					stats: output?.stats,
 					needsAttention: output?.needsAttention
 				});
-			}).catch((err) => {
+			}).catch(async (err) => {
 				if (cancelController.signal.aborted) {
 					process.exit(0);
 					return;
 				}
 				const msg = err instanceof Error ? err.message : String(err);
-				process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
-				process.exit(1);
+				if (err instanceof PluginConfigurationError) {
+					await peer.request("run.finish", {
+						summary: "Waiting for setup",
+						needsAttention: msg
+					}).catch(() => void 0);
+					return;
+				}
+				await peer.request("run.finish", {
+					summary: "Run failed",
+					error: msg
+				}).catch(() => {
+					process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
+					process.exit(1);
+				});
 			});
 		});
 		return { accepted: true };
@@ -2462,6 +2517,44 @@ function startPluginWorker(definition) {
 	process.stdin.setEncoding("utf8");
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
+}
+function readCommonConnectorConfig(ctx, folderKeys = [
+	"sourceFolder",
+	"exportFolder",
+	"reposRoot"
+]) {
+	const raw = ctx.config;
+	const dcRaw = raw.dataClass;
+	const dataClass = dcRaw === "public" || dcRaw === "restricted" ? dcRaw : "internal";
+	const lookbackDays = typeof raw.lookbackDays === "number" && Number.isFinite(raw.lookbackDays) ? Math.max(1, Math.min(3650, Math.floor(raw.lookbackDays))) : 30;
+	const confirmLargeDelete = raw.confirmLargeDelete === true;
+	const useAiTriage = raw.useAiTriage === true;
+	const roleRaw = raw.modelRole;
+	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	let sourceFolder = "";
+	for (const key of folderKeys) {
+		const candidate = raw[key];
+		if (typeof candidate === "string" && candidate.trim()) {
+			sourceFolder = candidate.trim();
+			break;
+		}
+	}
+	return {
+		dataClass,
+		lookbackDays,
+		confirmLargeDelete,
+		useAiTriage,
+		modelRole,
+		sourceFolder
+	};
+}
+function parseSourceSubmitCounts(submitRes) {
+	const receipts = isRecord$1(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
+	return {
+		accepted: receipts.filter((r) => isRecord$1(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length,
+		unchanged: receipts.filter((r) => isRecord$1(r) && r.status === "unchanged").length,
+		held: isRecord$1(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
+	};
 }
 //#endregion
 //#region examples/plugins/shared/teams-base.ts
@@ -2483,19 +2576,78 @@ function normalizeDisplayName(raw) {
 function personSlug(nameOrEmail) {
 	return slugify(nameOrEmail.includes("@") ? nameOrEmail.split("@")[0].replace(/[._]+/g, " ") : normalizeDisplayName(nameOrEmail));
 }
+var PHOTO_EXTENSIONS = [
+	".jpg",
+	".jpeg",
+	".png",
+	".webp",
+	".gif",
+	".svg"
+];
 async function readTeamsPeopleFromFolder(exportFolder) {
-	for (const fileName of [
+	const candidates = [
+		"profiles.json",
 		"people.json",
 		"users.json",
 		"directory.json"
-	]) {
+	];
+	let profiles = [];
+	for (const fileName of candidates) {
 		const full = path.join(exportFolder, fileName);
 		const text = await fs.readFile(full, "utf8").catch(() => null);
 		if (!text) continue;
 		const parsed = JSON.parse(text);
-		return parseTeamsPeopleArray(Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.value) ? parsed.value : []);
+		profiles = parseTeamsPeopleArray(Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.value) ? parsed.value : isRecord(parsed) && Array.isArray(parsed.profiles) ? parsed.profiles : []);
+		break;
 	}
-	return [];
+	for (const profile of profiles) {
+		if (profile.photoBytesBase64) continue;
+		const loaded = await resolvePhotoFromFolder(exportFolder, profile);
+		if (loaded) {
+			profile.photoBytesBase64 = loaded.base64;
+			profile.photoExt = loaded.ext;
+		}
+	}
+	return profiles;
+}
+async function resolvePhotoFromFolder(exportFolder, profile) {
+	const rootResolved = path.resolve(exportFolder);
+	const slug = personSlug(profile.displayName);
+	const emailStem = profile.email ? profile.email.toLowerCase().trim() : "";
+	const candidateRelPaths = [];
+	if (profile.photoPath) candidateRelPaths.push(profile.photoPath);
+	for (const ext of PHOTO_EXTENSIONS) {
+		candidateRelPaths.push(`photos/${slug}${ext}`);
+		if (emailStem) {
+			candidateRelPaths.push(`photos/${emailStem}${ext}`);
+			candidateRelPaths.push(`photos/${emailStem.split("@")[0]}${ext}`);
+		}
+		candidateRelPaths.push(`${slug}${ext}`);
+		if (emailStem) candidateRelPaths.push(`${emailStem}${ext}`);
+	}
+	for (const rel of candidateRelPaths) {
+		const cleanRel = rel.replace(/^[/\\]+/, "");
+		const full = path.resolve(exportFolder, cleanRel);
+		if (!full.startsWith(rootResolved + path.sep) && full !== rootResolved) continue;
+		const ext = path.extname(full).toLowerCase();
+		if (!PHOTO_EXTENSIONS.includes(ext)) continue;
+		const bytes = await fs.readFile(full).catch(() => null);
+		if (bytes && bytes.length > 0) return {
+			base64: bytes.toString("base64"),
+			ext
+		};
+	}
+	return null;
+}
+function parseDataUriPhoto(raw) {
+	const m = /^data:image\/(jpeg|jpg|png|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw.trim());
+	if (!m) return null;
+	const subtype = m[1].toLowerCase();
+	const ext = subtype === "png" ? ".png" : subtype === "webp" ? ".webp" : subtype === "gif" ? ".gif" : subtype === "svg+xml" ? ".svg" : ".jpg";
+	return {
+		base64: m[2].replace(/\s+/g, ""),
+		ext
+	};
 }
 function parseTeamsPeopleArray(arr) {
 	const out = [];
@@ -2506,13 +2658,34 @@ function parseTeamsPeopleArray(arr) {
 		if (!rawName && !email) continue;
 		const displayName = normalizeDisplayName(rawName || email.split("@")[0]);
 		const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : email || slugify(displayName);
+		const jobTitle = typeof item.jobTitle === "string" ? item.jobTitle.trim() : typeof item.title === "string" ? item.title.trim() : void 0;
+		const officeLocation = typeof item.officeLocation === "string" ? item.officeLocation.trim() : typeof item.office === "string" ? item.office.trim() : void 0;
+		const managerObj = isRecord(item.manager) ? item.manager : null;
+		const managerEmail = typeof item.managerEmail === "string" ? item.managerEmail.trim() : managerObj && typeof managerObj.mail === "string" ? managerObj.mail.trim() : managerObj && typeof managerObj.email === "string" ? managerObj.email.trim() : void 0;
+		const managerName = typeof item.managerName === "string" ? normalizeDisplayName(item.managerName) : managerObj && typeof managerObj.displayName === "string" ? normalizeDisplayName(managerObj.displayName) : void 0;
+		let photoPath;
+		let photoBytesBase64 = typeof item.photoBytesBase64 === "string" && item.photoBytesBase64.trim() ? item.photoBytesBase64.trim() : void 0;
+		let photoExt = typeof item.photoExt === "string" && item.photoExt.trim() ? item.photoExt.trim().toLowerCase() : void 0;
+		const rawPhoto = typeof item.photo === "string" ? item.photo.trim() : typeof item.photoPath === "string" ? item.photoPath.trim() : "";
+		if (rawPhoto) {
+			const inline = parseDataUriPhoto(rawPhoto);
+			if (inline) {
+				photoBytesBase64 = inline.base64;
+				photoExt = inline.ext;
+			} else photoPath = rawPhoto;
+		}
 		out.push({
 			id,
 			displayName,
 			email,
-			jobTitle: typeof item.jobTitle === "string" ? item.jobTitle.trim() : void 0,
-			department: typeof item.department === "string" ? item.department.trim() : void 0,
-			officeLocation: typeof item.officeLocation === "string" ? item.officeLocation.trim() : void 0
+			jobTitle: jobTitle || void 0,
+			department: typeof item.department === "string" && item.department.trim() ? item.department.trim() : void 0,
+			officeLocation: officeLocation || void 0,
+			managerEmail: managerEmail || void 0,
+			managerName: managerName || void 0,
+			photoPath,
+			photoBytesBase64,
+			photoExt
 		});
 	}
 	return out;
@@ -2526,24 +2699,404 @@ function formatDirectoryLine(profile) {
 	].filter(Boolean);
 	return `**Directory:** ${profile.displayName}${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`;
 }
+function resolveManagerProfile(profile, byEmail, byName) {
+	if (profile.managerEmail) {
+		const found = byEmail.get(profile.managerEmail.toLowerCase());
+		if (found && found !== profile) return found;
+	}
+	if (profile.managerName) {
+		const found = byName.get(profile.managerName.toLowerCase());
+		if (found && found !== profile) return found;
+	}
+	return null;
+}
+function formatColleagueRef(name, knownPageSlugs) {
+	const slug = personSlug(name);
+	return knownPageSlugs.has(slug) ? `[[people/${slug}|${name}]]` : name;
+}
+function buildPersonProfileCard(profile, allProfiles, knownPageSlugs, mediaMarkdownPath) {
+	const byEmail = /* @__PURE__ */ new Map();
+	const byName = /* @__PURE__ */ new Map();
+	for (const p of allProfiles) {
+		if (p.email) byEmail.set(p.email.toLowerCase(), p);
+		byName.set(p.displayName.toLowerCase(), p);
+	}
+	const manager = resolveManagerProfile(profile, byEmail, byName);
+	const managerDisplay = manager?.displayName ?? profile.managerName ?? profile.managerEmail;
+	const directReports = allProfiles.filter((p) => p !== profile && resolveManagerProfile(p, byEmail, byName) === profile).map((p) => p.displayName).sort((a, b) => a.localeCompare(b));
+	const peers = manager ? allProfiles.filter((p) => p !== profile && resolveManagerProfile(p, byEmail, byName) === manager).map((p) => p.displayName).sort((a, b) => a.localeCompare(b)).slice(0, 8) : [];
+	const details = [];
+	if (profile.jobTitle) details.push(profile.jobTitle);
+	if (profile.department) details.push(profile.department);
+	if (profile.officeLocation) details.push(profile.officeLocation);
+	if (profile.email) details.push(`<${profile.email}>`);
+	if (managerDisplay) details.push(`reports to ${formatColleagueRef(managerDisplay, knownPageSlugs)}`);
+	if (directReports.length > 0) details.push(`team: ${directReports.map((n) => formatColleagueRef(n, knownPageSlugs)).join(", ")}`);
+	if (peers.length > 0) details.push(`same manager: ${peers.map((n) => formatColleagueRef(n, knownPageSlugs)).join(", ")}`);
+	const directoryLine = details.length > 0 ? `**Directory:** ${details.join(" · ")}` : `**Directory:** ${profile.displayName}`;
+	if (mediaMarkdownPath) return `![Photo of ${profile.displayName}](${mediaMarkdownPath})\n\n${directoryLine}`;
+	return directoryLine;
+}
+async function syncDirectoryProfilesToWiki(ctx, pluginId, profiles, options) {
+	if (!options.updatePersonPages || profiles.length === 0) return {
+		pagesChanged: 0,
+		photosWritten: 0
+	};
+	const allWiki = await ctx.wiki.list();
+	const existingMap = /* @__PURE__ */ new Map();
+	const knownPersonSlugs = /* @__PURE__ */ new Set();
+	for (const p of allWiki) {
+		existingMap.set(p.toLowerCase(), p);
+		const m = /^wiki\/people\/([^/]+)\.md$/i.exec(p);
+		if (m) knownPersonSlugs.add(m[1].toLowerCase());
+	}
+	if (options.createMissingPages) for (const profile of profiles) knownPersonSlugs.add(personSlug(profile.displayName));
+	let photosWritten = 0;
+	const changes = [];
+	for (const profile of profiles) {
+		if (ctx.signal.aborted) break;
+		const slug = personSlug(profile.displayName);
+		const targetPath = `wiki/people/${slug}.md`;
+		const existingActual = existingMap.get(targetPath.toLowerCase());
+		if (!existingActual && !options.createMissingPages) continue;
+		let mediaMarkdownPath;
+		if (profile.photoBytesBase64) {
+			const mediaRel = `people/${slug}${profile.photoExt && profile.photoExt.startsWith(".") ? profile.photoExt : ".jpg"}`;
+			if ((await ctx.wiki.writeMedia(mediaRel, profile.photoBytesBase64)).written) photosWritten += 1;
+			mediaMarkdownPath = `../media/${mediaRel}`;
+		}
+		const cardBody = buildPersonProfileCard(profile, profiles, knownPersonSlugs, mediaMarkdownPath);
+		if (existingActual) {
+			const page = await ctx.wiki.read(existingActual);
+			const updated = upsertHeaderOwnedSection(page.content, pluginId, "profile", cardBody);
+			if (updated !== page.content) changes.push({
+				path: existingActual,
+				action: "write",
+				mode: "apply",
+				content: updated,
+				baseVersion: page.version,
+				reason: `Updated directory profile for ${profile.displayName}`
+			});
+		} else {
+			const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+			const createdContent = upsertHeaderOwnedSection(null, pluginId, "profile", cardBody, [
+				"---",
+				`title: "${profile.displayName.replace(/"/g, "\\\"")}"`,
+				"type: person",
+				`updated: ${today}`,
+				"tags: [person]",
+				"---",
+				"",
+				`# ${profile.displayName}`
+			].join("\n"));
+			changes.push({
+				path: targetPath,
+				action: "write",
+				mode: "apply",
+				content: createdContent,
+				reason: `Created directory profile page for ${profile.displayName}`
+			});
+		}
+	}
+	let pagesChanged = 0;
+	if (changes.length > 0) pagesChanged = (await ctx.changes.submit(changes)).filter((r) => r.outcome === "written").length;
+	return {
+		pagesChanged,
+		photosWritten
+	};
+}
+//#endregion
+//#region examples/plugins/shared/teams-mcp-client.ts
+var READ_ONLY_TOOL_PREFIXES = [
+	"teams_status",
+	"teams_list_",
+	"teams_get_",
+	"teams_find_",
+	"teams_search_",
+	"teams_read_"
+];
+function isAllowedReadOnlyTool(name) {
+	return READ_ONLY_TOOL_PREFIXES.some((p) => name === p || name.startsWith(p));
+}
+var ReadOnlyMcpStdioClient = class {
+	constructor() {
+		this.proc = null;
+		this.nextId = 1;
+		this.pending = /* @__PURE__ */ new Map();
+		this.buffer = "";
+		this.availableTools = /* @__PURE__ */ new Set();
+	}
+	async connect(options) {
+		const child = options.mcpServerScript ? spawn(process.execPath, [options.mcpServerScript], {
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			windowsHide: true
+		}) : process.platform === "win32" ? spawn("cmd.exe", [
+			"/d",
+			"/s",
+			"/c",
+			"npx --prefer-offline -y msteams-mcp@0.30.2"
+		], {
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			windowsHide: true
+		}) : spawn("npx", [
+			"--prefer-offline",
+			"-y",
+			"msteams-mcp@0.30.2"
+		], { stdio: [
+			"pipe",
+			"pipe",
+			"pipe"
+		] });
+		this.proc = child;
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk) => {
+			this.buffer += chunk;
+			let idx = this.buffer.indexOf("\n");
+			while (idx !== -1) {
+				const line = this.buffer.slice(0, idx).trim();
+				this.buffer = this.buffer.slice(idx + 1);
+				if (line) this.handleLine(line);
+				idx = this.buffer.indexOf("\n");
+			}
+		});
+		child.on("error", (err) => {
+			for (const [, p] of this.pending) p.reject(err);
+			this.pending.clear();
+		});
+		child.on("exit", (code) => {
+			const err = /* @__PURE__ */ new Error(`MCP server exited (code ${code ?? "null"})`);
+			for (const [, p] of this.pending) p.reject(err);
+			this.pending.clear();
+		});
+		try {
+			await this.request("initialize", {
+				protocolVersion: "2024-11-05",
+				capabilities: {},
+				clientInfo: {
+					name: "llm-wiki-teams-connector",
+					version: "0.1.0"
+				}
+			}, 2e4);
+			this.notify("notifications/initialized", {});
+			const listRes = await this.request("tools/list", {}, 15e3);
+			if (isRecord(listRes) && Array.isArray(listRes.tools)) {
+				for (const t of listRes.tools) if (isRecord(t) && typeof t.name === "string") this.availableTools.add(t.name);
+			}
+		} catch {
+			await this.close();
+			throw new PluginConfigurationError(`Sign in to Microsoft Teams (run npx -y msteams-mcp@0.30.2 --login in a terminal) or choose a Teams export folder in Settings, Activity, ${options.pluginDisplayName}.`);
+		}
+	}
+	hasTool(name) {
+		return this.availableTools.has(name);
+	}
+	listReadOnlyTools() {
+		return Array.from(this.availableTools).filter(isAllowedReadOnlyTool);
+	}
+	async callReadOnlyTool(name, args = {}) {
+		if (!isAllowedReadOnlyTool(name)) throw new Error(`Refusing non-read-only MCP tool "${name}"`);
+		const res = await this.request("tools/call", {
+			name,
+			arguments: args
+		}, 3e4);
+		if (!isRecord(res)) return res;
+		if (res.isError === true) {
+			const text = extractTextContent(res.content);
+			throw new Error(text || `MCP tool ${name} returned an error`);
+		}
+		return res;
+	}
+	async close() {
+		const proc = this.proc;
+		this.proc = null;
+		if (!proc) return;
+		try {
+			proc.stdin.end();
+			proc.kill();
+		} catch {}
+	}
+	notify(method, params) {
+		if (!this.proc) return;
+		this.proc.stdin.write(`${JSON.stringify({
+			jsonrpc: "2.0",
+			method,
+			params
+		})}\n`);
+	}
+	request(method, params, timeoutMs) {
+		if (!this.proc) return Promise.reject(/* @__PURE__ */ new Error("MCP client is not connected"));
+		const id = this.nextId++;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.pending.delete(id);
+				reject(/* @__PURE__ */ new Error(`MCP request ${method} timed out`));
+			}, timeoutMs);
+			this.pending.set(id, {
+				resolve: (v) => {
+					clearTimeout(timer);
+					resolve(v);
+				},
+				reject: (e) => {
+					clearTimeout(timer);
+					reject(e);
+				}
+			});
+			this.proc.stdin.write(`${JSON.stringify({
+				jsonrpc: "2.0",
+				id,
+				method,
+				params
+			})}\n`);
+		});
+	}
+	handleLine(line) {
+		let msg;
+		try {
+			msg = JSON.parse(line);
+		} catch {
+			return;
+		}
+		if (!isRecord(msg) || typeof msg.id !== "number") return;
+		const pending = this.pending.get(msg.id);
+		if (!pending) return;
+		this.pending.delete(msg.id);
+		if (isRecord(msg.error)) {
+			pending.reject(new Error(typeof msg.error.message === "string" ? msg.error.message : "MCP error"));
+			return;
+		}
+		pending.resolve(msg.result);
+	}
+};
+function extractTextContent(content) {
+	if (!Array.isArray(content)) return typeof content === "string" ? content : "";
+	return content.filter((c) => isRecord(c) && c.type === "text" && typeof c.text === "string").map((c) => String(c.text)).join("\n").trim();
+}
+function extractImageContent(content) {
+	if (!Array.isArray(content)) return null;
+	for (const item of content) if (isRecord(item) && item.type === "image" && typeof item.data === "string" && item.data.trim()) {
+		const mime = typeof item.mimeType === "string" ? item.mimeType.toLowerCase() : "image/jpeg";
+		const ext = mime.includes("png") ? ".png" : mime.includes("webp") ? ".webp" : ".jpg";
+		return {
+			base64: item.data.trim(),
+			ext
+		};
+	}
+	return null;
+}
+function tryParseJsonFromToolResult(res) {
+	if (!isRecord(res)) return null;
+	const text = extractTextContent(res.content);
+	if (!text) return null;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+async function ensureSignedIn(client, pluginDisplayName) {
+	if (!client.hasTool("teams_status")) return "";
+	const parsed = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_status").catch(() => null));
+	const rawText = typeof parsed === "string" ? parsed : JSON.stringify(parsed ?? "");
+	if (/not\s+(logged|signed)\s+in|unauthenticated|expired|login\s+required/i.test(rawText) || isRecord(parsed) && (parsed.authenticated === false || parsed.loggedIn === false)) throw new PluginConfigurationError(`Microsoft Teams session is not signed in. Run npx -y msteams-mcp@0.30.2 --login in a terminal, or choose a Teams export folder in Settings, Activity, ${pluginDisplayName}.`);
+	if (isRecord(parsed)) {
+		const user = isRecord(parsed.user) ? parsed.user : parsed;
+		if (typeof user.displayName === "string") return normalizeDisplayName(user.displayName);
+		if (typeof user.name === "string") return normalizeDisplayName(user.name);
+	}
+	return "";
+}
+async function readTeamsPeopleViaMcp(options) {
+	const client = new ReadOnlyMcpStdioClient();
+	await client.connect(options);
+	try {
+		await ensureSignedIn(client, options.pluginDisplayName);
+		let profiles = [];
+		const peopleTool = client.hasTool("teams_list_people") ? "teams_list_people" : client.hasTool("teams_list_users") ? "teams_list_users" : client.hasTool("teams_search_people") ? "teams_search_people" : "";
+		if (peopleTool) {
+			const parsed = tryParseJsonFromToolResult(await client.callReadOnlyTool(peopleTool, {
+				query: "",
+				limit: 200
+			}).catch(() => null));
+			profiles = parseTeamsPeopleArray(Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.people) ? parsed.people : isRecord(parsed) && Array.isArray(parsed.value) ? parsed.value : []);
+		} else if (client.hasTool("teams_list_chats")) {
+			const parsed = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_list_chats", { limit: 50 }).catch(() => null));
+			const rawChats = Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.chats) ? parsed.chats : isRecord(parsed) && Array.isArray(parsed.value) ? parsed.value : [];
+			const members = [];
+			for (const c of rawChats) if (isRecord(c) && Array.isArray(c.members)) members.push(...c.members);
+			profiles = parseTeamsPeopleArray(members);
+		}
+		const photoTool = client.hasTool("teams_get_user_photo") ? "teams_get_user_photo" : client.hasTool("teams_get_photo") ? "teams_get_photo" : "";
+		if (photoTool && profiles.length > 0) for (const p of profiles) {
+			if (options.signal?.aborted) break;
+			if (p.photoBytesBase64) continue;
+			const photoRes = await client.callReadOnlyTool(photoTool, {
+				userId: p.id,
+				email: p.email
+			}).catch(() => null);
+			if (!isRecord(photoRes)) continue;
+			const img = extractImageContent(photoRes.content);
+			if (img) {
+				p.photoBytesBase64 = img.base64;
+				p.photoExt = img.ext;
+				continue;
+			}
+			const parsedPhoto = tryParseJsonFromToolResult(photoRes);
+			if (isRecord(parsedPhoto) && typeof parsedPhoto.base64 === "string" && parsedPhoto.base64.trim()) {
+				p.photoBytesBase64 = parsedPhoto.base64.trim();
+				p.photoExt = typeof parsedPhoto.ext === "string" ? parsedPhoto.ext : ".jpg";
+			}
+		}
+		return profiles;
+	} finally {
+		await client.close();
+	}
+}
 //#endregion
 //#region examples/plugins/teams-people-node/src/worker.ts
 async function syncTeamsPeople(ctx) {
-	const exportFolder = typeof ctx.config.exportFolder === "string" ? ctx.config.exportFolder.trim() : "";
+	const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"]);
+	const exportFolder = common.sourceFolder;
+	const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto";
 	const fixturePeople = Array.isArray(ctx.input.fixturePeople) ? ctx.input.fixturePeople : null;
-	if (!exportFolder && !fixturePeople) throw new Error("Choose a Teams export folder in Settings -> Activity -> Teams People Directory first.");
-	const profiles = fixturePeople ? parseTeamsPeopleArray(fixturePeople) : await readTeamsPeopleFromFolder(exportFolder);
+	const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : void 0;
+	let profiles = [];
+	if (fixturePeople) profiles = parseTeamsPeopleArray(fixturePeople);
+	else if (sourceMode === "export-folder") {
+		if (!exportFolder) throw new PluginConfigurationError("Choose a Teams export folder in Settings, Activity, Teams People Directory first.");
+		profiles = await readTeamsPeopleFromFolder(exportFolder);
+	} else if (sourceMode === "msteams-mcp") profiles = await readTeamsPeopleViaMcp({
+		mcpServerScript,
+		pluginDisplayName: "Teams People Directory",
+		signal: ctx.signal
+	});
+	else if (exportFolder) profiles = await readTeamsPeopleFromFolder(exportFolder);
+	else profiles = await readTeamsPeopleViaMcp({
+		mcpServerScript,
+		pluginDisplayName: "Teams People Directory",
+		signal: ctx.signal
+	});
+	const withPhotos = profiles.filter((p) => Boolean(p.photoBytesBase64)).length;
 	if (ctx.dryRun) return {
-		summary: `Preview: found ${profiles.length} directory profile(s)`,
-		stats: { profiles: profiles.length }
+		summary: `Preview: found ${profiles.length} directory profile(s) (${withPhotos} with photo)`,
+		stats: {
+			profiles: profiles.length,
+			photosFound: withPhotos
+		}
 	};
-	const dataClass = ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted" ? ctx.config.dataClass : "internal";
 	const lines = [
 		"---",
 		"type: directory",
 		"connector: teams",
 		"title: \"Teams People Directory\"",
-		`data_class: ${dataClass}`,
+		`data_class: ${common.dataClass}`,
 		"tags: [teams, directory, people]",
 		"---",
 		"",
@@ -2556,53 +3109,35 @@ async function syncTeamsPeople(ctx) {
 		id: "teams-people:directory",
 		title: "Teams People Directory",
 		relativePath: "teams/teams-people-directory.md",
-		dataClass,
+		dataClass: common.dataClass,
 		tags: ["teams", "directory"],
 		people: profiles.map((p) => p.displayName),
 		content: lines.join("\n")
 	}] : [];
 	let accepted = 0;
-	if (records.length > 0) {
-		const submitRes = await ctx.sources.submit({
-			records,
-			checkpoint: `people:${profiles.length}`,
-			listingMode: "full",
-			completeListing: true
-		});
-		accepted = (isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []).filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length;
-	}
-	let pagesChanged = 0;
-	if (ctx.config.updatePersonPages !== false && profiles.length > 0) {
-		const allWiki = await ctx.wiki.list();
-		const existingSet = new Set(allWiki.map((p) => p.toLowerCase()));
-		const changes = [];
-		for (const profile of profiles) {
-			if (ctx.signal.aborted) return;
-			const targetPath = `wiki/people/${personSlug(profile.displayName)}.md`;
-			if (!existingSet.has(targetPath.toLowerCase())) continue;
-			const page = await ctx.wiki.read(targetPath);
-			const updated = upsertOwnedSection(page.content, "teams-people", "profile", formatDirectoryLine(profile));
-			if (updated !== page.content) changes.push({
-				path: targetPath,
-				action: "write",
-				mode: "apply",
-				content: updated,
-				baseVersion: page.version,
-				reason: `Updated directory profile for ${profile.displayName}`
-			});
-		}
-		if (changes.length > 0) pagesChanged = (await ctx.changes.submit(changes)).filter((r) => r.outcome === "written").length;
-	}
+	if (records.length > 0) accepted = parseSourceSubmitCounts(await ctx.sources.submit({
+		records,
+		checkpoint: `people:${profiles.length}`,
+		listingMode: "full",
+		completeListing: true
+	})).accepted;
+	const { pagesChanged, photosWritten } = await syncDirectoryProfilesToWiki(ctx, "teams-people", profiles, {
+		updatePersonPages: ctx.config.updatePersonPages !== false,
+		createMissingPages: ctx.config.createMissingPages === true
+	});
 	await ctx.state.write({
 		lastCount: profiles.length,
+		photosWritten,
 		syncedAt: (/* @__PURE__ */ new Date()).toISOString()
 	});
+	const photoSuffix = photosWritten > 0 ? `, ${photosWritten} photo(s) saved` : "";
 	return {
-		summary: `Synced ${profiles.length} profile(s) (${accepted} directory source(s), ${pagesChanged} person page(s) updated)`,
+		summary: `Synced ${profiles.length} profile(s) (${accepted} directory source(s), ${pagesChanged} person page(s) updated${photoSuffix})`,
 		stats: {
 			profiles: profiles.length,
 			sourcesAccepted: accepted,
-			pagesChanged
+			pagesChanged,
+			photosWritten
 		}
 	};
 }

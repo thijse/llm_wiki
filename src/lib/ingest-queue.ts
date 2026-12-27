@@ -92,6 +92,7 @@ let completedSinceIdle = 0
 // Track whether any task has been processed since the last drain.
 // Prevents the sweep from running on every idle/no-op call.
 let processedSinceDrain = false
+let completedSinceDrain = 0
 // Abort controller for the review-sweep LLM call so switching projects
 // cancels a long-running judgment instead of burning tokens.
 let sweepAbortController: AbortController | null = null
@@ -165,6 +166,7 @@ async function drainActiveQueueWrites(): Promise<void> {
       queue = queue.filter((task) => task.status !== "done" || !completed.has(task.id))
       const removed = before - queue.length
       completedSinceIdle += removed
+      completedSinceDrain += removed
       processedSinceDrain ||= removed > 0
       persistenceError = null
       notifyQueueListeners()
@@ -971,6 +973,7 @@ export function clearQueueState(): void {
   currentProjectPath = ""
   sweepAbortController = null
   processedSinceDrain = false
+  completedSinceDrain = 0
   resetQueueAccounting()
   activeQueueWriteEpoch += 1
   activeQueueWriteRunning = false
@@ -1043,6 +1046,7 @@ export async function pauseQueue(): Promise<void> {
   currentProjectId = ""
   currentProjectPath = ""
   processedSinceDrain = false
+  completedSinceDrain = 0
   resetQueueAccounting()
   notifyQueueListeners()
 }
@@ -1178,13 +1182,15 @@ async function onQueueDrained(projectId: string, projectPath: string, epoch: num
   // Stale-context guard — if we switched projects mid-drain, the sweep
   // would burn tokens analyzing the wrong project.
   if (currentProjectId !== projectId || queueEpoch !== epoch) return
+  const drainedCount = Math.max(1, completedSinceDrain)
   processedSinceDrain = false
+  completedSinceDrain = 0
 
   sweepAbortController = new AbortController()
   const signal = sweepAbortController.signal
 
   try {
-    await workspace().queueDrained(projectPath, signal)
+    await workspace().queueDrained(projectPath, signal, drainedCount)
   } catch (err) {
     console.error("[Ingest Queue] Failed to load sweep-reviews:", err)
   } finally {

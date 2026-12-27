@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "photoFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "Optional local photo folder",
+      "description": "Optional fallback folder containing downloaded person photos named by slug or email.",
+      "default": ""
+    },
+    "additionalPeople": {
+      "type": "string",
+      "title": "Additional names or emails",
+      "description": "Optional comma-separated names or emails to look up in addition to existing wiki/people pages.",
+      "default": ""
+    },
+    "updatePersonPages": {
+      "type": "boolean",
+      "title": "Update person pages",
+      "description": "Place a directory card and contact photo directly beneath the heading on matching wiki/people pages.",
+      "default": true
+    }
+  }
+}

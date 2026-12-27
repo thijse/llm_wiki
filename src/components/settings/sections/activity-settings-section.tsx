@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Clock, ExternalLink, FolderPlus, RefreshCw } from "lucide-react"
+import { Calendar, Clock, ExternalLink, FolderPlus, Plus, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -14,6 +14,7 @@ import {
   type LintConfig,
 } from "@/lib/lint-config"
 import {
+  getAutomationRuntimeStates,
   getAutomationTriggers,
   installPluginFromFolder,
   listInstalledPlugins,
@@ -22,10 +23,16 @@ import {
   setPluginEnabled,
   subscribePluginChanges,
   uninstallPlugin,
+  type ActivityTriggerConfig,
+  type ActivityTriggerRuntimeState,
 } from "@/lib/plugin-client"
 import { inferPluginTags, type InstalledPluginSummary } from "@/lib/plugins/manifest"
+import {
+  normalizeClockTime,
+  type CalendarRecurrence,
+  type IntervalUnit,
+} from "@/lib/plugins/trigger-schedule"
 import { useWikiStore } from "@/stores/wiki-store"
-import type { ActivityTriggerConfig } from "@/worker/plugin-registry"
 import type { DraftSetter, SettingsDraft } from "../settings-types"
 import { BackgroundWorkerCard } from "./background-worker-card"
 import { PluginDetailPanel } from "./plugins-section"
@@ -68,36 +75,81 @@ interface TriggerCandidate {
   label: string
 }
 
+const INTERVAL_UNITS: readonly IntervalUnit[] = ["seconds", "minutes", "hours", "days", "weeks"]
+const RECURRENCE_OPTIONS: readonly CalendarRecurrence[] = ["daily", "weekdays", "weekly", "monthly"]
+const WEEKDAY_INDICES = [0, 1, 2, 3, 4, 5, 6] as const
+
 function AutomationTriggersCard({
   targetId,
   candidates,
   initialTrigger,
+  runtimeState,
   builtInAfterIngest = false,
   onSaved,
 }: {
   targetId: string
   candidates: readonly TriggerCandidate[]
   initialTrigger?: ActivityTriggerConfig
+  runtimeState?: ActivityTriggerRuntimeState
   builtInAfterIngest?: boolean
   onSaved: (next: Record<string, ActivityTriggerConfig>) => void
 }) {
   const { t } = useTranslation()
-  const [everyMinutes, setEveryMinutes] = useState<number>(initialTrigger?.everyMinutes ?? 0)
-  const [afterSet, setAfterSet] = useState<Set<string>>(
-    () => new Set(initialTrigger?.afterActivities ?? []),
-  )
+
+  const [intervalEnabled, setIntervalEnabled] = useState(false)
+  const [intervalEvery, setIntervalEvery] = useState(15)
+  const [intervalUnit, setIntervalUnit] = useState<IntervalUnit>("minutes")
+
+  const [calendarEnabled, setCalendarEnabled] = useState(false)
+  const [calendarRecurrence, setCalendarRecurrence] = useState<CalendarRecurrence>("daily")
+  const [calendarDaysOfWeek, setCalendarDaysOfWeek] = useState<number[]>([1])
+  const [calendarDayOfMonth, setCalendarDayOfMonth] = useState(1)
+  const [calendarTimes, setCalendarTimes] = useState<string[]>(["09:00"])
+  const [newTimeInput, setNewTimeInput] = useState("13:00")
+  const [calendarCatchUp, setCalendarCatchUp] = useState(true)
+
+  const [onStartup, setOnStartup] = useState(false)
+  const [afterIngestEnabled, setAfterIngestEnabled] = useState(builtInAfterIngest)
+  const [afterIngestMin, setAfterIngestMin] = useState(1)
+  const [onSourceAccepted, setOnSourceAccepted] = useState(false)
+  const [onPagesChangedEnabled, setOnPagesChangedEnabled] = useState(false)
+  const [onPagesChangedMin, setOnPagesChangedMin] = useState(1)
+  const [onReviewResolved, setOnReviewResolved] = useState(false)
+
+  const [afterSet, setAfterSet] = useState<Set<string>>(() => new Set())
   const [saving, setSaving] = useState(false)
   const [savedTick, setSavedTick] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const afterKey = (initialTrigger?.afterActivities ?? []).join("\0")
-  const minsVal = initialTrigger?.everyMinutes ?? 0
+  const serializedTrigger = JSON.stringify(initialTrigger ?? {})
 
   useEffect(() => {
-    setEveryMinutes(minsVal)
-    setAfterSet(new Set(afterKey ? afterKey.split("\0") : []))
+    const tr = initialTrigger ?? {}
+    const iv = tr.interval ?? (tr.everyMinutes && tr.everyMinutes > 0
+      ? { enabled: true, every: tr.everyMinutes, unit: "minutes" as const }
+      : undefined)
+    setIntervalEnabled(iv?.enabled === true)
+    setIntervalEvery(iv?.every ?? 15)
+    setIntervalUnit(iv?.unit ?? "minutes")
+
+    setCalendarEnabled(tr.calendar?.enabled === true)
+    setCalendarRecurrence(tr.calendar?.recurrence ?? "daily")
+    setCalendarDaysOfWeek(tr.calendar?.daysOfWeek && tr.calendar.daysOfWeek.length > 0 ? tr.calendar.daysOfWeek : [1])
+    setCalendarDayOfMonth(tr.calendar?.dayOfMonth ?? 1)
+    setCalendarTimes(tr.calendar?.times && tr.calendar.times.length > 0 ? tr.calendar.times : ["09:00"])
+    setCalendarCatchUp(tr.calendar?.catchUpIfMissed ?? true)
+
+    setOnStartup(tr.onStartup === true)
+    setAfterIngestEnabled(tr.afterIngest ? tr.afterIngest.enabled : builtInAfterIngest)
+    setAfterIngestMin(tr.afterIngest?.minNewItems ?? 1)
+    setOnSourceAccepted(tr.onSourceAccepted === true)
+    setOnPagesChangedEnabled(tr.onPagesChanged?.enabled === true)
+    setOnPagesChangedMin(tr.onPagesChanged?.minChangedPages ?? 1)
+    setOnReviewResolved(tr.onReviewResolved === true)
+
+    setAfterSet(new Set(tr.afterActivities ?? []))
     setError(null)
-  }, [targetId, minsVal, afterKey])
+  }, [targetId, serializedTrigger, builtInAfterIngest]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleAfter = (candidateId: string, checked: boolean) => {
     setAfterSet((prev) => {
@@ -108,13 +160,56 @@ function AutomationTriggersCard({
     })
   }
 
+  const toggleWeekday = (dow: number) => {
+    setCalendarDaysOfWeek((prev) => {
+      if (prev.includes(dow)) {
+        const rest = prev.filter((d) => d !== dow)
+        return rest.length > 0 ? rest : [dow]
+      }
+      return [...prev, dow].sort((a, b) => a - b)
+    })
+  }
+
+  const handleAddTime = () => {
+    const normalized = normalizeClockTime(newTimeInput)
+    if (!normalized) return
+    setCalendarTimes((prev) => Array.from(new Set([...prev, normalized])).sort())
+  }
+
+  const handleRemoveTime = (time: string) => {
+    setCalendarTimes((prev) => (prev.length > 1 ? prev.filter((x) => x !== time) : prev))
+  }
+
   const handleSaveTriggers = () => {
     setSaving(true)
     setError(null)
     setSavedTick(false)
     setAutomationTrigger({
       targetId,
-      everyMinutes: everyMinutes > 0 ? everyMinutes : 0,
+      onStartup,
+      interval: {
+        enabled: intervalEnabled,
+        every: Math.max(1, intervalEvery),
+        unit: intervalUnit,
+      },
+      calendar: {
+        enabled: calendarEnabled,
+        recurrence: calendarRecurrence,
+        daysOfWeek: calendarRecurrence === "weekly" ? calendarDaysOfWeek : undefined,
+        dayOfMonth: calendarRecurrence === "monthly" ? calendarDayOfMonth : undefined,
+        times: calendarTimes,
+        catchUpIfMissed: calendarCatchUp,
+      },
+      afterIngest: {
+        enabled: afterIngestEnabled,
+        minNewItems: Math.max(1, afterIngestMin),
+      },
+      onSourceAccepted,
+      onPagesChanged: {
+        enabled: onPagesChangedEnabled,
+        minChangedPages: Math.max(1, onPagesChangedMin),
+      },
+      onReviewResolved,
       afterActivities: Array.from(afterSet),
     })
       .then((updated) => {
@@ -136,28 +231,287 @@ function AutomationTriggersCard({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("settings.sections.activity.triggersHint")}
         </p>
-        {builtInAfterIngest && (
+        {runtimeState && runtimeState.lastRunAt > 0 && (
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("settings.sections.activity.builtInAfterIngestNote")}
+            {t("settings.sections.activity.lastRunState", {
+              time: new Date(runtimeState.lastRunAt).toLocaleString(),
+            })}
           </p>
+        )}
+        {afterIngestEnabled &&
+          afterIngestMin > 1 &&
+          runtimeState &&
+          runtimeState.pendingIngestedItems > 0 && (
+            <p className="mt-0.5 text-xs font-medium text-primary">
+              {t("settings.sections.activity.pendingIngestState", {
+                current: runtimeState.pendingIngestedItems,
+                target: afterIngestMin,
+              })}
+            </p>
+          )}
+      </div>
+
+      {/* 1. Interval repetition */}
+      <div className="space-y-2.5 rounded-md border bg-background/80 p-3">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={intervalEnabled}
+            onChange={(e) => setIntervalEnabled(e.target.checked)}
+            className="h-4 w-4"
+          />
+          {t("settings.sections.activity.intervalEnable")}
+        </label>
+        {intervalEnabled && (
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <span className="text-xs text-muted-foreground">
+              {t("settings.sections.activity.intervalEvery")}
+            </span>
+            <Input
+              type="number"
+              min={1}
+              max={86400}
+              value={intervalEvery}
+              onChange={(e) => {
+                const parsed = Number.parseInt(e.target.value, 10)
+                setIntervalEvery(Number.isNaN(parsed) ? 1 : Math.max(1, parsed))
+              }}
+              className="h-8 w-24 text-xs"
+            />
+            <select
+              value={intervalUnit}
+              onChange={(e) => setIntervalUnit(e.target.value as IntervalUnit)}
+              className="flex h-8 rounded-md border bg-background px-2.5 text-xs"
+            >
+              {INTERVAL_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {t(`settings.sections.activity.intervalUnits.${unit}`)}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <Label>{t("settings.sections.activity.timerMinutes")}</Label>
-        <Input
-          type="number"
-          min={0}
-          max={10080}
-          value={everyMinutes}
-          onChange={(e) => {
-            const parsed = Number.parseInt(e.target.value, 10)
-            setEveryMinutes(Number.isNaN(parsed) ? 0 : Math.max(0, parsed))
-          }}
-          className="w-32"
-        />
+      {/* 2. Calendar schedule */}
+      <div className="space-y-3 rounded-md border bg-background/80 p-3">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={calendarEnabled}
+            onChange={(e) => setCalendarEnabled(e.target.checked)}
+            className="h-4 w-4"
+          />
+          <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+          {t("settings.sections.activity.calendarEnable")}
+        </label>
+        {calendarEnabled && (
+          <div className="space-y-3 pl-6">
+            <div className="flex flex-wrap items-center gap-3">
+              <Label className="text-xs">{t("settings.sections.activity.calendarRecurrence")}</Label>
+              <select
+                value={calendarRecurrence}
+                onChange={(e) => setCalendarRecurrence(e.target.value as CalendarRecurrence)}
+                className="flex h-8 rounded-md border bg-background px-2.5 text-xs"
+              >
+                {RECURRENCE_OPTIONS.map((rec) => (
+                  <option key={rec} value={rec}>
+                    {t(`settings.sections.activity.calendarRecurrences.${rec}`)}
+                  </option>
+                ))}
+              </select>
+
+              {calendarRecurrence === "monthly" && (
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs">{t("settings.sections.activity.calendarDayOfMonth")}</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={calendarDayOfMonth}
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10)
+                      setCalendarDayOfMonth(Number.isNaN(parsed) ? 1 : Math.max(1, Math.min(31, parsed)))
+                    }}
+                    className="h-8 w-20 text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            {calendarRecurrence === "weekly" && (
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_INDICES.map((dow) => {
+                  const active = calendarDaysOfWeek.includes(dow)
+                  return (
+                    <button
+                      key={dow}
+                      type="button"
+                      onClick={() => toggleWeekday(dow)}
+                      className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-background text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {t(`settings.sections.activity.calendarWeekdays.${dow}`)}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">{t("settings.sections.activity.calendarTimes")}</Label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {calendarTimes.map((time) => (
+                  <span
+                    key={time}
+                    className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-xs"
+                  >
+                    {time}
+                    {calendarTimes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTime(time)}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                <div className="flex items-center gap-1">
+                  <Input
+                    type="time"
+                    value={newTimeInput}
+                    onChange={(e) => setNewTimeInput(e.target.value)}
+                    className="h-7 w-28 text-xs"
+                  />
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={handleAddTime}>
+                    <Plus className="mr-1 h-3 w-3" />
+                    {t("settings.sections.activity.calendarAddTime")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={calendarCatchUp}
+                onChange={(e) => setCalendarCatchUp(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              {t("settings.sections.activity.calendarCatchUp")}
+            </label>
+          </div>
+        )}
       </div>
 
+      {/* 3. Internal events */}
+      <div className="space-y-2.5 rounded-md border bg-background/80 p-3">
+        <p className="text-xs font-semibold text-muted-foreground">
+          {t("settings.sections.activity.eventsHeading")}
+        </p>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={onStartup}
+            onChange={(e) => setOnStartup(e.target.checked)}
+            className="h-3.5 w-3.5"
+          />
+          {t("settings.sections.activity.eventOnStartup")}
+        </label>
+
+        <div className="space-y-1.5">
+          <label className="flex cursor-pointer items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={afterIngestEnabled}
+              onChange={(e) => setAfterIngestEnabled(e.target.checked)}
+              className="h-3.5 w-3.5"
+            />
+            {t("settings.sections.activity.eventAfterIngest")}
+          </label>
+          {afterIngestEnabled && (
+            <div className="space-y-1 pl-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {t("settings.sections.activity.eventAfterIngestMin")}
+                </span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={afterIngestMin}
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10)
+                    setAfterIngestMin(Number.isNaN(parsed) ? 1 : Math.max(1, parsed))
+                  }}
+                  className="h-7 w-20 text-xs"
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {t("settings.sections.activity.eventAfterIngestHint")}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={onSourceAccepted}
+            onChange={(e) => setOnSourceAccepted(e.target.checked)}
+            className="h-3.5 w-3.5"
+          />
+          {t("settings.sections.activity.eventOnSourceAccepted")}
+        </label>
+
+        <div className="space-y-1.5">
+          <label className="flex cursor-pointer items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={onPagesChangedEnabled}
+              onChange={(e) => setOnPagesChangedEnabled(e.target.checked)}
+              className="h-3.5 w-3.5"
+            />
+            {t("settings.sections.activity.eventOnPagesChanged")}
+          </label>
+          {onPagesChangedEnabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <span className="text-xs text-muted-foreground">
+                {t("settings.sections.activity.eventOnPagesChangedMin")}
+              </span>
+              <Input
+                type="number"
+                min={1}
+                max={10000}
+                value={onPagesChangedMin}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10)
+                  setOnPagesChangedMin(Number.isNaN(parsed) ? 1 : Math.max(1, parsed))
+                }}
+                className="h-7 w-20 text-xs"
+              />
+            </div>
+          )}
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={onReviewResolved}
+            onChange={(e) => setOnReviewResolved(e.target.checked)}
+            className="h-3.5 w-3.5"
+          />
+          {t("settings.sections.activity.eventOnReviewResolved")}
+        </label>
+      </div>
+
+      {/* 4. Chained after other activities */}
       <div className="space-y-2">
         <Label>{t("settings.sections.activity.afterActivitiesLabel")}</Label>
         <div className="grid gap-1.5 sm:grid-cols-2">
@@ -316,6 +670,7 @@ export function ActivitySettingsSection({
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
   const [triggers, setTriggers] = useState<Record<string, ActivityTriggerConfig>>({})
+  const [runtimeStates, setRuntimeStates] = useState<Record<string, ActivityTriggerRuntimeState>>({})
   const [folderInput, setFolderInput] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -326,15 +681,18 @@ export function ActivitySettingsSection({
     if (!workerActive) {
       setPlugins([])
       setTriggers({})
+      setRuntimeStates({})
       return
     }
-    const [list, trig] = await Promise.all([
+    const [list, trig, states] = await Promise.all([
       listInstalledPlugins(),
       getAutomationTriggers().catch(() => ({})),
+      project?.path ? getAutomationRuntimeStates(project.path).catch(() => ({})) : Promise.resolve({}),
     ])
     setPlugins(list)
     setTriggers(trig)
-  }, [workerActive])
+    setRuntimeStates(states)
+  }, [workerActive, project?.path])
 
   useEffect(() => {
     refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
@@ -537,6 +895,7 @@ export function ActivitySettingsSection({
                   targetId={subsection}
                   candidates={candidates}
                   initialTrigger={triggers[subsection]}
+                  runtimeState={runtimeStates[subsection]}
                   builtInAfterIngest={
                     subsection === "list-builder" || subsection === "source-list-linker"
                   }
@@ -574,6 +933,7 @@ export function ActivitySettingsSection({
                   targetId={`plugin:${selectedPlugin.manifest.id}`}
                   candidates={candidates}
                   initialTrigger={triggers[`plugin:${selectedPlugin.manifest.id}`]}
+                  runtimeState={runtimeStates[`plugin:${selectedPlugin.manifest.id}`]}
                   onSaved={setTriggers}
                 />
               )}

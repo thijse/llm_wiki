@@ -4,17 +4,16 @@ import * as path from "node:path"
 import { promisify } from "node:util"
 import {
   definePlugin,
+  readCommonConnectorConfig,
+  requireConfiguredFolder,
   slugify,
   startPluginWorker,
+  submitConnectorBatch,
   type PluginRunContext,
   type PluginSourceRecord,
 } from "@/plugin-sdk"
 
 const execFileAsync = promisify(execFile)
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-}
 
 async function isGitRepo(dir: string): Promise<boolean> {
   const gitStat = await fs.stat(path.join(dir, ".git")).catch(() => null)
@@ -42,19 +41,9 @@ async function runGit(repoDir: string, args: string[]): Promise<string> {
 }
 
 async function syncGitRepos(ctx: PluginRunContext) {
-  const reposRoot = typeof ctx.config.reposRoot === "string" ? ctx.config.reposRoot.trim() : ""
-  if (!reposRoot) {
-    throw new Error("Choose a Repositories folder in Settings -> Activity -> Git Repositories Connector first.")
-  }
-
-  const lookbackDays = typeof ctx.config.lookbackDays === "number"
-    ? Math.max(1, Math.min(3650, Math.floor(ctx.config.lookbackDays)))
-    : 90
+  const reposRoot = requireConfiguredFolder(ctx, "Git Repositories Connector", ["reposRoot", "sourceFolder"])
+  const common = readCommonConnectorConfig(ctx, ["reposRoot", "sourceFolder"])
   const authorFilter = typeof ctx.config.authorFilter === "string" ? ctx.config.authorFilter.trim() : ""
-  const dataClass =
-    ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted"
-      ? ctx.config.dataClass
-      : "internal"
 
   const repos = await discoverRepos(reposRoot)
   if (ctx.dryRun) {
@@ -64,7 +53,7 @@ async function syncGitRepos(ctx: PluginRunContext) {
     }
   }
 
-  const sinceIso = new Date(Date.now() - lookbackDays * 86_400_000).toISOString().slice(0, 10)
+  const sinceIso = new Date(Date.now() - common.lookbackDays * 86_400_000).toISOString().slice(0, 10)
   const records: PluginSourceRecord[] = []
 
   for (let i = 0; i < repos.length; i += 1) {
@@ -121,7 +110,7 @@ async function syncGitRepos(ctx: PluginRunContext) {
       "connector: code",
       `title: "Code: ${repoName.replace(/"/g, '\\"')}"`,
       `date: ${latestDate}`,
-      `data_class: ${dataClass}`,
+      `data_class: ${common.dataClass}`,
       ...(people.length > 0 ? [`people: [${people.map((p) => `"${p.replace(/"/g, '\\"')}"`).join(", ")}]`] : []),
       "tags: [code, repository]",
       "---",
@@ -141,40 +130,27 @@ async function syncGitRepos(ctx: PluginRunContext) {
       title: `Code: ${repoName}`,
       date: latestDate,
       relativePath: `code/code-${slug}.md`,
-      dataClass,
+      dataClass: common.dataClass,
       tags: ["code"],
       people,
       content: `${md.trimEnd()}\n`,
     })
   }
 
-  let accepted = 0
-  let unchanged = 0
-  if (records.length > 0) {
-    const submitRes = await ctx.sources.submit({
-      records,
-      checkpoint: `repos:${records.length}`,
-      listingMode: "full",
-      completeListing: true,
-    })
-    const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []
-    accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length
-    unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length
-  }
-
-  await ctx.state.write({
-    repositoriesScanned: repos.length,
-    syncedAt: new Date().toISOString(),
-  })
-
-  return {
-    summary: `Scanned ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}: ${accepted} new/updated source(s), ${unchanged} unchanged`,
-    stats: {
-      repositories: repos.length,
-      sourcesAccepted: accepted,
-      sourcesUnchanged: unchanged,
+  return submitConnectorBatch(ctx, {
+    records,
+    checkpoint: `repos:${records.length}`,
+    listingMode: "full",
+    completeListing: true,
+    confirmLargeDelete: common.confirmLargeDelete,
+    itemLabel: "repository",
+    totalSourceItems: repos.length,
+    extraStats: { repositories: repos.length },
+    nextState: {
+      repositoriesScanned: repos.length,
+      syncedAt: new Date().toISOString(),
     },
-  }
+  })
 }
 
 startPluginWorker(

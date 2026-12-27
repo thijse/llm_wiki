@@ -1,48 +1,69 @@
 import {
+  PluginConfigurationError,
   definePlugin,
+  parseSourceSubmitCounts,
+  readCommonConnectorConfig,
   startPluginWorker,
-  upsertOwnedSection,
-  type PluginChange,
   type PluginRunContext,
   type PluginSourceRecord,
 } from "@/plugin-sdk"
 import {
   formatDirectoryLine,
-  isRecord,
   parseTeamsPeopleArray,
   personSlug,
   readTeamsPeopleFromFolder,
+  syncDirectoryProfilesToWiki,
+  type TeamsPersonProfile,
 } from "../../shared/teams-base"
+import { readTeamsPeopleViaMcp } from "../../shared/teams-mcp-client"
 
 async function syncTeamsPeople(ctx: PluginRunContext) {
-  const exportFolder = typeof ctx.config.exportFolder === "string" ? ctx.config.exportFolder.trim() : ""
+  const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"])
+  const exportFolder = common.sourceFolder
+  const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto"
   const fixturePeople = Array.isArray(ctx.input.fixturePeople) ? ctx.input.fixturePeople : null
-  if (!exportFolder && !fixturePeople) {
-    throw new Error("Choose a Teams export folder in Settings -> Activity -> Teams People Directory first.")
+  const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : undefined
+
+  let profiles: TeamsPersonProfile[] = []
+  if (fixturePeople) {
+    profiles = parseTeamsPeopleArray(fixturePeople)
+  } else if (sourceMode === "export-folder") {
+    if (!exportFolder) {
+      throw new PluginConfigurationError(
+        "Choose a Teams export folder in Settings, Activity, Teams People Directory first.",
+      )
+    }
+    profiles = await readTeamsPeopleFromFolder(exportFolder)
+  } else if (sourceMode === "msteams-mcp") {
+    profiles = await readTeamsPeopleViaMcp({
+      mcpServerScript,
+      pluginDisplayName: "Teams People Directory",
+      signal: ctx.signal,
+    })
+  } else if (exportFolder) {
+    profiles = await readTeamsPeopleFromFolder(exportFolder)
+  } else {
+    profiles = await readTeamsPeopleViaMcp({
+      mcpServerScript,
+      pluginDisplayName: "Teams People Directory",
+      signal: ctx.signal,
+    })
   }
 
-  const profiles = fixturePeople
-    ? parseTeamsPeopleArray(fixturePeople)
-    : await readTeamsPeopleFromFolder(exportFolder)
-
+  const withPhotos = profiles.filter((p) => Boolean(p.photoBytesBase64)).length
   if (ctx.dryRun) {
     return {
-      summary: `Preview: found ${profiles.length} directory profile(s)`,
-      stats: { profiles: profiles.length },
+      summary: `Preview: found ${profiles.length} directory profile(s) (${withPhotos} with photo)`,
+      stats: { profiles: profiles.length, photosFound: withPhotos },
     }
   }
-
-  const dataClass =
-    ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted"
-      ? ctx.config.dataClass
-      : "internal"
 
   const lines = [
     "---",
     "type: directory",
     "connector: teams",
     'title: "Teams People Directory"',
-    `data_class: ${dataClass}`,
+    `data_class: ${common.dataClass}`,
     "tags: [teams, directory, people]",
     "---",
     "",
@@ -57,7 +78,7 @@ async function syncTeamsPeople(ctx: PluginRunContext) {
         id: "teams-people:directory",
         title: "Teams People Directory",
         relativePath: "teams/teams-people-directory.md",
-        dataClass,
+        dataClass: common.dataClass,
         tags: ["teams", "directory"],
         people: profiles.map((p) => p.displayName),
         content: lines.join("\n"),
@@ -72,57 +93,33 @@ async function syncTeamsPeople(ctx: PluginRunContext) {
       listingMode: "full",
       completeListing: true,
     })
-    const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []
-    accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length
+    accepted = parseSourceSubmitCounts(submitRes).accepted
   }
 
-  let pagesChanged = 0
-  if (ctx.config.updatePersonPages !== false && profiles.length > 0) {
-    const allWiki = await ctx.wiki.list()
-    const existingSet = new Set(allWiki.map((p) => p.toLowerCase()))
-    const changes: PluginChange[] = []
-
-    for (const profile of profiles) {
-      if (ctx.signal.aborted) return
-      const slug = personSlug(profile.displayName)
-      const targetPath = `wiki/people/${slug}.md`
-      if (!existingSet.has(targetPath.toLowerCase())) continue
-      const page = await ctx.wiki.read(targetPath)
-      const updated = upsertOwnedSection(
-        page.content,
-        "teams-people",
-        "profile",
-        formatDirectoryLine(profile),
-      )
-      if (updated !== page.content) {
-        changes.push({
-          path: targetPath,
-          action: "write",
-          mode: "apply",
-          content: updated,
-          baseVersion: page.version,
-          reason: `Updated directory profile for ${profile.displayName}`,
-        })
-      }
-    }
-
-    if (changes.length > 0) {
-      const changeReceipts = await ctx.changes.submit(changes)
-      pagesChanged = changeReceipts.filter((r) => r.outcome === "written").length
-    }
-  }
+  const { pagesChanged, photosWritten } = await syncDirectoryProfilesToWiki(
+    ctx,
+    "teams-people",
+    profiles,
+    {
+      updatePersonPages: ctx.config.updatePersonPages !== false,
+      createMissingPages: ctx.config.createMissingPages === true,
+    },
+  )
 
   await ctx.state.write({
     lastCount: profiles.length,
+    photosWritten,
     syncedAt: new Date().toISOString(),
   })
 
+  const photoSuffix = photosWritten > 0 ? `, ${photosWritten} photo(s) saved` : ""
   return {
-    summary: `Synced ${profiles.length} profile(s) (${accepted} directory source(s), ${pagesChanged} person page(s) updated)`,
+    summary: `Synced ${profiles.length} profile(s) (${accepted} directory source(s), ${pagesChanged} person page(s) updated${photoSuffix})`,
     stats: {
       profiles: profiles.length,
       sourcesAccepted: accepted,
       pagesChanged,
+      photosWritten,
     },
   }
 }

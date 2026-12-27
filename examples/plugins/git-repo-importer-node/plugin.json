@@ -32,12 +32,14 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common", "cursor-window", "full-sync-safety"],
     "schema": "schemas/config.json",
     "defaults": {
       "reposRoot": "",
       "lookbackDays": 90,
       "authorFilter": "",
-      "dataClass": "internal"
+      "dataClass": "internal",
+      "confirmLargeDelete": false
     }
   }
 }

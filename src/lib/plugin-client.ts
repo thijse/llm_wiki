@@ -1,10 +1,16 @@
 import { onWorkerEvent, workerCall } from "@/commands/worker"
 import { queueMode } from "@/lib/ingest-queue-client"
 import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
+import type {
+  ActivityTriggerConfig,
+  ActivityTriggerRuntimeState,
+} from "@/lib/plugins/trigger-schedule"
 import { pushSettingsToWorker } from "@/lib/worker-settings"
 import { isRecord } from "@/rpc/params"
-import type { ActivityTriggerConfig, PluginSettingsSnapshot } from "@/worker/plugin-registry"
+import type { PluginSettingsSnapshot } from "@/worker/plugin-registry"
 import type { PluginHealthResult, PluginRunResult } from "@/worker/plugin-runner"
+
+export type { ActivityTriggerConfig, ActivityTriggerRuntimeState }
 
 const PLUGIN_RUN_TIMEOUT_MS = 60 * 60_000
 
@@ -138,11 +144,22 @@ export async function getAutomationTriggers(): Promise<Record<string, ActivityTr
   return workerCall<Record<string, ActivityTriggerConfig>>("automation.getTriggers", {})
 }
 
-export async function setAutomationTrigger(options: {
-  targetId: string
-  everyMinutes?: number
-  afterActivities?: string[]
-}): Promise<Record<string, ActivityTriggerConfig>> {
+export async function getAutomationRuntimeStates(
+  projectPath: string,
+): Promise<Record<string, ActivityTriggerRuntimeState>> {
+  if (queueMode() !== "worker" || !projectPath) return {}
+  return workerCall<Record<string, ActivityTriggerRuntimeState>>("automation.getRuntimeStates", {
+    projectPath,
+  })
+}
+
+export async function setAutomationTrigger(
+  options: { targetId: string } & ActivityTriggerConfig,
+): Promise<Record<string, ActivityTriggerConfig>> {
   ensureWorkerEnabled()
-  return workerCall<Record<string, ActivityTriggerConfig>>("automation.setTrigger", options)
+  const { targetId, ...config } = options
+  return workerCall<Record<string, ActivityTriggerConfig>>("automation.setTrigger", {
+    targetId,
+    config,
+  })
 }

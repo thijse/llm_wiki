@@ -1,11 +1,26 @@
 import { runListBuilder } from "@/lib/list-builder"
+import { normalizePath } from "@/lib/path-utils"
 import { runPeopleNameResolver } from "@/lib/people-name-resolver"
 import { runSourceListLinker } from "@/lib/source-list-linker"
-import { AutomationEngine, hasActivityCycle, type WikiDomainEvent } from "@/lib/plugins/automation"
+import {
+  AutomationEngine,
+  createMemoryAutomationStateStore,
+  hasActivityCycle,
+  type AutomationStateStore,
+  type WikiDomainEvent,
+} from "@/lib/plugins/automation"
 import type { InstalledPluginSummary, PluginSubscriptionSpec, WikiDomainEventType } from "@/lib/plugins/manifest"
+import {
+  buildSubscriptionsFromTrigger,
+  extractTriggerFromSubscriptions,
+  mergeEffectiveTrigger,
+  normalizeActivityTriggerConfig,
+  type ActivityTriggerConfig,
+  type ActivityTriggerRuntimeState,
+} from "@/lib/plugins/trigger-schedule"
 import { isRecord, stringParam } from "@/rpc/params"
 import type { RpcPeer } from "@/rpc/peer"
-import type { ActivityTriggerConfig, PluginRegistry } from "./plugin-registry"
+import type { PluginRegistry } from "./plugin-registry"
 import type { PluginRunner } from "./plugin-runner"
 
 const BUILTIN_INGEST_SUBSCRIPTION: PluginSubscriptionSpec = {
@@ -20,75 +35,25 @@ const BUILTIN_INGEST_SUBSCRIPTION: PluginSubscriptionSpec = {
   enabledByDefault: true,
 }
 
-function mergeSubscriptionsWithTrigger(
-  baseSubs: readonly PluginSubscriptionSpec[],
-  override: ActivityTriggerConfig | undefined,
-  debounceMs: number,
-): PluginSubscriptionSpec[] {
-  let out = [...baseSubs]
-  if (override?.everyMinutes !== undefined) {
-    out = out.filter((s) => !s.events.includes("timer.fired"))
-    if (override.everyMinutes > 0) {
-      out.push({
-        id: "user-timer",
-        events: ["timer.fired"],
-        command: "run",
-        pathPrefixes: [],
-        ignoreAuthors: [],
-        debounceMs: 0,
-        minIntervalMs: 0,
-        everySeconds: override.everyMinutes * 60,
-        useDecisionStep: false,
-        enabledByDefault: true,
-      })
-    }
-  }
-  if (override?.afterActivities !== undefined) {
-    out = out.filter((s) => !s.events.includes("activity.completed"))
-    if (override.afterActivities.length > 0) {
-      out.push({
-        id: "user-after-activities",
-        events: ["activity.completed"],
-        command: "run",
-        pathPrefixes: [],
-        ignoreAuthors: [],
-        afterActivities: [...override.afterActivities],
-        debounceMs,
-        minIntervalMs: 0,
-        useDecisionStep: false,
-        enabledByDefault: true,
-      })
-    }
-  }
-  return out
-}
-
-function extractEffectiveTrigger(subs: readonly PluginSubscriptionSpec[]): ActivityTriggerConfig {
-  let everyMinutes: number | undefined
-  const afterSet = new Set<string>()
-  for (const s of subs) {
-    if (!s.enabledByDefault) continue
-    if (s.events.includes("timer.fired") && s.everySeconds && s.everySeconds > 0) {
-      everyMinutes = Math.max(1, Math.round(s.everySeconds / 60))
-    }
-    if (s.events.includes("activity.completed")) {
-      for (const a of s.afterActivities ?? []) {
-        if (a && a !== "*") afterSet.add(a)
-      }
-    }
-  }
-  return {
-    everyMinutes,
-    afterActivities: afterSet.size > 0 ? Array.from(afterSet) : [],
-  }
-}
-
 export function createWorkerAutomation(options?: {
   getRegistry?: () => Promise<PluginRegistry>
   getRunner?: () => Promise<PluginRunner>
   debounceMsOverride?: number
+  now?: () => number
 }) {
-  const engine = new AutomationEngine()
+  const fallbackStore = createMemoryAutomationStateStore()
+  let boundRegistryStore: AutomationStateStore | null = null
+  const delegatingStore: AutomationStateStore = {
+    get: (targetId, projectPath) =>
+      boundRegistryStore ? boundRegistryStore.get(targetId, projectPath) : fallbackStore.get(targetId, projectPath),
+    update: (targetId, projectPath, updater) =>
+      boundRegistryStore
+        ? boundRegistryStore.update(targetId, projectPath, updater)
+        : fallbackStore.update(targetId, projectPath, updater),
+  }
+
+  const nowFn = options?.now ?? (() => Date.now())
+  const engine = new AutomationEngine({ stateStore: delegatingStore, now: nowFn })
   const debounceMs = options?.debounceMsOverride ?? 500
   const subSpec: PluginSubscriptionSpec = options?.debounceMsOverride !== undefined
     ? { ...BUILTIN_INGEST_SUBSCRIPTION, debounceMs: options.debounceMsOverride, minIntervalMs: 0 }
@@ -97,46 +62,53 @@ export function createWorkerAutomation(options?: {
   let cachedPlugins: InstalledPluginSummary[] = []
   let cachedTriggers: Record<string, ActivityTriggerConfig> = {}
   const effectiveByTarget = new Map<string, ActivityTriggerConfig>()
+  const startupEmittedProjects = new Set<string>()
 
   const registerBuiltins = (triggers: Record<string, ActivityTriggerConfig>) => {
-    const listSubs = mergeSubscriptionsWithTrigger([subSpec], triggers["list-builder"], debounceMs)
-    effectiveByTarget.set("list-builder", extractEffectiveTrigger(listSubs))
-    engine.registerSubscriber({
-      targetId: "list-builder",
-      authorId: "librarian:list-builder",
-      enabled: true,
-      subscriptions: listSubs,
-      execute: async ({ projectPath, trigger }) => {
-        const res = await runListBuilder(projectPath, { trigger })
-        return { pagesChanged: res.writtenLists }
+    const builtinDefs: Array<{
+      id: string
+      authorId: string
+      baseSubs: PluginSubscriptionSpec[]
+      run: (projectPath: string, trigger: string) => Promise<number>
+    }> = [
+      {
+        id: "list-builder",
+        authorId: "librarian:list-builder",
+        baseSubs: [subSpec],
+        run: async (projectPath, trigger) => (await runListBuilder(projectPath, { trigger })).writtenLists,
       },
-    })
+      {
+        id: "source-list-linker",
+        authorId: "librarian:source-list-linker",
+        baseSubs: [subSpec],
+        run: async (projectPath, trigger) => (await runSourceListLinker(projectPath, { trigger })).updatedPages,
+      },
+      {
+        id: "people-name-resolver",
+        authorId: "librarian:people-name-resolver",
+        baseSubs: [],
+        run: async (projectPath, trigger) => (await runPeopleNameResolver(projectPath, { trigger })).updatedPages,
+      },
+    ]
 
-    const linkerSubs = mergeSubscriptionsWithTrigger([subSpec], triggers["source-list-linker"], debounceMs)
-    effectiveByTarget.set("source-list-linker", extractEffectiveTrigger(linkerSubs))
-    engine.registerSubscriber({
-      targetId: "source-list-linker",
-      authorId: "librarian:source-list-linker",
-      enabled: true,
-      subscriptions: linkerSubs,
-      execute: async ({ projectPath, trigger }) => {
-        const res = await runSourceListLinker(projectPath, { trigger })
-        return { pagesChanged: res.updatedPages }
-      },
-    })
-
-    const peopleSubs = mergeSubscriptionsWithTrigger([], triggers["people-name-resolver"], debounceMs)
-    effectiveByTarget.set("people-name-resolver", extractEffectiveTrigger(peopleSubs))
-    engine.registerSubscriber({
-      targetId: "people-name-resolver",
-      authorId: "librarian:people-name-resolver",
-      enabled: true,
-      subscriptions: peopleSubs,
-      execute: async ({ projectPath, trigger }) => {
-        const res = await runPeopleNameResolver(projectPath, { trigger })
-        return { pagesChanged: res.updatedPages }
-      },
-    })
+    for (const def of builtinDefs) {
+      const baseTrigger = extractTriggerFromSubscriptions(def.baseSubs)
+      const effective = mergeEffectiveTrigger(baseTrigger, triggers[def.id])
+      const subs = buildSubscriptionsFromTrigger(effective, def.baseSubs, debounceMs)
+      effectiveByTarget.set(def.id, effective)
+      engine.registerSubscriber({
+        targetId: def.id,
+        authorId: def.authorId,
+        enabled: true,
+        subscriptions: subs,
+        interval: effective.interval,
+        calendar: effective.calendar,
+        execute: async ({ projectPath, trigger }) => {
+          const pagesChanged = await def.run(projectPath, trigger)
+          return { pagesChanged }
+        },
+      })
+    }
   }
 
   registerBuiltins({})
@@ -154,9 +126,11 @@ export function createWorkerAutomation(options?: {
     for (const item of plugins) {
       const targetId = `plugin:${item.manifest.id}`
       const baseSubs = item.manifest.subscriptions ?? []
-      const subs = mergeSubscriptionsWithTrigger(baseSubs, cachedTriggers[targetId], debounceMs)
-      effectiveByTarget.set(targetId, extractEffectiveTrigger(subs))
-      if (subs.length === 0) {
+      const baseTrigger = extractTriggerFromSubscriptions(baseSubs)
+      const effective = mergeEffectiveTrigger(baseTrigger, cachedTriggers[targetId])
+      const subs = buildSubscriptionsFromTrigger(effective, baseSubs, debounceMs)
+      effectiveByTarget.set(targetId, effective)
+      if (subs.length === 0 && !effective.calendar?.enabled && !effective.interval?.enabled) {
         engine.unregisterSubscriber(targetId)
         continue
       }
@@ -165,6 +139,8 @@ export function createWorkerAutomation(options?: {
         authorId: targetId,
         enabled: item.enabled,
         subscriptions: subs,
+        interval: effective.interval,
+        calendar: effective.calendar,
         evaluate: getRunnerFn
           ? async ({ projectPath, events, paths }) => {
               const runner = await getRunnerFn()
@@ -198,16 +174,50 @@ export function createWorkerAutomation(options?: {
       for (const [k, v] of effectiveByTarget.entries()) out[k] = v
       return out
     },
+    async getRuntimeStates(projectPath: string): Promise<Record<string, ActivityTriggerRuntimeState>> {
+      if (options?.getRegistry) {
+        const reg = await options.getRegistry()
+        await reg.ensureLoaded()
+        boundRegistryStore = reg.createAutomationStateStore()
+        return reg.getAutomationRuntimeStatesForProject(projectPath)
+      }
+      const out: Record<string, ActivityTriggerRuntimeState> = {}
+      for (const k of effectiveByTarget.keys()) {
+        out[k] = engine.getRuntimeState(k, projectPath)
+      }
+      return out
+    },
     async refreshFromRegistry() {
       if (!options?.getRegistry) return
       const reg = await options.getRegistry()
+      await reg.ensureLoaded()
+      boundRegistryStore = reg.createAutomationStateStore()
       const triggers = await reg.getAutomationTriggers()
       syncPlugins(reg.list(), triggers)
     },
-    async setTrigger(targetId: string, config: ActivityTriggerConfig) {
+    async notifyProjectOpened(projectPath: string) {
+      const norm = normalizePath(projectPath)
+      if (!norm) return
+      await this.refreshFromRegistry()
+      engine.trackProject(norm)
+      const lower = norm.toLowerCase()
+      if (!startupEmittedProjects.has(lower)) {
+        startupEmittedProjects.add(lower)
+        engine.emit({
+          type: "app.startup",
+          projectPath: norm,
+          author: "system",
+          triggerLabel: "startup",
+          chainDepth: 0,
+          at: nowFn(),
+        })
+      }
+    },
+    async setTrigger(targetId: string, rawConfig: ActivityTriggerConfig) {
       if (!options?.getRegistry) {
         throw new Error("Plugin registry is not available")
       }
+      const config = normalizeActivityTriggerConfig(rawConfig)
       const proposedAfter = config.afterActivities ?? []
       if (proposedAfter.length > 0) {
         const edges = engine.afterEdgesByTarget()
@@ -217,20 +227,29 @@ export function createWorkerAutomation(options?: {
         }
       }
       const reg = await options.getRegistry()
+      await reg.ensureLoaded()
+      boundRegistryStore = reg.createAutomationStateStore()
       const updated = await reg.setAutomationTrigger(targetId, config)
       syncPlugins(cachedPlugins.length > 0 ? cachedPlugins : reg.list(), updated)
       return this.getEffectiveTriggers()
+    },
+    async flushState() {
+      if (!options?.getRegistry) return
+      const reg = await options.getRegistry().catch(() => null)
+      await reg?.flushAutomationRuntimeStates()
     },
   }
 }
 
 const DOMAIN_EVENT_TYPES: readonly WikiDomainEventType[] = [
+  "app.startup",
   "source.accepted",
   "ingest.completed",
   "pages.changed",
   "pages.searchable",
   "review.resolved",
   "timer.fired",
+  "calendar.fired",
   "activity.completed",
 ]
 
@@ -267,14 +286,16 @@ export function registerAutomationService(
     return automation.getEffectiveTriggers()
   })
 
+  peer.handle("automation.getRuntimeStates", async (params) => {
+    const projectPath = stringParam(params, "projectPath")
+    return automation.getRuntimeStates(projectPath)
+  })
+
   peer.handle("automation.setTrigger", async (params) => {
     const p = isRecord(params) ? params : {}
     const targetId = stringParam(params, "targetId")
-    const everyMinutes = typeof p.everyMinutes === "number" ? p.everyMinutes : 0
-    const afterActivities = Array.isArray(p.afterActivities)
-      ? p.afterActivities.filter((x): x is string => typeof x === "string")
-      : []
-    return automation.setTrigger(targetId, { everyMinutes, afterActivities })
+    const rawConfig = isRecord(p.config) ? p.config : p
+    return automation.setTrigger(targetId, normalizeActivityTriggerConfig(rawConfig))
   })
 
   peer.handle("automation.emit", (params) => {
@@ -285,6 +306,7 @@ export function registerAutomationService(
     }
     const projectPath = stringParam(params, "projectPath")
     const paths = Array.isArray(p.paths) ? p.paths.filter((x): x is string => typeof x === "string") : undefined
+    const count = typeof p.count === "number" && Number.isFinite(p.count) ? p.count : undefined
     const author = typeof p.author === "string" ? p.author : undefined
     const activity = typeof p.activity === "string" ? p.activity : undefined
     const visitedActivities = Array.isArray(p.visitedActivities)
@@ -294,6 +316,7 @@ export function registerAutomationService(
       type: rawType,
       projectPath,
       paths,
+      count,
       author,
       activity,
       visitedActivities,

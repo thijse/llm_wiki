@@ -2,7 +2,14 @@ import { spawn, type ChildProcessByStdio } from "node:child_process"
 import { createHash } from "node:crypto"
 import * as path from "node:path"
 import type { Readable, Writable } from "node:stream"
-import { listDirectory, readFile } from "@/commands/fs"
+import {
+  createDirectory,
+  fileExists,
+  listDirectory,
+  readFile,
+  readFileAsBase64,
+  writeFileBase64,
+} from "@/commands/fs"
 import { invoke } from "@/commands/host"
 import { submitChangeset, type ChangeMode, type SubmittedChange } from "@/lib/change-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -57,6 +64,7 @@ export interface PluginRunResult {
   state: "done" | "stopped" | "skipped"
   summary?: string
   stats?: Record<string, number>
+  needsAttention?: string
 }
 
 export interface PluginHealthResult {
@@ -74,6 +82,7 @@ interface FinishPayload {
   summary?: string
   stats?: Record<string, number>
   needsAttention?: string
+  error?: string
 }
 
 function versionOfText(content: string): string {
@@ -155,6 +164,34 @@ function assertSafeProjectRelPath(relPath: string): string {
     norm === "schema.md"
   if (!allowed) {
     throw new Error(`Path "${norm}" is outside allowed project content`)
+  }
+  return norm
+}
+
+const ALLOWED_MEDIA_EXTENSIONS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".svg",
+])
+const MAX_MEDIA_BASE64_CHARS = 14_000_000
+
+function assertSafeMediaRelPath(relPath: string): string {
+  let norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
+  if (!norm.startsWith("wiki/media/")) {
+    norm = `wiki/media/${norm}`
+  }
+  if (
+    /^[a-zA-Z]:/.test(norm) ||
+    norm.split("/").some((p) => p === ".." || p === "" || p.startsWith("."))
+  ) {
+    throw new Error(`Unsafe media path "${relPath}"`)
+  }
+  const ext = path.posix.extname(norm).toLowerCase()
+  if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+    throw new Error(`Unsupported media file extension "${ext}"`)
   }
   return norm
 }
@@ -758,11 +795,40 @@ export class PluginRunner {
           })
         })
 
+        peer.handle("wiki.writeMedia", async (params) => {
+          requireCapability(summary.manifest, "wiki.writeMedia", "changes.submit")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const rel = assertSafeMediaRelPath(stringParam(params, "path"))
+          const rawBase64 = stringParam(params, "base64")
+          const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "")
+          if (!cleanBase64 || cleanBase64.length > MAX_MEDIA_BASE64_CHARS) {
+            throw new RpcError(RpcErrorCode.InvalidRequest, "Media base64 payload is empty or exceeds 10 MB")
+          }
+          if (dryRun) {
+            previewedChanges += 1
+            return { path: rel, written: false, dryRun: true }
+          }
+          const full = `${projectPath}/${rel}`
+          if (await fileExists(full).catch(() => false)) {
+            const existing = await readFileAsBase64(full).catch(() => null)
+            if (existing && existing.base64.replace(/\s+/g, "") === cleanBase64) {
+              return { path: rel, written: false, unchanged: true }
+            }
+          }
+          const dir = full.slice(0, full.lastIndexOf("/"))
+          await createDirectory(dir)
+          await writeFileBase64(full, cleanBase64)
+          return { path: rel, written: true }
+        })
+
         peer.handle("run.finish", (params) => {
           const payload: FinishPayload = {
             summary: isRecord(params) && typeof params.summary === "string" ? params.summary : undefined,
             stats: isRecord(params) ? parseStats(params.stats) : undefined,
             needsAttention: isRecord(params) && typeof params.needsAttention === "string" ? params.needsAttention : undefined,
+            error: isRecord(params) && typeof params.error === "string" ? params.error : undefined,
           }
           finishedPayload = payload
           finishDeferred.resolve(payload)
@@ -778,8 +844,13 @@ export class PluginRunner {
       child.stdout.setEncoding("utf8")
       child.stdout.on("data", (chunk: string) => stdoutSplitter(chunk))
 
+      let lastStderrLine = ""
       const stderrSplitter = createLineSplitter((line) => {
-        if (line.trim()) runs().log(run, line.trim())
+        const trimmed = line.trim()
+        if (trimmed) {
+          lastStderrLine = trimmed
+          runs().log(run, trimmed)
+        }
       })
       child.stderr.setEncoding("utf8")
       child.stderr.on("data", (chunk: string) => stderrSplitter(chunk))
@@ -852,7 +923,10 @@ export class PluginRunner {
             exitPromise.then(({ code }) => {
               if (stopRequested) return { summary: "Stopped" }
               if (finishedPayload) return finishedPayload
-              throw new Error(`Plugin exited without calling run.finish (code ${String(code)})`)
+              const detail = lastStderrLine
+                ? `${lastStderrLine} (exit code ${String(code)})`
+                : `Plugin exited without calling run.finish (code ${String(code)})`
+              throw new Error(detail)
             }),
           ])
         }
@@ -876,6 +950,15 @@ export class PluginRunner {
       }
 
       const finalPayload: FinishPayload = finishedPayload ?? {}
+      if (finalPayload.error) {
+        runs().log(run, finalPayload.error, { level: "error" })
+        runs().finish(run, {
+          state: "failed",
+          step: finalPayload.summary ?? "Plugin run failed",
+          error: finalPayload.error,
+        })
+        throw new Error(finalPayload.error)
+      }
       const mergedStats: Record<string, number> = {
         ...(dryRun ? { previewed: previewedChanges } : { pagesChanged }),
         ...(finalPayload.stats ?? {}),
@@ -885,6 +968,9 @@ export class PluginRunner {
           ? `Preview finished (${previewedChanges} proposed change(s))`
           : `Finished (${pagesChanged} page(s) updated)`)
 
+      if (finalPayload.needsAttention) {
+        runs().log(run, finalPayload.needsAttention, { level: "warn" })
+      }
       runs().update(run, {
         stats: mergedStats,
         ...(finalPayload.needsAttention !== undefined ? { needsAttention: finalPayload.needsAttention } : {}),
@@ -898,6 +984,7 @@ export class PluginRunner {
         state: "done",
         summary: step,
         stats: mergedStats,
+        ...(finalPayload.needsAttention !== undefined ? { needsAttention: finalPayload.needsAttention } : {}),
       }
     } catch (err) {
       if (stopRequested || abortController.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {

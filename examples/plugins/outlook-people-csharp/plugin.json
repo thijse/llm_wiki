@@ -1,0 +1,60 @@
+{
+  "manifestVersion": 1,
+  "id": "outlook-people",
+  "name": "Outlook People Directory",
+  "version": "0.1.0",
+  "description": "Resolves colleague titles, managers, teams, and contact photos from Classic Outlook and updates person pages.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "process",
+    "executable": "bin/LlmWiki.OutlookConnector.exe",
+    "args": ["--mode", "people"]
+  },
+  "healthCheck": true,
+  "resources": ["outlook-com"],
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "wiki.writeMedia",
+    "changes.submit",
+    "sources.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync Outlook people and photos",
+      "description": "Look up people pages in Classic Outlook, copy contact photos, and update directory headers.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview Outlook people",
+      "description": "Count matching directory profiles and photos without writing files.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "after-outlook-meetings",
+      "afterActivities": ["plugin:outlook-meetings"],
+      "command": "run",
+      "debounceMs": 1000,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "presets": ["connector-common"],
+    "schema": "schemas/config.json",
+    "defaults": {
+      "photoFolder": "",
+      "additionalPeople": "",
+      "updatePersonPages": true,
+      "dataClass": "internal"
+    }
+  }
+}

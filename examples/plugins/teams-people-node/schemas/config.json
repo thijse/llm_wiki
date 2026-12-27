@@ -1,25 +1,31 @@
 {
   "type": "object",
   "properties": {
+    "sourceMode": {
+      "type": "string",
+      "title": "Connection mode",
+      "description": "Auto uses the export folder when set, or connects to live Microsoft Teams via msteams-mcp.",
+      "enum": ["auto", "msteams-mcp", "export-folder"],
+      "default": "auto"
+    },
     "exportFolder": {
       "type": "string",
       "format": "path",
-      "title": "Teams export folder",
-      "description": "Folder containing people.json, users.json, or directory.json.",
+      "title": "Teams or directory export folder",
+      "description": "Optional folder containing profiles.json, people.json, or users.json and an optional photos subfolder.",
       "default": ""
     },
     "updatePersonPages": {
       "type": "boolean",
-      "title": "Update existing person pages",
-      "description": "Maintain an owned directory profile block on matching wiki/people/*.md pages.",
+      "title": "Update person pages",
+      "description": "Place a directory card and downloaded photo right beneath the heading on matching wiki/people pages.",
       "default": true
     },
-    "dataClass": {
-      "type": "string",
-      "title": "Data classification",
-      "description": "Classification tag attached to imported directory sources.",
-      "default": "internal",
-      "enum": ["public", "internal", "restricted"]
+    "createMissingPages": {
+      "type": "boolean",
+      "title": "Create pages for all directory profiles",
+      "description": "Also create new wiki/people pages for directory entries that do not have a page yet.",
+      "default": false
     }
   }
 }

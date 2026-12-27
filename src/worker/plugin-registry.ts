@@ -2,8 +2,10 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import { normalizePath } from "@/lib/path-utils"
+import type { AutomationStateStore } from "@/lib/plugins/automation"
 import {
   assertSafePackageRelPath,
+  mergeConfigWithPresets,
   parsePluginConfigSchema,
   parsePluginManifest,
   parsePluginUiSchema,
@@ -17,7 +19,16 @@ import {
   type PluginUiSchema,
 } from "@/lib/plugins/manifest"
 import { buildIsolatedPanelSrcDoc } from "@/lib/plugins/panel-bridge"
+import {
+  emptyTriggerRuntimeState,
+  normalizeActivityTriggerConfig,
+  normalizeTriggerRuntimeState,
+  type ActivityTriggerConfig,
+  type ActivityTriggerRuntimeState,
+} from "@/lib/plugins/trigger-schedule"
 import { isRecord } from "@/rpc/params"
+
+export type { ActivityTriggerConfig, ActivityTriggerRuntimeState }
 
 interface RegistryEntry {
   id: string
@@ -25,11 +36,6 @@ interface RegistryEntry {
   bundled?: boolean
   installedAt: string
   packageDir: string
-}
-
-export interface ActivityTriggerConfig {
-  everyMinutes?: number
-  afterActivities?: string[]
 }
 
 interface StoredPluginSettings {
@@ -109,6 +115,14 @@ async function loadPackageFromDir(
     uiSchema = parsePluginUiSchema(await readJsonFile(uiSchemaFull))
   }
 
+  const merged = mergeConfigWithPresets(
+    manifest.configuration?.presets,
+    configSchema,
+    uiSchema,
+  )
+  configSchema = merged.configSchema
+  uiSchema = merged.uiSchema
+
   const defaultPrompts: Record<string, string> = {}
   const promptWarnings: string[] = []
   for (const promptSpec of manifest.prompts) {
@@ -143,6 +157,8 @@ export class PluginRegistry {
   private readonly bundledDir?: string
   private readonly loaded = new Map<string, InstalledPluginSummary>()
   private readonly pinnedDirs = new Map<string, number>()
+  private readonly runtimeStates = new Map<string, ActivityTriggerRuntimeState>()
+  private runtimeStateWriteChain: Promise<void> = Promise.resolve()
   private initialized = false
 
   constructor(rootDir: string, bundledDir?: string) {
@@ -156,6 +172,10 @@ export class PluginRegistry {
 
   private get triggersFile(): string {
     return path.join(this.rootDir, "automation-triggers.json")
+  }
+
+  private get automationStateFile(): string {
+    return path.join(this.rootDir, "automation-state.json")
   }
 
   private settingsFile(pluginId: string): string {
@@ -176,6 +196,7 @@ export class PluginRegistry {
     await fs.mkdir(path.join(this.rootDir, "packages"), { recursive: true })
     await fs.mkdir(path.join(this.rootDir, "settings"), { recursive: true })
     await fs.mkdir(path.join(this.rootDir, "state"), { recursive: true })
+    await this.loadAutomationRuntimeStates()
 
     this.loaded.clear()
     let entries: RegistryEntry[] = []
@@ -556,13 +577,7 @@ export class PluginRegistry {
       const out: Record<string, ActivityTriggerConfig> = {}
       for (const [key, val] of Object.entries(raw)) {
         if (!isRecord(val)) continue
-        const everyMinutes = typeof val.everyMinutes === "number" && val.everyMinutes > 0
-          ? Math.floor(val.everyMinutes)
-          : undefined
-        const afterActivities = Array.isArray(val.afterActivities)
-          ? val.afterActivities.filter((x): x is string => typeof x === "string" && x.trim() !== "")
-          : undefined
-        out[key] = { everyMinutes, afterActivities }
+        out[key] = normalizeActivityTriggerConfig(val)
       }
       return out
     } catch {
@@ -575,15 +590,70 @@ export class PluginRegistry {
     config: ActivityTriggerConfig,
   ): Promise<Record<string, ActivityTriggerConfig>> {
     const current = await this.getAutomationTriggers()
-    const everyMinutes = typeof config.everyMinutes === "number" && config.everyMinutes > 0
-      ? Math.max(1, Math.min(10_080, Math.floor(config.everyMinutes)))
-      : undefined
-    const afterActivities = config.afterActivities
-      ? Array.from(new Set(config.afterActivities.map((s) => s.trim()).filter(Boolean)))
-      : undefined
-    current[targetId] = { everyMinutes, afterActivities }
+    current[targetId] = normalizeActivityTriggerConfig(config)
     await writeJsonAtomic(this.triggersFile, current)
     return current
+  }
+
+  private runtimeStateKey(targetId: string, projectPath: string): string {
+    return `${targetId}::${normalizePath(projectPath).toLowerCase()}`
+  }
+
+  private async loadAutomationRuntimeStates(): Promise<void> {
+    if (!(await pathExists(this.automationStateFile))) return
+    try {
+      const raw = await readJsonFile(this.automationStateFile)
+      if (!isRecord(raw)) return
+      this.runtimeStates.clear()
+      for (const [key, val] of Object.entries(raw)) {
+        this.runtimeStates.set(key, normalizeTriggerRuntimeState(val))
+      }
+    } catch (err) {
+      console.warn("[plugins] failed to read automation-state.json:", err)
+    }
+  }
+
+  private scheduleRuntimeStatePersist(): void {
+    const snapshot: Record<string, ActivityTriggerRuntimeState> = {}
+    for (const [k, v] of this.runtimeStates.entries()) {
+      snapshot[k] = v
+    }
+    this.runtimeStateWriteChain = this.runtimeStateWriteChain
+      .then(() => writeJsonAtomic(this.automationStateFile, snapshot))
+      .catch((err) => {
+        console.warn("[plugins] failed to persist automation-state.json:", err)
+      })
+  }
+
+  async flushAutomationRuntimeStates(): Promise<void> {
+    await this.runtimeStateWriteChain
+  }
+
+  getAutomationRuntimeStatesForProject(projectPath: string): Record<string, ActivityTriggerRuntimeState> {
+    const suffix = `::${normalizePath(projectPath).toLowerCase()}`
+    const out: Record<string, ActivityTriggerRuntimeState> = {}
+    for (const [key, val] of this.runtimeStates.entries()) {
+      if (key.endsWith(suffix)) {
+        const targetId = key.slice(0, key.length - suffix.length)
+        out[targetId] = val
+      }
+    }
+    return out
+  }
+
+  createAutomationStateStore(): AutomationStateStore {
+    return {
+      get: (targetId, projectPath) =>
+        this.runtimeStates.get(this.runtimeStateKey(targetId, projectPath)) ?? emptyTriggerRuntimeState(),
+      update: (targetId, projectPath, updater) => {
+        const key = this.runtimeStateKey(targetId, projectPath)
+        const prev = this.runtimeStates.get(key) ?? emptyTriggerRuntimeState()
+        const next = updater(prev)
+        this.runtimeStates.set(key, next)
+        this.scheduleRuntimeStatePersist()
+        return next
+      },
+    }
   }
 }
 

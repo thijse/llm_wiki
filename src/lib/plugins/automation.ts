@@ -11,20 +11,60 @@
  */
 import { normalizePath } from "@/lib/path-utils"
 import type { PluginSubscriptionSpec, WikiDomainEventType } from "./manifest"
+import {
+  computeCalendarDue,
+  computeIntervalDue,
+  emptyTriggerRuntimeState,
+  intervalDurationMs,
+  secondsToIntervalSpec,
+  type ActivityTriggerRuntimeState,
+  type CalendarTriggerSpec,
+  type IntervalTriggerSpec,
+} from "./trigger-schedule"
 
 export const MAX_CHAIN_DEPTH = 3
 export const MAX_ACTIVITY_CHAIN_STEPS = 8
+const MAX_TIMEOUT_MS = 24 * 3_600_000
 
 export interface WikiDomainEvent {
   type: WikiDomainEventType
   projectPath: string
   paths?: string[]
+  /** Number of items represented by this event (for example newly ingested sources). */
+  count?: number
   author?: string
   activity?: string
   runId?: string
   chainDepth?: number
   visitedActivities?: string[]
+  triggerLabel?: string
   at?: number
+}
+
+export interface AutomationStateStore {
+  get(targetId: string, projectPath: string): ActivityTriggerRuntimeState
+  update(
+    targetId: string,
+    projectPath: string,
+    updater: (prev: ActivityTriggerRuntimeState) => ActivityTriggerRuntimeState,
+  ): ActivityTriggerRuntimeState
+}
+
+export function createMemoryAutomationStateStore(): AutomationStateStore {
+  const map = new Map<string, ActivityTriggerRuntimeState>()
+  const keyOf = (targetId: string, projectPath: string) =>
+    `${targetId}\0${normalizePath(projectPath).toLowerCase()}`
+  return {
+    get(targetId, projectPath) {
+      return map.get(keyOf(targetId, projectPath)) ?? emptyTriggerRuntimeState()
+    },
+    update(targetId, projectPath, updater) {
+      const k = keyOf(targetId, projectPath)
+      const next = updater(map.get(k) ?? emptyTriggerRuntimeState())
+      map.set(k, next)
+      return next
+    },
+  }
 }
 
 /**
@@ -66,6 +106,8 @@ export interface AutomationSubscriber {
   authorId: string
   enabled: boolean
   subscriptions: PluginSubscriptionSpec[]
+  interval?: IntervalTriggerSpec
+  calendar?: CalendarTriggerSpec
   evaluate?: (context: {
     subscription: PluginSubscriptionSpec
     projectPath: string
@@ -146,15 +188,42 @@ export class AutomationEngine {
   private readonly buckets = new Map<string, BucketState>()
   private readonly paused = new Set<string>()
   private readonly pausedEvents = new Map<string, { projectPath: string; events: WikiDomainEvent[]; paths: Set<string> }>()
-  private readonly intervalTimers = new Map<string, ReturnType<typeof setInterval>>()
+  private readonly scheduleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly activeProjects = new Set<string>()
   private readonly activeAutomationRuns = new Map<string, number>()
+  private readonly stateStore: AutomationStateStore
+  private readonly now: () => number
+
+  constructor(options?: { stateStore?: AutomationStateStore; now?: () => number }) {
+    this.stateStore = options?.stateStore ?? createMemoryAutomationStateStore()
+    this.now = options?.now ?? (() => Date.now())
+  }
+
+  getRuntimeState(targetId: string, projectPath: string): ActivityTriggerRuntimeState {
+    return this.stateStore.get(targetId, projectPath)
+  }
+
+  recordExternalRun(targetId: string, projectPath: string, atMs: number = this.now()): void {
+    const norm = normalizePath(projectPath)
+    if (!norm) return
+    this.activeProjects.add(norm)
+    this.stateStore.update(targetId, norm, (prev) => ({
+      ...prev,
+      lastRunAt: Math.max(prev.lastRunAt, atMs),
+      pendingIngestedItems: 0,
+      pendingChangedPages: [],
+    }))
+    const sub = this.subscribers.get(targetId)
+    if (sub?.enabled) {
+      this.evaluateSchedulesForSubscriber(sub)
+    }
+  }
 
   registerSubscriber(sub: AutomationSubscriber): void {
     this.clearTimersFor(sub.targetId)
     this.subscribers.set(sub.targetId, sub)
     if (sub.enabled) {
-      this.startTimersFor(sub)
+      this.evaluateSchedulesForSubscriber(sub)
     }
   }
 
@@ -165,11 +234,26 @@ export class AutomationEngine {
 
   trackProject(projectPath: string): void {
     const norm = normalizePath(projectPath)
-    if (norm) this.activeProjects.add(norm)
+    if (!norm) return
+    const isNew = !this.activeProjects.has(norm)
+    this.activeProjects.add(norm)
+    if (isNew) {
+      for (const sub of this.subscribers.values()) {
+        if (sub.enabled) this.evaluateSchedulesForSubscriber(sub)
+      }
+    }
   }
 
   isRunningViaAutomation(targetId: string, projectPath: string): boolean {
     return (this.activeAutomationRuns.get(pauseKey(targetId, projectPath)) ?? 0) > 0
+  }
+
+  isAnyRunningOnProject(projectPath: string): boolean {
+    const suffix = `\0${normalizePath(projectPath).toLowerCase()}`
+    for (const [k, count] of this.activeAutomationRuns.entries()) {
+      if (count > 0 && k.endsWith(suffix)) return true
+    }
+    return false
   }
 
   afterEdgesByTarget(): Map<string, string[]> {
@@ -267,7 +351,13 @@ export class AutomationEngine {
   emit(event: WikiDomainEvent): void {
     const normProject = normalizePath(event.projectPath)
     if (!normProject) return
+    const wasTracked = this.activeProjects.has(normProject)
     this.activeProjects.add(normProject)
+    if (!wasTracked) {
+      for (const sub of this.subscribers.values()) {
+        if (sub.enabled) this.evaluateSchedulesForSubscriber(sub)
+      }
+    }
 
     for (const subscriber of this.subscribers.values()) {
       if (!subscriber.enabled) continue
@@ -285,14 +375,16 @@ export class AutomationEngine {
       for (const spec of subscriber.subscriptions) {
         if (!spec.enabledByDefault) continue
         if (!matchesSubscription(spec, subscriber.targetId, subscriber.authorId, event)) continue
-        this.enqueueForSubscription(subscriber, spec, normProject, event)
+        const enriched = this.applyCumulativeThreshold(subscriber.targetId, spec, normProject, event)
+        if (!enriched) continue
+        this.enqueueForSubscription(subscriber, spec, normProject, enriched)
       }
     }
   }
 
   dispose(): void {
-    for (const timer of this.intervalTimers.values()) clearInterval(timer)
-    this.intervalTimers.clear()
+    for (const timer of this.scheduleTimers.values()) clearTimeout(timer)
+    this.scheduleTimers.clear()
     for (const bucket of this.buckets.values()) {
       if (bucket.timer) clearTimeout(bucket.timer)
     }
@@ -351,14 +443,15 @@ export class AutomationEngine {
 
     if (bucket.timer) clearTimeout(bucket.timer)
 
-    const now = Date.now()
+    const now = this.now()
     const earliestNext = bucket.lastRunAt > 0 ? bucket.lastRunAt + spec.minIntervalMs : 0
     const rateWait = Math.max(0, earliestNext - now)
     const waitMs = Math.max(spec.debounceMs, rateWait)
 
-    const triggerLabel = event.type === "activity.completed" && event.activity
-      ? `after:${event.activity}`
-      : `event:${event.type}`
+    const triggerLabel = event.triggerLabel
+      ?? (event.type === "activity.completed" && event.activity
+        ? `after:${event.activity}`
+        : `event:${event.type}`)
 
     bucket.timer = setTimeout(() => {
       bucket.timer = null
@@ -366,6 +459,57 @@ export class AutomationEngine {
         console.warn(`[automation] failed run for ${subscriber.targetId}:`, err)
       })
     }, waitMs)
+  }
+
+  private applyCumulativeThreshold(
+    targetId: string,
+    spec: PluginSubscriptionSpec,
+    projectPath: string,
+    event: WikiDomainEvent,
+  ): WikiDomainEvent | null {
+    const threshold = Math.max(1, spec.minCumulativeCount ?? 1)
+    if (event.type === "ingest.completed") {
+      const added = Math.max(
+        1,
+        typeof event.count === "number" && Number.isFinite(event.count) && event.count > 0
+          ? Math.floor(event.count)
+          : event.paths?.length ?? 1,
+      )
+      const updated = this.stateStore.update(targetId, projectPath, (prev) => ({
+        ...prev,
+        pendingIngestedItems: prev.pendingIngestedItems + added,
+      }))
+      if (threshold > 1 && updated.pendingIngestedItems < threshold) {
+        return null
+      }
+      return {
+        ...event,
+        triggerLabel:
+          threshold > 1
+            ? `ingest:${updated.pendingIngestedItems}-items`
+            : event.triggerLabel,
+      }
+    }
+
+    if (event.type === "pages.changed") {
+      const incoming = event.paths && event.paths.length > 0
+        ? event.paths
+        : [`__page_edit_${this.now()}`]
+      const updated = this.stateStore.update(targetId, projectPath, (prev) => ({
+        ...prev,
+        pendingChangedPages: Array.from(new Set([...prev.pendingChangedPages, ...incoming])),
+      }))
+      if (threshold > 1 && updated.pendingChangedPages.length < threshold) {
+        return null
+      }
+      const realPaths = updated.pendingChangedPages.filter((p) => !p.startsWith("__page_edit_"))
+      return {
+        ...event,
+        paths: realPaths.length > 0 ? realPaths : event.paths,
+      }
+    }
+
+    return event
   }
 
   private async flushBucket(
@@ -439,8 +583,15 @@ export class AutomationEngine {
 
     const activeKey = pauseKey(subscriber.targetId, projectPath)
     this.activeAutomationRuns.set(activeKey, (this.activeAutomationRuns.get(activeKey) ?? 0) + 1)
-    bucket.runningSignature = sig
-    bucket.lastRunAt = Date.now()
+    const runStartMs = this.now()
+    bucket.runningSignature = batchPaths.length > 0 ? sig : `${effectiveTrigger}@${runStartMs}`
+    bucket.lastRunAt = runStartMs
+    this.stateStore.update(subscriber.targetId, projectPath, (prev) => ({
+      ...prev,
+      lastRunAt: Math.max(prev.lastRunAt, runStartMs),
+      pendingIngestedItems: 0,
+      pendingChangedPages: [],
+    }))
     try {
       const outcome = await subscriber.execute({
         subscription: spec,
@@ -450,6 +601,11 @@ export class AutomationEngine {
         input: customInput,
         chainDepth,
       })
+      const finishedMs = this.now()
+      this.stateStore.update(subscriber.targetId, projectPath, (prev) => ({
+        ...prev,
+        lastRunAt: Math.max(prev.lastRunAt, finishedMs),
+      }))
       if (!outcome.stopped) {
         this.emit({
           type: "activity.completed",
@@ -459,7 +615,7 @@ export class AutomationEngine {
           paths: outcome.changedPaths ?? batchPaths,
           chainDepth: chainDepth + 1,
           visitedActivities: Array.from(new Set([...visited, subscriber.targetId])),
-          at: Date.now(),
+          at: finishedMs,
         })
         if (outcome.pagesChanged > 0) {
           this.emit({
@@ -468,7 +624,7 @@ export class AutomationEngine {
             paths: outcome.changedPaths ?? batchPaths,
             author: subscriber.authorId,
             chainDepth: chainDepth + 1,
-            at: Date.now(),
+            at: finishedMs,
           })
         }
       }
@@ -477,42 +633,133 @@ export class AutomationEngine {
       const rem = (this.activeAutomationRuns.get(activeKey) ?? 1) - 1
       if (rem <= 0) this.activeAutomationRuns.delete(activeKey)
       else this.activeAutomationRuns.set(activeKey, rem)
+      if (subscriber.enabled) {
+        this.evaluateSchedulesForSubscriber(subscriber)
+      }
     }
   }
 
-  private startTimersFor(subscriber: AutomationSubscriber): void {
-    for (const spec of subscriber.subscriptions) {
-      if (!spec.enabledByDefault || !spec.events.includes("timer.fired") || !spec.everySeconds) {
-        continue
-      }
-      const intervalMs = Math.max(5, spec.everySeconds) * 1_000
-      const tKey = `${subscriber.targetId}\0${spec.id}`
-      const handle = setInterval(() => {
-        for (const projectPath of this.activeProjects) {
-          const timerEvent: WikiDomainEvent = {
+  private resolveIntervalSpec(subscriber: AutomationSubscriber): {
+    spec: PluginSubscriptionSpec
+    interval: IntervalTriggerSpec
+  } | null {
+    const timerSub = subscriber.subscriptions.find(
+      (s) => s.enabledByDefault && s.events.includes("timer.fired"),
+    )
+    if (!timerSub) return null
+    if (subscriber.interval?.enabled) {
+      return { spec: timerSub, interval: subscriber.interval }
+    }
+    if (timerSub.everySeconds && timerSub.everySeconds > 0) {
+      return { spec: timerSub, interval: secondsToIntervalSpec(timerSub.everySeconds) }
+    }
+    return null
+  }
+
+  private resolveCalendarSub(subscriber: AutomationSubscriber): PluginSubscriptionSpec | null {
+    if (!subscriber.calendar?.enabled) return null
+    return (
+      subscriber.subscriptions.find(
+        (s) => s.enabledByDefault && s.events.includes("calendar.fired"),
+      ) ?? null
+    )
+  }
+
+  /**
+   * Evaluates persistent interval and calendar triggers across all active projects and schedules
+   * the next wake timer (capped to avoid 32-bit timeout overflow on multi-week or monthly schedules).
+   */
+  evaluateSchedulesForSubscriber(subscriber: AutomationSubscriber): void {
+    this.clearTimersFor(subscriber.targetId)
+    if (!subscriber.enabled || this.activeProjects.size === 0) return
+
+    const intervalPair = this.resolveIntervalSpec(subscriber)
+    const calendarSub = this.resolveCalendarSub(subscriber)
+    if (!intervalPair && !calendarSub) return
+
+    const nowMs = this.now()
+    let shortestDelayMs: number | null = null
+
+    const considerDelay = (delayMs: number | null) => {
+      if (delayMs === null || !Number.isFinite(delayMs)) return
+      const clamped = Math.max(50, delayMs)
+      shortestDelayMs = shortestDelayMs === null ? clamped : Math.min(shortestDelayMs, clamped)
+    }
+
+    for (const projectPath of this.activeProjects) {
+      const state = this.stateStore.get(subscriber.targetId, projectPath)
+
+      if (intervalPair) {
+        const due = computeIntervalDue(intervalPair.interval, state, nowMs)
+        if (due.dueNow) {
+          this.stateStore.update(subscriber.targetId, projectPath, (prev) => ({
+            ...prev,
+            lastRunAt: nowMs,
+          }))
+          const ev: WikiDomainEvent = {
             type: "timer.fired",
             projectPath,
             chainDepth: 0,
-            at: Date.now(),
+            triggerLabel: `interval:${intervalPair.interval.every}-${intervalPair.interval.unit}`,
+            at: nowMs,
           }
           if (this.isPaused(subscriber.targetId, projectPath)) {
-            this.recordPausedEvents(subscriber.targetId, projectPath, [timerEvent])
+            this.recordPausedEvents(subscriber.targetId, projectPath, [ev])
           } else {
-            this.enqueueForSubscription(subscriber, spec, projectPath, timerEvent)
+            this.enqueueForSubscription(subscriber, intervalPair.spec, projectPath, ev)
+          }
+          considerDelay(intervalDurationMs(intervalPair.interval))
+        } else {
+          considerDelay(due.nextDelayMs)
+        }
+      }
+
+      if (calendarSub && subscriber.calendar?.enabled) {
+        const currentState = this.stateStore.get(subscriber.targetId, projectPath)
+        const calDue = computeCalendarDue(subscriber.calendar, currentState, nowMs)
+        if (calDue.dueNow && calDue.slotMs !== null) {
+          const slotMs = calDue.slotMs
+          this.stateStore.update(subscriber.targetId, projectPath, (prev) => ({
+            ...prev,
+            lastCalendarSlotMs: Math.max(prev.lastCalendarSlotMs, slotMs),
+            lastRunAt: Math.max(prev.lastRunAt, nowMs),
+          }))
+          const ev: WikiDomainEvent = {
+            type: "calendar.fired",
+            projectPath,
+            chainDepth: 0,
+            triggerLabel: calDue.trigger ?? "calendar:scheduled",
+            at: nowMs,
+          }
+          if (this.isPaused(subscriber.targetId, projectPath)) {
+            this.recordPausedEvents(subscriber.targetId, projectPath, [ev])
+          } else {
+            this.enqueueForSubscription(subscriber, calendarSub, projectPath, ev)
           }
         }
-      }, intervalMs)
+        considerDelay(calDue.nextDelayMs)
+      }
+    }
+
+    if (shortestDelayMs !== null) {
+      const waitMs = Math.min(MAX_TIMEOUT_MS, shortestDelayMs)
+      const handle = setTimeout(() => {
+        this.scheduleTimers.delete(subscriber.targetId)
+        const latest = this.subscribers.get(subscriber.targetId)
+        if (latest?.enabled) {
+          this.evaluateSchedulesForSubscriber(latest)
+        }
+      }, waitMs)
       handle.unref?.()
-      this.intervalTimers.set(tKey, handle)
+      this.scheduleTimers.set(subscriber.targetId, handle)
     }
   }
 
   private clearTimersFor(targetId: string): void {
-    for (const [key, handle] of this.intervalTimers.entries()) {
-      if (key.startsWith(`${targetId}\0`)) {
-        clearInterval(handle)
-        this.intervalTimers.delete(key)
-      }
+    const existing = this.scheduleTimers.get(targetId)
+    if (existing) {
+      clearTimeout(existing)
+      this.scheduleTimers.delete(targetId)
     }
   }
 }

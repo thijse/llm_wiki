@@ -1,15 +1,16 @@
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import {
+  PluginConfigurationError,
   definePlugin,
+  readCommonConnectorConfig,
+  requireConfiguredFolder,
+  splitCsvList,
   startPluginWorker,
+  submitConnectorBatch,
   type PluginRunContext,
   type PluginSourceRecord,
 } from "@/plugin-sdk"
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-}
 
 async function walkFiles(rootDir: string, allowedExts: Set<string>): Promise<string[]> {
   const out: string[] = []
@@ -33,28 +34,18 @@ async function walkFiles(rootDir: string, allowedExts: Set<string>): Promise<str
 }
 
 async function importFolder(ctx: PluginRunContext) {
-  const sourceFolder = typeof ctx.config.sourceFolder === "string" ? ctx.config.sourceFolder.trim() : ""
-  if (!sourceFolder) {
-    throw new Error("Choose an external source folder in Settings -> Plugins first.")
-  }
+  const sourceFolder = requireConfiguredFolder(ctx, "Folder Source Importer")
   const stat = await fs.stat(sourceFolder).catch(() => null)
   if (!stat?.isDirectory()) {
-    throw new Error(`Source folder "${sourceFolder}" does not exist or is not a folder`)
+    throw new PluginConfigurationError(`Source folder "${sourceFolder}" does not exist or is not a folder.`)
   }
 
-  const extRaw = typeof ctx.config.extensions === "string" ? ctx.config.extensions : ".md, .txt"
+  const common = readCommonConnectorConfig(ctx)
   const exts = new Set(
-    extRaw
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
+    splitCsvList(ctx.config.extensions, ".md, .txt")
+      .map((s) => s.toLowerCase())
       .map((s) => (s.startsWith(".") ? s : `.${s}`)),
   )
-  const dataClass =
-    ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted"
-      ? ctx.config.dataClass
-      : "internal"
-  const confirmLargeDelete = ctx.config.confirmLargeDelete === true
 
   const files = await walkFiles(sourceFolder, exts)
   const records: PluginSourceRecord[] = []
@@ -78,38 +69,19 @@ async function importFolder(ctx: PluginRunContext) {
       date: dateMatch ? dateMatch[1] : undefined,
       relativePath: `folder-import/${relMd}`,
       content,
-      dataClass,
+      dataClass: common.dataClass,
     })
   }
 
-  if (ctx.dryRun) {
-    return {
-      summary: `Preview: found ${records.length} matching file(s) in folder`,
-      stats: { found: records.length },
-    }
-  }
-
-  const submitRes = await ctx.sources.submit({
+  return submitConnectorBatch(ctx, {
     records,
     checkpoint: `count:${records.length}`,
     listingMode: "full",
     completeListing: true,
-    confirmLargeDelete,
+    confirmLargeDelete: common.confirmLargeDelete,
+    itemLabel: "file",
+    extraStats: { found: records.length },
   })
-
-  const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []
-  const accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length
-  const unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length
-  const held = isRecord(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
-
-  return {
-    summary: `Imported ${accepted} new/changed, ${unchanged} unchanged${held > 0 ? `, ${held} deletion(s) held` : ""}`,
-    stats: { accepted, unchanged, held },
-    needsAttention:
-      held > 0
-        ? `Held back ${held} deletion(s) because more than 10% of files disappeared. Turn on "Confirm bulk deletions" in plugin settings to remove them.`
-        : undefined,
-  }
 }
 
 startPluginWorker(

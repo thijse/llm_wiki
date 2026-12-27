@@ -15,13 +15,6 @@
       "default": 1,
       "minimum": 1,
       "maximum": 50
-    },
-    "dataClass": {
-      "type": "string",
-      "title": "Data classification",
-      "description": "Classification tag attached to imported AI chat sources.",
-      "default": "internal",
-      "enum": ["public", "internal", "restricted"]
     }
   }
 }

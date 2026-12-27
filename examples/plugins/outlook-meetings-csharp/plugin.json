@@ -45,6 +45,7 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common", "cursor-window"],
     "schema": "schemas/config.json",
     "defaults": {
       "lookbackDays": 30,

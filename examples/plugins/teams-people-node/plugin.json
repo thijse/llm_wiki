@@ -3,7 +3,7 @@
   "id": "teams-people",
   "name": "Teams People Directory",
   "version": "0.1.0",
-  "description": "Imports people profiles from a Teams or Microsoft Graph export folder and maintains directory headers on person pages.",
+  "description": "Imports colleague profiles and photos from Microsoft Teams or a directory export folder, and maintains directory cards with photos at the top of person pages.",
   "protocolVersion": 1,
   "kinds": ["importer"],
   "tags": ["connector"],
@@ -14,6 +14,7 @@
   "capabilities": [
     "wiki.list",
     "wiki.read",
+    "wiki.writeMedia",
     "changes.submit",
     "sources.submit",
     "state.read",
@@ -23,22 +24,25 @@
     {
       "id": "run",
       "title": "Sync people directory",
-      "description": "Import directory profiles and update person pages.",
+      "description": "Import directory profiles, copy person photos, and update person pages.",
       "supportsCancel": true
     },
     {
       "id": "preview",
       "title": "Preview directory profiles",
-      "description": "Count directory profiles without writing files.",
+      "description": "Count directory profiles and photos without writing files.",
       "supportsCancel": true,
       "preview": true
     }
   ],
   "configuration": {
+    "presets": ["connector-common"],
     "schema": "schemas/config.json",
     "defaults": {
+      "sourceMode": "auto",
       "exportFolder": "",
       "updatePersonPages": true,
+      "createMissingPages": false,
       "dataClass": "internal"
     }
   }

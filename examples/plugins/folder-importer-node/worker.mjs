@@ -2248,11 +2248,21 @@ function abortError() {
 }
 //#endregion
 //#region src/rpc/params.ts
-function isRecord$1(value) {
+function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/**
+* Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+* before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+*/
+var PluginConfigurationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "PluginConfigurationError";
+	}
+};
 function definePlugin(definition) {
 	return definition;
 }
@@ -2269,7 +2279,7 @@ function startPluginWorker(definition) {
 		}
 	});
 	peer.handle("initialize", (params) => {
-		const p = isRecord$1(params) ? params : {};
+		const p = isRecord(params) ? params : {};
 		if (p.protocolVersion !== 1) throw new RpcError(RpcErrorCode.InvalidRequest, `Protocol version mismatch: host sent ${String(p.protocolVersion)}, SDK expects 1`);
 		boundPluginId = typeof p.pluginId === "string" ? p.pluginId : "";
 		boundProjectPath = typeof p.projectPath === "string" ? p.projectPath : "";
@@ -2279,11 +2289,11 @@ function startPluginWorker(definition) {
 		};
 	});
 	peer.handle("events.evaluate", async (params) => {
-		const p = isRecord$1(params) ? params : {};
+		const p = isRecord(params) ? params : {};
 		const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath;
 		const events = Array.isArray(p.events) ? p.events : [];
 		const paths = Array.isArray(p.paths) ? p.paths.filter((x) => typeof x === "string") : [];
-		const state = isRecord$1(p.state) ? p.state : {};
+		const state = isRecord(p.state) ? p.state : {};
 		if (!definition.evaluateEvents) return { action: "run" };
 		return await definition.evaluateEvents({
 			projectPath,
@@ -2293,7 +2303,7 @@ function startPluginWorker(definition) {
 		});
 	});
 	peer.handle("health.check", async (params) => {
-		const p = isRecord$1(params) ? params : {};
+		const p = isRecord(params) ? params : {};
 		const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath;
 		if (!definition.healthCheck) return { healthy: true };
 		return await definition.healthCheck(projectPath);
@@ -2305,23 +2315,23 @@ function startPluginWorker(definition) {
 		setTimeout(() => process.exit(0), 10);
 	});
 	peer.handle("run.start", (params) => {
-		const p = isRecord$1(params) ? params : {};
+		const p = isRecord(params) ? params : {};
 		const runId = typeof p.runId === "string" ? p.runId : "run";
 		const command = typeof p.command === "string" ? p.command : "run";
 		const handler = definition.commands[command];
 		if (!handler) throw new RpcError(RpcErrorCode.MethodNotFound, `Unknown plugin command "${command}"`);
 		const dryRun = p.dryRun === true;
 		const projectPath = typeof p.projectPath === "string" ? p.projectPath : boundProjectPath;
-		const config = isRecord$1(p.configuration) ? p.configuration : {};
+		const config = isRecord(p.configuration) ? p.configuration : {};
 		const prompts = {};
-		if (isRecord$1(p.prompts)) {
+		if (isRecord(p.prompts)) {
 			for (const [k, v] of Object.entries(p.prompts)) if (typeof v === "string") prompts[k] = v;
 		}
 		const credentials = {};
-		if (isRecord$1(p.credentials)) {
+		if (isRecord(p.credentials)) {
 			for (const [k, v] of Object.entries(p.credentials)) if (typeof v === "string") credentials[k] = v;
 		}
-		const input = isRecord$1(p.input) ? p.input : {};
+		const input = isRecord(p.input) ? p.input : {};
 		const ctx = {
 			runId,
 			pluginId: boundPluginId,
@@ -2356,12 +2366,12 @@ function startPluginWorker(definition) {
 			wiki: {
 				list: async () => {
 					const res = await peer.request("wiki.list", {}, { signal: cancelController.signal });
-					if (isRecord$1(res) && Array.isArray(res.paths)) return res.paths.filter((x) => typeof x === "string");
+					if (isRecord(res) && Array.isArray(res.paths)) return res.paths.filter((x) => typeof x === "string");
 					return [];
 				},
 				read: async (relPath) => {
 					const res = await peer.request("wiki.read", { path: relPath }, { signal: cancelController.signal });
-					if (!isRecord$1(res) || typeof res.content !== "string" || typeof res.version !== "string") throw new Error(`Invalid wiki.read reply for "${relPath}"`);
+					if (!isRecord(res) || typeof res.content !== "string" || typeof res.version !== "string") throw new Error(`Invalid wiki.read reply for "${relPath}"`);
 					return {
 						path: typeof res.path === "string" ? res.path : relPath,
 						content: res.content,
@@ -2379,11 +2389,24 @@ function startPluginWorker(definition) {
 					dateTo: opts?.dateTo
 				}, { signal: cancelController.signal }),
 				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
-				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+				writeMedia: async (relPath, base64) => {
+					const res = await peer.request("wiki.writeMedia", {
+						path: relPath,
+						base64
+					}, { signal: cancelController.signal });
+					if (!isRecord(res) || typeof res.path !== "string") throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`);
+					return {
+						path: res.path,
+						written: res.written === true,
+						unchanged: res.unchanged === true,
+						dryRun: res.dryRun === true
+					};
+				}
 			},
 			models: { generate: async (opts) => {
 				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
-				if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
+				if (!isRecord(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
 				return {
 					text: res.text,
 					role: typeof res.role === "string" ? res.role : opts.role ?? "light",
@@ -2396,7 +2419,7 @@ function startPluginWorker(definition) {
 					changes,
 					defaultMode
 				}, { signal: cancelController.signal });
-				if (isRecord$1(res) && Array.isArray(res.results)) return res.results.flatMap((r) => isRecord$1(r) && typeof r.path === "string" && typeof r.outcome === "string" ? [{
+				if (isRecord(res) && Array.isArray(res.results)) return res.results.flatMap((r) => isRecord(r) && typeof r.path === "string" && typeof r.outcome === "string" ? [{
 					path: r.path,
 					outcome: r.outcome,
 					reviewId: typeof r.reviewId === "string" ? r.reviewId : void 0,
@@ -2411,7 +2434,7 @@ function startPluginWorker(definition) {
 			state: {
 				read: async () => {
 					const res = await peer.request("state.read", {}, { signal: cancelController.signal });
-					return isRecord$1(res) && isRecord$1(res.state) ? res.state : {};
+					return isRecord(res) && isRecord(res.state) ? res.state : {};
 				},
 				write: async (nextState) => {
 					await peer.request("state.write", { state: nextState }, { signal: cancelController.signal });
@@ -2429,14 +2452,26 @@ function startPluginWorker(definition) {
 					stats: output?.stats,
 					needsAttention: output?.needsAttention
 				});
-			}).catch((err) => {
+			}).catch(async (err) => {
 				if (cancelController.signal.aborted) {
 					process.exit(0);
 					return;
 				}
 				const msg = err instanceof Error ? err.message : String(err);
-				process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
-				process.exit(1);
+				if (err instanceof PluginConfigurationError) {
+					await peer.request("run.finish", {
+						summary: "Waiting for setup",
+						needsAttention: msg
+					}).catch(() => void 0);
+					return;
+				}
+				await peer.request("run.finish", {
+					summary: "Run failed",
+					error: msg
+				}).catch(() => {
+					process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
+					process.exit(1);
+				});
 			});
 		});
 		return { accepted: true };
@@ -2446,11 +2481,101 @@ function startPluginWorker(definition) {
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
 }
+function readCommonConnectorConfig(ctx, folderKeys = [
+	"sourceFolder",
+	"exportFolder",
+	"reposRoot"
+]) {
+	const raw = ctx.config;
+	const dcRaw = raw.dataClass;
+	const dataClass = dcRaw === "public" || dcRaw === "restricted" ? dcRaw : "internal";
+	const lookbackDays = typeof raw.lookbackDays === "number" && Number.isFinite(raw.lookbackDays) ? Math.max(1, Math.min(3650, Math.floor(raw.lookbackDays))) : 30;
+	const confirmLargeDelete = raw.confirmLargeDelete === true;
+	const useAiTriage = raw.useAiTriage === true;
+	const roleRaw = raw.modelRole;
+	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	let sourceFolder = "";
+	for (const key of folderKeys) {
+		const candidate = raw[key];
+		if (typeof candidate === "string" && candidate.trim()) {
+			sourceFolder = candidate.trim();
+			break;
+		}
+	}
+	return {
+		dataClass,
+		lookbackDays,
+		confirmLargeDelete,
+		useAiTriage,
+		modelRole,
+		sourceFolder
+	};
+}
+function requireConfiguredFolder(ctx, pluginDisplayName, folderKeys = [
+	"sourceFolder",
+	"exportFolder",
+	"reposRoot"
+]) {
+	const { sourceFolder } = readCommonConnectorConfig(ctx, folderKeys);
+	if (!sourceFolder) throw new PluginConfigurationError(`Choose a folder in Settings, Activity, ${pluginDisplayName} first.`);
+	return sourceFolder;
+}
+function splitCsvList(value, fallback = "") {
+	return (typeof value === "string" ? value : fallback).split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+}
+function parseSourceSubmitCounts(submitRes) {
+	const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
+	return {
+		accepted: receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length,
+		unchanged: receipts.filter((r) => isRecord(r) && r.status === "unchanged").length,
+		held: isRecord(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
+	};
+}
+async function submitConnectorBatch(ctx, options) {
+	const itemCount = options.totalSourceItems ?? options.records.length;
+	const label = options.itemLabel ?? "item";
+	if (ctx.dryRun) return {
+		summary: `Preview: ${itemCount} ${label}(s) grouped into ${options.records.length} source file(s)`,
+		stats: {
+			itemsRead: itemCount,
+			sourceFiles: options.records.length,
+			...options.extraStats ?? {}
+		}
+	};
+	let accepted = 0;
+	let unchanged = 0;
+	let held = 0;
+	if (options.records.length > 0 || options.completeListing) {
+		const counts = parseSourceSubmitCounts(await ctx.sources.submit({
+			records: options.records,
+			checkpoint: options.checkpoint,
+			listingMode: options.listingMode ?? "cursor",
+			completeListing: options.completeListing === true,
+			confirmLargeDelete: options.confirmLargeDelete === true
+		}));
+		accepted = counts.accepted;
+		unchanged = counts.unchanged;
+		held = counts.held;
+	}
+	if (options.nextState) await ctx.state.write(options.nextState);
+	const heldSuffix = held > 0 ? `, ${held} deletion(s) held` : "";
+	return {
+		summary: itemCount === 0 && accepted === 0 && held === 0 ? `No new ${label}s since last sync` : `Synced ${itemCount} ${label}(s): ${accepted} new or updated, ${unchanged} unchanged${heldSuffix}`,
+		stats: {
+			itemsRead: itemCount,
+			accepted,
+			unchanged,
+			held,
+			sourcesAccepted: accepted,
+			sourcesUnchanged: unchanged,
+			...held > 0 ? { deletionsHeld: held } : {},
+			...options.extraStats ?? {}
+		},
+		needsAttention: held > 0 ? `Held back ${held} deletion(s) because more than 10% of sources disappeared at once. Turn on "Confirm bulk deletions" in plugin settings to remove them.` : void 0
+	};
+}
 //#endregion
 //#region examples/plugins/folder-importer-node/src/worker.ts
-function isRecord(v) {
-	return typeof v === "object" && v !== null && !Array.isArray(v);
-}
 async function walkFiles(rootDir, allowedExts) {
 	const out = [];
 	const visit = async (dir) => {
@@ -2469,14 +2594,10 @@ async function walkFiles(rootDir, allowedExts) {
 	return out.sort();
 }
 async function importFolder(ctx) {
-	const sourceFolder = typeof ctx.config.sourceFolder === "string" ? ctx.config.sourceFolder.trim() : "";
-	if (!sourceFolder) throw new Error("Choose an external source folder in Settings -> Plugins first.");
-	if (!(await fs.stat(sourceFolder).catch(() => null))?.isDirectory()) throw new Error(`Source folder "${sourceFolder}" does not exist or is not a folder`);
-	const extRaw = typeof ctx.config.extensions === "string" ? ctx.config.extensions : ".md, .txt";
-	const exts = new Set(extRaw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).map((s) => s.startsWith(".") ? s : `.${s}`));
-	const dataClass = ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted" ? ctx.config.dataClass : "internal";
-	const confirmLargeDelete = ctx.config.confirmLargeDelete === true;
-	const files = await walkFiles(sourceFolder, exts);
+	const sourceFolder = requireConfiguredFolder(ctx, "Folder Source Importer");
+	if (!(await fs.stat(sourceFolder).catch(() => null))?.isDirectory()) throw new PluginConfigurationError(`Source folder "${sourceFolder}" does not exist or is not a folder.`);
+	const common = readCommonConnectorConfig(ctx);
+	const files = await walkFiles(sourceFolder, new Set(splitCsvList(ctx.config.extensions, ".md, .txt").map((s) => s.toLowerCase()).map((s) => s.startsWith(".") ? s : `.${s}`)));
 	const records = [];
 	for (let i = 0; i < files.length; i += 1) {
 		if (ctx.signal.aborted) return;
@@ -2497,33 +2618,18 @@ async function importFolder(ctx) {
 			date: dateMatch ? dateMatch[1] : void 0,
 			relativePath: `folder-import/${relMd}`,
 			content,
-			dataClass
+			dataClass: common.dataClass
 		});
 	}
-	if (ctx.dryRun) return {
-		summary: `Preview: found ${records.length} matching file(s) in folder`,
-		stats: { found: records.length }
-	};
-	const submitRes = await ctx.sources.submit({
+	return submitConnectorBatch(ctx, {
 		records,
 		checkpoint: `count:${records.length}`,
 		listingMode: "full",
 		completeListing: true,
-		confirmLargeDelete
+		confirmLargeDelete: common.confirmLargeDelete,
+		itemLabel: "file",
+		extraStats: { found: records.length }
 	});
-	const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
-	const accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length;
-	const unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length;
-	const held = isRecord(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0;
-	return {
-		summary: `Imported ${accepted} new/changed, ${unchanged} unchanged${held > 0 ? `, ${held} deletion(s) held` : ""}`,
-		stats: {
-			accepted,
-			unchanged,
-			held
-		},
-		needsAttention: held > 0 ? `Held back ${held} deletion(s) because more than 10% of files disappeared. Turn on "Confirm bulk deletions" in plugin settings to remove them.` : void 0
-	};
 }
 startPluginWorker(definePlugin({
 	healthCheck: () => ({ healthy: true }),

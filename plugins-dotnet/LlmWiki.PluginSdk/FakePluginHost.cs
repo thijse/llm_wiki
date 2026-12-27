@@ -10,9 +10,13 @@ namespace LlmWiki.PluginSdk;
 public sealed class FakePluginHost
 {
     private readonly List<SourceBatchRequestDto> _submittedBatches = new();
+    private readonly Dictionary<string, string> _mediaBase64 = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _wikiPages = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, JsonElement> _state = new();
 
     public IReadOnlyList<SourceBatchRequestDto> SubmittedBatches => _submittedBatches;
+    public IReadOnlyDictionary<string, string> WrittenMediaBase64 => _mediaBase64;
+    public IDictionary<string, string> WikiPages => _wikiPages;
     public IReadOnlyDictionary<string, JsonElement> SavedState => _state;
 
     public async Task<JsonElement> RunPluginOnceAsync(
@@ -95,6 +99,33 @@ public sealed class FakePluginHost
                         .Select(r => new SourceReceiptDto(r.Id, r.RelativePath ?? r.Id, "accepted"))
                         .ToList();
                     await ReplyAsync(hostWriter, reqId, new SourceBatchResultDto(receipts, batch?.Checkpoint)).ConfigureAwait(false);
+                }
+                else if (method == "wiki.writeMedia" && hasId)
+                {
+                    var mediaPath = reqParams.GetProperty("path").GetString() ?? string.Empty;
+                    var b64 = reqParams.GetProperty("base64").GetString() ?? string.Empty;
+                    _mediaBase64[mediaPath] = b64;
+                    await ReplyAsync(hostWriter, reqId, new { path = mediaPath, written = true }).ConfigureAwait(false);
+                }
+                else if (method == "wiki.list" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { paths = _wikiPages.Keys.ToList() }).ConfigureAwait(false);
+                }
+                else if (method == "wiki.read" && hasId)
+                {
+                    var rel = reqParams.GetProperty("path").GetString() ?? string.Empty;
+                    var content = _wikiPages.TryGetValue(rel, out var c) ? c : string.Empty;
+                    await ReplyAsync(hostWriter, reqId, new WikiPageReadDto(rel, content, WikiTextHelpers.ContentVersionHex(content))).ConfigureAwait(false);
+                }
+                else if (method == "changes.submit" && hasId)
+                {
+                    var changes = reqParams.GetProperty("changes").Deserialize<List<ChangeSubmissionDto>>() ?? new();
+                    foreach (var ch in changes)
+                    {
+                        if (ch.Content is not null) _wikiPages[ch.Path] = ch.Content;
+                    }
+                    var res = changes.Select(c => new { path = c.Path, outcome = "written" }).ToList();
+                    await ReplyAsync(hostWriter, reqId, new { results = res }).ConfigureAwait(false);
                 }
                 else if (method == "run.finish" && hasId)
                 {

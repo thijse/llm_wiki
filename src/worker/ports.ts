@@ -95,9 +95,12 @@ export function createWorkerPorts(publish: Publish, reviews: WorkerReviews, appl
       fileSyncState(state) {
         publish("fileSync.state", state)
       },
-      async queueDrained(projectPath, signal) {
+      async queueDrained(projectPath, signal, completedCount) {
         if (signal.aborted) return
-        publish("ingest.drained", { projectPath })
+        publish("ingest.drained", {
+          projectPath,
+          ...(typeof completedCount === "number" ? { completedCount } : {}),
+        })
         await sweepResolvedReviews(projectPath, signal)
       },
       async scheduledImportScanned(projectPath, lastScan) {

@@ -206,6 +206,46 @@ AssertEqual(meetingsHost.SubmittedBatches[0].Records.Count, 3, "Recurring series
 AssertTrue(mFinish1.GetProperty("summary").GetString()!.Contains("Synced 4 meeting(s)", StringComparison.Ordinal), "Meetings summary");
 Console.WriteLine("ok  OutlookMeetingsPlugin recurring series, agenda, and short-meetings grouping");
 
+// 6. Verify OutlookPeoplePlugin writes contact photos via wiki.writeMedia, places profile card under # Heading,
+//    and PluginConfigurationException reports needsAttention cleanly without crashing.
+var samplePeople = new List<OutlookPersonRecord>
+{
+    new(
+        DisplayName: "Sara Lind",
+        Email: "sara@example.org",
+        JobTitle: "Principal Architect",
+        Department: "Platform",
+        OfficeLocation: "Building A",
+        ManagerName: "Elena Rostova",
+        DirectReports: new[] { "Jan Jansen" },
+        PhotoBytes: new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 },
+        PhotoExt: ".jpg")
+};
+
+var peoplePlugin = new OutlookPeoplePlugin(new FakePeopleReader(samplePeople));
+var peopleHost = new FakePluginHost();
+peopleHost.WikiPages["wiki/people/sara-lind.md"] = "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n\nLeads architecture reviews.\n";
+peopleHost.WikiPages["wiki/people/elena-rostova.md"] = "---\ntitle: Elena Rostova\n---\n\n# Elena Rostova\n";
+peopleHost.WikiPages["wiki/people/jan-jansen.md"] = "---\ntitle: Jan Jansen\n---\n\n# Jan Jansen\n";
+
+var pFinish = await peopleHost.RunPluginOnceAsync(peoplePlugin, "outlook-people", "C:/Wiki/Demo", new { updatePersonPages = true });
+AssertTrue(peopleHost.WrittenMediaBase64.ContainsKey("people/sara-lind.jpg"), "Photo written to wiki/media/people/sara-lind.jpg");
+var updatedSara = peopleHost.WikiPages["wiki/people/sara-lind.md"];
+var h1Idx = updatedSara.IndexOf("# Sara Lind", StringComparison.Ordinal);
+var cardIdx = updatedSara.IndexOf("<!-- outlook-people:profile:start -->", StringComparison.Ordinal);
+var notesIdx = updatedSara.IndexOf("Leads architecture reviews.", StringComparison.Ordinal);
+AssertTrue(h1Idx >= 0 && cardIdx > h1Idx && notesIdx > cardIdx, "Profile card and photo placed right beneath # Heading");
+AssertTrue(updatedSara.Contains("![Photo of Sara Lind](../media/people/sara-lind.jpg)", StringComparison.Ordinal), "Markdown photo link");
+AssertTrue(updatedSara.Contains("reports to [[people/elena-rostova|Elena Rostova]]", StringComparison.Ordinal), "Manager wiki link");
+AssertTrue(updatedSara.Contains("team: [[people/jan-jansen|Jan Jansen]]", StringComparison.Ordinal), "Direct report wiki link");
+AssertTrue(pFinish.GetProperty("summary").GetString()!.Contains("1 photo(s) saved", StringComparison.Ordinal), "Photo count in summary");
+
+var unconfiguredHost = new FakePluginHost();
+var cfgFinish = await unconfiguredHost.RunPluginOnceAsync(new UnconfiguredMailPlugin(), "outlook-mail", "C:/Wiki/Demo", new { });
+AssertEqual(cfgFinish.GetProperty("summary").GetString(), "Waiting for setup", "PluginConfigurationException finishes cleanly");
+AssertTrue(cfgFinish.GetProperty("needsAttention").GetString()!.Contains("Classic Outlook is not running", StringComparison.Ordinal), "needsAttention reported");
+Console.WriteLine("ok  OutlookPeoplePlugin photos, header profile cards, and clean setup guidance");
+
 return 0;
 
 sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceReader
@@ -227,4 +267,24 @@ sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalen
         DateTimeOffset sinceUtc,
         CancellationToken cancellationToken) =>
         all.Where(m => m.StartUtc > sinceUtc).ToList();
+}
+
+sealed class FakePeopleReader(IReadOnlyList<OutlookPersonRecord> all) : IPeopleDirectoryReader
+{
+    public HealthStatus CheckHealth() => new(true);
+
+    public IReadOnlyList<OutlookPersonRecord> ResolvePeople(
+        IReadOnlyList<string> queries,
+        string? photoFolder,
+        CancellationToken cancellationToken) =>
+        all.Where(p => queries.Any(q => q.Equals(p.DisplayName, StringComparison.OrdinalIgnoreCase))).ToList();
+}
+
+sealed class UnconfiguredMailPlugin : ILlmWikiPlugin
+{
+    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
+        Task.FromResult(new HealthStatus(false, "Classic Outlook is not running"));
+
+    public Task<PluginRunResult> ExecuteAsync(PluginRunContext context, CancellationToken cancellationToken) =>
+        throw new PluginConfigurationException("Classic Outlook is not running. Start Classic Outlook on Windows, then run this connector again.");
 }

@@ -70,7 +70,11 @@ export function runWorker(io: WorkerIo): RpcPeer {
   })
   peer.onNotification("settings.update", (params) => {
     // Trusted: the snapshot comes from the app window's own stores, relayed by the Rust core.
-    worker.setSettings(recordParam(params, "settings") as WorkflowSettings)
+    const nextSettings = recordParam(params, "settings") as WorkflowSettings
+    worker.setSettings(nextSettings)
+    if (nextSettings.project?.path) {
+      automation.notifyProjectOpened(nextSettings.project.path).catch(() => undefined)
+    }
   })
   peer.handle("activity.list", () => worker.activityItems())
   registerIngestService(peer, publish)
@@ -91,9 +95,13 @@ export function runWorker(io: WorkerIo): RpcPeer {
   onDomainTopic = (topic, payload) => {
     if (topic === "ingest.drained" && isRecord(payload) && typeof payload.projectPath === "string") {
       const now = Date.now()
+      const completedCount = typeof payload.completedCount === "number" && payload.completedCount > 0
+        ? payload.completedCount
+        : 1
       automation.engine.emit({
         type: "ingest.completed",
         projectPath: payload.projectPath,
+        count: completedCount,
         author: "ingest",
         chainDepth: 0,
         at: now,
@@ -107,6 +115,51 @@ export function runWorker(io: WorkerIo): RpcPeer {
         chainDepth: 0,
         at: now,
       })
+      return
+    }
+    if (topic === "review.resolved" && isRecord(payload) && typeof payload.projectPath === "string") {
+      automation.engine.emit({
+        type: "review.resolved",
+        projectPath: payload.projectPath,
+        author: "user",
+        chainDepth: 0,
+        at: Date.now(),
+      })
+      return
+    }
+    if (topic === "files.changed" && isRecord(payload) && typeof payload.projectPath === "string") {
+      const changedPaths = Array.isArray(payload.paths)
+        ? payload.paths.filter((x): x is string => typeof x === "string")
+        : []
+      if (changedPaths.length > 0) {
+        const rawSources = changedPaths.filter((p) =>
+          p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase().startsWith("raw/sources/"),
+        )
+        if (rawSources.length > 0) {
+          automation.engine.emit({
+            type: "source.accepted",
+            projectPath: payload.projectPath,
+            paths: rawSources,
+            count: rawSources.length,
+            chainDepth: 0,
+            at: Date.now(),
+          })
+        }
+        const wikiPages = changedPaths.filter((p) => {
+          const norm = p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase()
+          return norm.startsWith("wiki/") && norm.endsWith(".md")
+        })
+        if (wikiPages.length > 0 && !automation.engine.isAnyRunningOnProject(payload.projectPath)) {
+          automation.engine.emit({
+            type: "pages.changed",
+            projectPath: payload.projectPath,
+            paths: wikiPages,
+            count: wikiPages.length,
+            chainDepth: 0,
+            at: Date.now(),
+          })
+        }
+      }
       return
     }
     if (topic === "runs.changed" && isRecord(payload) && isRecord(payload.run)) {
@@ -133,6 +186,8 @@ export function runWorker(io: WorkerIo): RpcPeer {
         if (oldest) completedRunIds.delete(oldest)
       }
       if (!automation.engine.isRunningViaAutomation(activity, projectPath)) {
+        const now = Date.now()
+        automation.engine.recordExternalRun(activity, projectPath, now)
         automation.engine.emit({
           type: "activity.completed",
           projectPath,
@@ -141,7 +196,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
           runId,
           visitedActivities: [activity],
           chainDepth: 0,
-          at: Date.now(),
+          at: now,
         })
       }
     }
@@ -149,6 +204,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   peer.handle("shutdown", async () => {
     try {
       automation.engine.dispose()
+      await automation.flushState()
       await pauseQueue()
       await runLedger.flush()
     } finally {

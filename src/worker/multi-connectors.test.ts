@@ -65,9 +65,14 @@ vi.mock("@/commands/fs", () => ({
     return walk(dir)
   },
   readFile: async (filePath: string) => fs.readFile(filePath, "utf8"),
+  readFileBase64: async (filePath: string) => (await fs.readFile(filePath)).toString("base64"),
   writeFile: async (filePath: string, content: string) => {
     await fs.mkdir(path.dirname(filePath), { recursive: true })
     await fs.writeFile(filePath, content, "utf8")
+  },
+  writeFileBase64: async (filePath: string, base64: string) => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.writeFile(filePath, Buffer.from(base64, "base64"))
   },
   writeFileAtomic: async (filePath: string, content: string) => {
     await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -112,7 +117,11 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
       "utf8",
     )
 
-    await fs.mkdir(teamsExportDir, { recursive: true })
+    await fs.mkdir(path.join(teamsExportDir, "photos"), { recursive: true })
+    await fs.writeFile(
+      path.join(teamsExportDir, "photos/sara-lind.jpg"),
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+    )
     await fs.writeFile(
       path.join(teamsExportDir, "people.json"),
       JSON.stringify([
@@ -122,6 +131,7 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
           mail: "sara@example.org",
           jobTitle: "Principal Architect",
           department: "Systems",
+          managerEmail: "jan@example.org",
         },
         {
           id: "u2",
@@ -309,16 +319,28 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
       automation.setTrigger("plugin:teams-people", { afterActivities: ["plugin:teams-chats"] }),
     ).rejects.toThrow(/loop/i)
 
-    // Run teams-people manually -> updates Sara Lind's person page AND emits activity.completed -> triggers teams-chats!
+    // Run teams-people manually -> copies Sara Lind's photo, places header card right beneath # Sara Lind,
+    // AND emits activity.completed -> triggers teams-chats!
     const peopleRes = await runner.run({
       pluginId: "teams-people",
       projectPath: projectDir,
       trigger: "manual",
     })
     expect(peopleRes.state).toBe("done")
+    expect(peopleRes.stats?.photosWritten).toBe(1)
+    const copiedPhoto = await fs.readFile(path.join(projectDir, "wiki/media/people/sara-lind.jpg"))
+    expect(copiedPhoto.equals(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]))).toBe(true)
+
     const saraContent = await fs.readFile(path.join(projectDir, "wiki/people/sara-lind.md"), "utf8")
-    expect(saraContent).toContain("<!-- teams-people:profile:start -->")
+    const h1Idx = saraContent.indexOf("# Sara Lind")
+    const cardIdx = saraContent.indexOf("<!-- teams-people:profile:start -->")
+    const bodyIdx = saraContent.indexOf("Platform architect.")
+    expect(h1Idx).toBeGreaterThanOrEqual(0)
+    expect(cardIdx).toBeGreaterThan(h1Idx)
+    expect(bodyIdx).toBeGreaterThan(cardIdx)
+    expect(saraContent).toContain("![Photo of Sara Lind](../media/people/sara-lind.jpg)")
     expect(saraContent).toContain("Principal Architect")
+    expect(saraContent).toContain("reports to Jan Jansen")
 
     automation.engine.emit({
       type: "activity.completed",
@@ -356,4 +378,133 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
 
     automation.engine.dispose()
   }, 20_000)
+
+  it("reports clean setup guidance instead of crashing when connectors run unconfigured, and syncs live via msteams-mcp stdio", async () => {
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+
+    // 1. Unconfigured export-folder mode in teams-chats, folder-importer, and ai-chats-importer:
+    //    finishes cleanly via run.finish(needsAttention) instead of "exited without calling run.finish (code 1)".
+    await registry.saveSettings({
+      pluginId: "teams-chats",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceMode: "export-folder", exportFolder: "" },
+    })
+    const unconfTeams = await runner.run({
+      pluginId: "teams-chats",
+      projectPath: projectDir,
+      trigger: "manual",
+    })
+    expect(unconfTeams.state).toBe("done")
+    expect(unconfTeams.summary).toBe("Waiting for setup")
+    expect(unconfTeams.needsAttention).toMatch(/Teams export folder/i)
+
+    const unconfFolder = await runner.run({
+      pluginId: "folder-importer",
+      projectPath: projectDir,
+      trigger: "manual",
+    })
+    expect(unconfFolder.state).toBe("done")
+    expect(unconfFolder.needsAttention).toMatch(/Folder Source Importer/i)
+
+    const unconfAi = await runner.run({
+      pluginId: "ai-chats-importer",
+      projectPath: projectDir,
+      trigger: "manual",
+    })
+    expect(unconfAi.state).toBe("done")
+    expect(unconfAi.needsAttention).toMatch(/AI Chat Exports Connector/i)
+
+    // 2. Live read-only msteams-mcp stdio mode (with empty exportFolder!):
+    const fakeMcpScript = path.join(tempRoot, "fake-msteams-mcp.mjs")
+    const photoBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64")
+    await fs.writeFile(
+      fakeMcpScript,
+      `
+import readline from "node:readline"
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
+const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n")
+rl.on("line", (line) => {
+  if (!line.trim()) return
+  const msg = JSON.parse(line)
+  if (typeof msg.id !== "number") return
+  if (msg.method === "initialize") {
+    reply(msg.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fake-teams", version: "1.0" } })
+  } else if (msg.method === "tools/list") {
+    reply(msg.id, {
+      tools: [
+        { name: "teams_status" },
+        { name: "teams_list_chats" },
+        { name: "teams_get_chat_messages" },
+        { name: "teams_list_people" },
+        { name: "teams_get_user_photo" },
+      ],
+    })
+  } else if (msg.method === "tools/call") {
+    const tool = msg.params?.name
+    if (tool === "teams_status") {
+      reply(msg.id, { content: [{ type: "text", text: JSON.stringify({ authenticated: true, user: { displayName: "Jan Jansen" } }) }] })
+    } else if (tool === "teams_list_people") {
+      reply(msg.id, { content: [{ type: "text", text: JSON.stringify([{ id: "u-sara", displayName: "Sara Lind", mail: "sara@example.org", jobTitle: "Chief Architect" }]) }] })
+    } else if (tool === "teams_get_user_photo") {
+      reply(msg.id, { content: [{ type: "image", mimeType: "image/png", data: ${JSON.stringify(photoBase64)} }] })
+    } else if (tool === "teams_list_chats") {
+      reply(msg.id, { content: [{ type: "text", text: JSON.stringify([{ id: "live-chat-1", chatType: "oneOnOne", participants: ["Sara Lind", "Jan Jansen"] }]) }] })
+    } else if (tool === "teams_get_chat_messages") {
+      const nowIso = new Date().toISOString()
+      reply(msg.id, {
+        content: [{
+          type: "text",
+          text: JSON.stringify([
+            { id: "lm1", senderName: "Sara Lind", createdDateTime: nowIso, body: "Live MCP sync works!" },
+            { id: "lm2", senderName: "Jan Jansen", createdDateTime: nowIso, body: "Awesome, photos and chats both came through." },
+            { id: "lm3", senderName: "Sara Lind", createdDateTime: nowIso, body: "Ready for review." },
+          ]),
+        }],
+      })
+    }
+  }
+})
+`,
+      "utf8",
+    )
+
+    await registry.saveSettings({
+      pluginId: "teams-people",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceMode: "msteams-mcp", exportFolder: "", updatePersonPages: true },
+    })
+    await registry.saveSettings({
+      pluginId: "teams-chats",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceMode: "msteams-mcp", exportFolder: "", digestMaxMessages: 2 },
+    })
+
+    const mcpPeopleRes = await runner.run({
+      pluginId: "teams-people",
+      projectPath: projectDir,
+      input: { mcpServerScript: fakeMcpScript },
+      trigger: "manual",
+    })
+    expect(mcpPeopleRes.state).toBe("done")
+    expect(mcpPeopleRes.stats?.photosWritten).toBe(1)
+    const mcpPhotoExists = await fs
+      .stat(path.join(projectDir, "wiki/media/people/sara-lind.png"))
+      .then(() => true)
+      .catch(() => false)
+    expect(mcpPhotoExists).toBe(true)
+
+    const mcpChatsRes = await runner.run({
+      pluginId: "teams-chats",
+      projectPath: projectDir,
+      input: { mcpServerScript: fakeMcpScript },
+      trigger: "manual",
+    })
+    expect(mcpChatsRes.state).toBe("done")
+    expect(mcpChatsRes.stats?.sourcesAccepted).toBeGreaterThanOrEqual(1)
+  }, 25_000)
 })

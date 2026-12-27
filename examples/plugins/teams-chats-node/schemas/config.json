@@ -1,17 +1,24 @@
 {
   "type": "object",
   "properties": {
+    "sourceMode": {
+      "type": "string",
+      "title": "Connection mode",
+      "description": "Auto uses the export folder when set, or connects to live Microsoft Teams via msteams-mcp.",
+      "enum": ["auto", "msteams-mcp", "export-folder"],
+      "default": "auto"
+    },
     "exportFolder": {
       "type": "string",
       "format": "path",
       "title": "Teams export folder",
-      "description": "Folder containing chats.json or *.chat.json files.",
+      "description": "Optional folder containing chats.json or *.chat.json files.",
       "default": ""
     },
     "selfName": {
       "type": "string",
       "title": "Your display name",
-      "description": "Used to name 1:1 chats after the other participant.",
+      "description": "Used to name 1:1 chats after the other participant. Auto-detected when using msteams-mcp.",
       "default": ""
     },
     "digestMaxMessages": {
@@ -21,13 +28,6 @@
       "default": 2,
       "minimum": 0,
       "maximum": 20
-    },
-    "dataClass": {
-      "type": "string",
-      "title": "Data classification",
-      "description": "Classification tag attached to imported chat sources.",
-      "default": "internal",
-      "enum": ["public", "internal", "restricted"]
     }
   }
 }

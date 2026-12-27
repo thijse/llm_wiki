@@ -66,7 +66,8 @@ public sealed class OutlookComCalendarReader : ICalendarSourceReader
         CancellationToken ct)
     {
         var outlook = TryGetActiveOutlookOnWindows()
-                      ?? throw new InvalidOperationException("Classic Outlook is not running");
+                      ?? throw new PluginConfigurationException(
+                          "Classic Outlook is not running. Start Classic Outlook on Windows, then run this connector again.");
         object? ns = null;
         object? folder = null;
         object? items = null;

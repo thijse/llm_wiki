@@ -3,7 +3,7 @@
   "id": "teams-chats",
   "name": "Teams Chats Connector",
   "version": "0.1.0",
-  "description": "Imports 1:1, group, and meeting chats from a Teams export folder into weekly source files and weekly digests.",
+  "description": "Imports 1:1, group, and meeting chats from live Microsoft Teams (via msteams-mcp) or a Teams export folder into weekly source files and weekly digests.",
   "protocolVersion": 1,
   "kinds": ["importer"],
   "tags": ["connector"],
@@ -21,7 +21,7 @@
     {
       "id": "run",
       "title": "Sync Teams chats",
-      "description": "Import weekly chat transcripts and digests from the export folder.",
+      "description": "Import weekly chat transcripts and digests from Microsoft Teams or the export folder.",
       "supportsCancel": true
     },
     {
@@ -42,9 +42,12 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common", "cursor-window"],
     "schema": "schemas/config.json",
     "defaults": {
+      "sourceMode": "auto",
       "exportFolder": "",
+      "lookbackDays": 30,
       "selfName": "",
       "digestMaxMessages": 2,
       "dataClass": "internal"

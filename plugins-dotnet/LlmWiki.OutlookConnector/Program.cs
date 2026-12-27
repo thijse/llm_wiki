@@ -1,14 +1,28 @@
 using LlmWiki.OutlookConnector;
 using LlmWiki.PluginSdk;
 
-var isMeetings = args.Any(a => string.Equals(a, "--mode=meetings", StringComparison.OrdinalIgnoreCase)) ||
-                 (args.Length >= 2 &&
-                  string.Equals(args[0], "--mode", StringComparison.OrdinalIgnoreCase) &&
-                  string.Equals(args[1], "meetings", StringComparison.OrdinalIgnoreCase));
+static string ReadMode(string[] cliArgs)
+{
+    for (var i = 0; i < cliArgs.Length; i++)
+    {
+        if (cliArgs[i].StartsWith("--mode=", StringComparison.OrdinalIgnoreCase))
+        {
+            return cliArgs[i]["--mode=".Length..].Trim().ToLowerInvariant();
+        }
+        if (string.Equals(cliArgs[i], "--mode", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+        {
+            return cliArgs[i + 1].Trim().ToLowerInvariant();
+        }
+    }
+    return "mail";
+}
 
-ILlmWikiPlugin plugin = isMeetings
-    ? new OutlookMeetingsPlugin()
-    : new OutlookConnectorPlugin();
+ILlmWikiPlugin plugin = ReadMode(args) switch
+{
+    "meetings" => new OutlookMeetingsPlugin(),
+    "people" => new OutlookPeoplePlugin(),
+    _ => new OutlookConnectorPlugin()
+};
 
 var host = new PluginWorkerHost(plugin);
 return await host.RunAsync();

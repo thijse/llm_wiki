@@ -40,15 +40,18 @@ if (process.platform === "win32") {
   const csproj = path.join(root, "plugins-dotnet", "LlmWiki.OutlookConnector", "LlmWiki.OutlookConnector.csproj")
   const mailBin = path.join(root, "examples", "plugins", "outlook-mail-csharp", "bin")
   const meetingsBin = path.join(root, "examples", "plugins", "outlook-meetings-csharp", "bin")
+  const peopleBin = path.join(root, "examples", "plugins", "outlook-people-csharp", "bin")
   try {
     execFileSync(
       "dotnet",
       ["publish", csproj, "-c", "Release", "-o", mailBin, "-p:PublishReadyToRun=false", "--nologo", "-v", "quiet"],
       { stdio: "inherit", windowsHide: true },
     )
-    await fs.rm(meetingsBin, { recursive: true, force: true })
-    await fs.cp(mailBin, meetingsBin, { recursive: true })
-    console.log("built C# Outlook Mail and Outlook Meetings connectors")
+    for (const destBin of [meetingsBin, peopleBin]) {
+      await fs.rm(destBin, { recursive: true, force: true })
+      await fs.cp(mailBin, destBin, { recursive: true })
+    }
+    console.log("built C# Outlook Mail, Meetings, and People connectors")
   } catch (err) {
     console.warn("[build:plugins] skipping C# plugin publish (dotnet unavailable or failed):", err instanceof Error ? err.message : String(err))
   }

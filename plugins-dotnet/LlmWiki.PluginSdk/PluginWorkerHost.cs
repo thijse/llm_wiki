@@ -217,11 +217,43 @@ public sealed class PluginWorkerHost
             {
                 // Cooperative stop acknowledged.
             }
+            catch (PluginConfigurationException cfgEx)
+            {
+                try
+                {
+                    await SendRequestAsync(
+                        "run.finish",
+                        new
+                        {
+                            summary = "Waiting for setup",
+                            needsAttention = cfgEx.Message
+                        },
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _error.WriteLine($"[{_boundPluginId}] setup needed: {cfgEx.Message}");
+                }
+            }
             catch (Exception ex)
             {
-                _error.WriteLine($"[{_boundPluginId}] error: {ex.Message}");
-                Environment.ExitCode = 1;
-                _shutdownTcs.TrySetResult();
+                try
+                {
+                    await SendRequestAsync(
+                        "run.finish",
+                        new
+                        {
+                            summary = "Run failed",
+                            error = ex.Message
+                        },
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _error.WriteLine($"[{_boundPluginId}] error: {ex.Message}");
+                    Environment.ExitCode = 1;
+                    _shutdownTcs.TrySetResult();
+                }
             }
         });
     }

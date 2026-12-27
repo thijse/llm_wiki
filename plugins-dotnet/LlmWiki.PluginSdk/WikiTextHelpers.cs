@@ -66,4 +66,59 @@ public static partial class WikiTextHelpers
         var trimmed = existingContent.TrimEnd();
         return string.IsNullOrEmpty(trimmed) ? $"{block}\n" : $"{trimmed}\n\n{block}\n";
     }
+
+    [GeneratedRegex(@"^#\s+[^\n]+", RegexOptions.Multiline)]
+    private static partial Regex FirstH1Regex();
+
+    public static string UpsertHeaderOwnedSection(
+        string? existingContent,
+        string pluginId,
+        string sectionName,
+        string sectionBody,
+        string? newPageFrontmatterAndHeading = null)
+    {
+        var startMarker = $"<!-- {pluginId}:{sectionName}:start -->";
+        var endMarker = $"<!-- {pluginId}:{sectionName}:end -->";
+        var block = $"{startMarker}\n{(sectionBody ?? string.Empty).Trim()}\n{endMarker}";
+
+        if (string.IsNullOrEmpty(existingContent))
+        {
+            var header = (newPageFrontmatterAndHeading ?? string.Empty).Trim();
+            return string.IsNullOrEmpty(header) ? $"{block}\n" : $"{header}\n\n{block}\n";
+        }
+
+        var normalized = existingContent.Replace("\r\n", "\n");
+        var startIdx = normalized.IndexOf(startMarker, StringComparison.Ordinal);
+        var endIdx = normalized.IndexOf(endMarker, StringComparison.Ordinal);
+        if (startIdx != -1 && endIdx > startIdx)
+        {
+            normalized = string.Concat(
+                normalized.AsSpan(0, startIdx),
+                normalized.AsSpan(endIdx + endMarker.Length));
+            while (normalized.Contains("\n\n\n", StringComparison.Ordinal))
+            {
+                normalized = normalized.Replace("\n\n\n", "\n\n", StringComparison.Ordinal);
+            }
+            normalized = normalized.TrimEnd() + "\n";
+        }
+
+        var fmEnd = 0;
+        if (normalized.StartsWith("---\n", StringComparison.Ordinal))
+        {
+            var closeIdx = normalized.IndexOf("\n---\n", 4, StringComparison.Ordinal);
+            if (closeIdx != -1) fmEnd = closeIdx + 5;
+        }
+
+        var afterFm = normalized[fmEnd..];
+        var h1Match = FirstH1Regex().Match(afterFm);
+        var splitAt = h1Match.Success ? fmEnd + h1Match.Index + h1Match.Length : fmEnd;
+
+        var prefix = normalized[..splitAt].TrimEnd('\n');
+        var suffix = normalized[splitAt..].TrimStart('\n');
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return string.IsNullOrEmpty(suffix) ? $"{block}\n" : $"{block}\n\n{suffix}";
+        }
+        return string.IsNullOrEmpty(suffix) ? $"{prefix}\n\n{block}\n" : $"{prefix}\n\n{block}\n\n{suffix}";
+    }
 }

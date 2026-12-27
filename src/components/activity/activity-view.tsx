@@ -48,13 +48,16 @@ import {
 } from "@/lib/ingest-queue-client"
 import { requestSettingsSection } from "@/lib/settings-nav"
 import {
+  getAutomationRuntimeStates,
   getAutomationTriggers,
   listInstalledPlugins,
   runInstalledPlugin,
   subscribePluginChanges,
+  type ActivityTriggerConfig,
+  type ActivityTriggerRuntimeState,
 } from "@/lib/plugin-client"
 import { inferPluginTags, type InstalledPluginSummary } from "@/lib/plugins/manifest"
-import type { ActivityTriggerConfig } from "@/worker/plugin-registry"
+import { describeTriggerParts } from "@/lib/plugins/trigger-schedule"
 import { workerRestart } from "@/commands/worker"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
@@ -307,6 +310,7 @@ export function ActivityView() {
   const [queue, setQueue] = useState(() => getQueueSummary())
   const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
   const [triggers, setTriggers] = useState<Record<string, ActivityTriggerConfig>>({})
+  const [runtimeStates, setRuntimeStates] = useState<Record<string, ActivityTriggerRuntimeState>>({})
   const workerStatus = useWorkerStatusStore((s) => s.status)
   const workerDownSince = useWorkerStatusStore((s) => s.downSince)
   const warning = workerWarning(workerStatus, workerDownSince)
@@ -321,6 +325,7 @@ export function ActivityView() {
     if (!workerStatus?.enabled || workerStatus.state !== "ready") {
       setPlugins([])
       setTriggers({})
+      setRuntimeStates({})
       return
     }
     const refresh = () => {
@@ -330,10 +335,15 @@ export function ActivityView() {
       getAutomationTriggers()
         .then((map) => setTriggers(map))
         .catch(() => undefined)
+      if (project?.path) {
+        getAutomationRuntimeStates(project.path)
+          .then((map) => setRuntimeStates(map))
+          .catch(() => undefined)
+      }
     }
     refresh()
     return subscribePluginChanges(refresh)
-  }, [workerStatus?.enabled, workerStatus?.state, workerStatus?.generation])
+  }, [workerStatus?.enabled, workerStatus?.state, workerStatus?.generation, project?.path, runs.length])
 
   if (!project) return <ActivityPageContent runs={runs} />
 
@@ -351,19 +361,22 @@ export function ActivityView() {
   }
   const triggerNotesFor = (targetId: string): string[] => {
     const tr = triggers[targetId]
-    if (!tr) return []
-    const out: string[] = []
-    if (tr.everyMinutes && tr.everyMinutes > 0) {
-      out.push(t("activityPage.timerOn", { minutes: tr.everyMinutes }))
-    }
-    if (tr.afterActivities && tr.afterActivities.length > 0) {
-      out.push(
-        t("activityPage.runsAfter", {
-          names: tr.afterActivities.map(activityDisplayName).join(", "),
+    const parts = describeTriggerParts(tr, activityDisplayName)
+    const state = runtimeStates[targetId]
+    if (
+      tr?.afterIngest?.enabled &&
+      tr.afterIngest.minNewItems > 1 &&
+      state &&
+      state.pendingIngestedItems > 0
+    ) {
+      parts.push(
+        t("settings.sections.activity.pendingIngestState", {
+          current: state.pendingIngestedItems,
+          target: tr.afterIngest.minNewItems,
         }),
       )
     }
-    return out
+    return parts
   }
   const runLint = () => {
     import("@/lib/lint-run")

@@ -62,7 +62,7 @@ export interface WorkspacePort {
   /** The file watcher's status for the open project changed. */
   fileSyncState(state: FileSyncState): void
   /** The ingest queue of `projectPath` became empty after processing work. */
-  queueDrained(projectPath: string, signal: AbortSignal): Promise<void>
+  queueDrained(projectPath: string, signal: AbortSignal, completedCount?: number): Promise<void>
   /** The watched folder of `projectPath` was scanned; the settings keep the time (only the window writes settings). */
   scheduledImportScanned(projectPath: string, lastScan: number): Promise<void>
 }

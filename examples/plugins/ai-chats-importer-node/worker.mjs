@@ -2264,6 +2264,16 @@ async function contentVersionHex(content) {
 	for (let i = 0; i < view.length; i += 1) hex += view[i].toString(16).padStart(2, "0");
 	return hex;
 }
+/**
+* Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+* before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+*/
+var PluginConfigurationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "PluginConfigurationError";
+	}
+};
 function definePlugin(definition) {
 	return definition;
 }
@@ -2390,7 +2400,20 @@ function startPluginWorker(definition) {
 					dateTo: opts?.dateTo
 				}, { signal: cancelController.signal }),
 				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
-				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+				writeMedia: async (relPath, base64) => {
+					const res = await peer.request("wiki.writeMedia", {
+						path: relPath,
+						base64
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string") throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`);
+					return {
+						path: res.path,
+						written: res.written === true,
+						unchanged: res.unchanged === true,
+						dryRun: res.dryRun === true
+					};
+				}
 			},
 			models: { generate: async (opts) => {
 				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
@@ -2440,14 +2463,26 @@ function startPluginWorker(definition) {
 					stats: output?.stats,
 					needsAttention: output?.needsAttention
 				});
-			}).catch((err) => {
+			}).catch(async (err) => {
 				if (cancelController.signal.aborted) {
 					process.exit(0);
 					return;
 				}
 				const msg = err instanceof Error ? err.message : String(err);
-				process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
-				process.exit(1);
+				if (err instanceof PluginConfigurationError) {
+					await peer.request("run.finish", {
+						summary: "Waiting for setup",
+						needsAttention: msg
+					}).catch(() => void 0);
+					return;
+				}
+				await peer.request("run.finish", {
+					summary: "Run failed",
+					error: msg
+				}).catch(() => {
+					process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
+					process.exit(1);
+				});
 			});
 		});
 		return { accepted: true };
@@ -2456,6 +2491,87 @@ function startPluginWorker(definition) {
 	process.stdin.setEncoding("utf8");
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
+}
+function readCommonConnectorConfig(ctx, folderKeys = [
+	"sourceFolder",
+	"exportFolder",
+	"reposRoot"
+]) {
+	const raw = ctx.config;
+	const dcRaw = raw.dataClass;
+	const dataClass = dcRaw === "public" || dcRaw === "restricted" ? dcRaw : "internal";
+	const lookbackDays = typeof raw.lookbackDays === "number" && Number.isFinite(raw.lookbackDays) ? Math.max(1, Math.min(3650, Math.floor(raw.lookbackDays))) : 30;
+	const confirmLargeDelete = raw.confirmLargeDelete === true;
+	const useAiTriage = raw.useAiTriage === true;
+	const roleRaw = raw.modelRole;
+	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	let sourceFolder = "";
+	for (const key of folderKeys) {
+		const candidate = raw[key];
+		if (typeof candidate === "string" && candidate.trim()) {
+			sourceFolder = candidate.trim();
+			break;
+		}
+	}
+	return {
+		dataClass,
+		lookbackDays,
+		confirmLargeDelete,
+		useAiTriage,
+		modelRole,
+		sourceFolder
+	};
+}
+function parseSourceSubmitCounts(submitRes) {
+	const receipts = isRecord$1(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
+	return {
+		accepted: receipts.filter((r) => isRecord$1(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length,
+		unchanged: receipts.filter((r) => isRecord$1(r) && r.status === "unchanged").length,
+		held: isRecord$1(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
+	};
+}
+async function submitConnectorBatch(ctx, options) {
+	const itemCount = options.totalSourceItems ?? options.records.length;
+	const label = options.itemLabel ?? "item";
+	if (ctx.dryRun) return {
+		summary: `Preview: ${itemCount} ${label}(s) grouped into ${options.records.length} source file(s)`,
+		stats: {
+			itemsRead: itemCount,
+			sourceFiles: options.records.length,
+			...options.extraStats ?? {}
+		}
+	};
+	let accepted = 0;
+	let unchanged = 0;
+	let held = 0;
+	if (options.records.length > 0 || options.completeListing) {
+		const counts = parseSourceSubmitCounts(await ctx.sources.submit({
+			records: options.records,
+			checkpoint: options.checkpoint,
+			listingMode: options.listingMode ?? "cursor",
+			completeListing: options.completeListing === true,
+			confirmLargeDelete: options.confirmLargeDelete === true
+		}));
+		accepted = counts.accepted;
+		unchanged = counts.unchanged;
+		held = counts.held;
+	}
+	if (options.nextState) await ctx.state.write(options.nextState);
+	const heldSuffix = held > 0 ? `, ${held} deletion(s) held` : "";
+	return {
+		summary: itemCount === 0 && accepted === 0 && held === 0 ? `No new ${label}s since last sync` : `Synced ${itemCount} ${label}(s): ${accepted} new or updated, ${unchanged} unchanged${heldSuffix}`,
+		stats: {
+			itemsRead: itemCount,
+			accepted,
+			unchanged,
+			held,
+			sourcesAccepted: accepted,
+			sourcesUnchanged: unchanged,
+			...held > 0 ? { deletionsHeld: held } : {},
+			...options.extraStats ?? {}
+		},
+		needsAttention: held > 0 ? `Held back ${held} deletion(s) because more than 10% of sources disappeared at once. Turn on "Confirm bulk deletions" in plugin settings to remove them.` : void 0
+	};
 }
 //#endregion
 //#region examples/plugins/ai-chats-importer-node/src/worker.ts
@@ -2521,9 +2637,10 @@ function parseConversationsJson(raw) {
 	return out;
 }
 async function syncAiChats(ctx) {
-	const exportFolder = typeof ctx.config.exportFolder === "string" ? ctx.config.exportFolder.trim() : "";
+	const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"]);
+	const exportFolder = common.sourceFolder;
 	const fixtureConversations = Array.isArray(ctx.input.fixtureConversations) ? ctx.input.fixtureConversations : null;
-	if (!exportFolder && !fixtureConversations) throw new Error("Choose an AI chat export folder in Settings -> Activity -> AI Chat Exports Connector first.");
+	if (!exportFolder && !fixtureConversations) throw new PluginConfigurationError("Choose an AI chat export folder in Settings, Activity, AI Chat Exports Connector first.");
 	let conversations = [];
 	if (fixtureConversations) conversations = parseConversationsJson(fixtureConversations);
 	else {
@@ -2537,12 +2654,7 @@ async function syncAiChats(ctx) {
 		}
 	}
 	const minTurns = typeof ctx.config.minTurns === "number" ? Math.max(1, Math.floor(ctx.config.minTurns)) : 1;
-	const dataClass = ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted" ? ctx.config.dataClass : "internal";
 	const kept = conversations.filter((c) => c.turns.filter((t) => t.role === "user").length >= minTurns);
-	if (ctx.dryRun) return {
-		summary: `Preview: ${kept.length} AI conversation(s) ready to import`,
-		stats: { conversations: kept.length }
-	};
 	const records = [];
 	for (const conv of kept) {
 		const hash = (await contentVersionHex(conv.id)).slice(0, 6);
@@ -2555,7 +2667,7 @@ async function syncAiChats(ctx) {
 			`title: "${conv.title.replace(/"/g, "\\\"")}"`,
 			`date: ${conv.dateOnly}`,
 			`questions: ${userCount}`,
-			`data_class: ${dataClass}`,
+			`data_class: ${common.dataClass}`,
 			"tags: [ai-chat]",
 			"---",
 			"",
@@ -2568,35 +2680,22 @@ async function syncAiChats(ctx) {
 			title: conv.title,
 			date: conv.dateOnly,
 			relativePath: `ai-chats/ai-chat-${conv.dateOnly}-${slug}-${hash}.md`,
-			dataClass,
+			dataClass: common.dataClass,
 			tags: ["ai-chat"],
 			content: `${lines.join("\n").trimEnd()}\n`
 		});
 	}
-	let accepted = 0;
-	let unchanged = 0;
-	if (records.length > 0) {
-		const submitRes = await ctx.sources.submit({
-			records,
-			checkpoint: `ai-chats:${records.length}`,
-			listingMode: "cursor"
-		});
-		const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
-		accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length;
-		unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length;
-	}
-	await ctx.state.write({
-		lastImported: records.length,
-		syncedAt: (/* @__PURE__ */ new Date()).toISOString()
-	});
-	return {
-		summary: records.length === 0 ? "No matching AI chat exports found" : `Imported ${records.length} conversation(s): ${accepted} new/updated, ${unchanged} unchanged`,
-		stats: {
-			conversations: records.length,
-			sourcesAccepted: accepted,
-			sourcesUnchanged: unchanged
+	return submitConnectorBatch(ctx, {
+		records,
+		checkpoint: `ai-chats:${records.length}`,
+		listingMode: "cursor",
+		itemLabel: "conversation",
+		extraStats: { conversations: records.length },
+		nextState: {
+			lastImported: records.length,
+			syncedAt: (/* @__PURE__ */ new Date()).toISOString()
 		}
-	};
+	});
 }
 startPluginWorker(definePlugin({
 	healthCheck: () => ({ healthy: true }),

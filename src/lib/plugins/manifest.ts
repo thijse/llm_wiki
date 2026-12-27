@@ -74,12 +74,14 @@ export type ActivityCategoryTag =
   | "maintenance"
 
 export type WikiDomainEventType =
+  | "app.startup"
   | "source.accepted"
   | "ingest.completed"
   | "pages.changed"
   | "pages.searchable"
   | "review.resolved"
   | "timer.fired"
+  | "calendar.fired"
   | "activity.completed"
 
 export interface PluginSubscriptionSpec {
@@ -89,6 +91,7 @@ export interface PluginSubscriptionSpec {
   pathPrefixes: string[]
   ignoreAuthors: string[]
   afterActivities?: string[]
+  minCumulativeCount?: number
   debounceMs: number
   minIntervalMs: number
   everySeconds?: number
@@ -101,6 +104,13 @@ export interface PluginPanelSpec {
   title: string
   entry: string
 }
+
+export type PluginSettingsPresetId =
+  | "connector-common"
+  | "cursor-window"
+  | "folder-source"
+  | "full-sync-safety"
+  | "ai-triage"
 
 export interface PluginManifest {
   manifestVersion: 1
@@ -118,6 +128,7 @@ export interface PluginManifest {
   resources: string[]
   healthCheck: boolean
   configuration?: {
+    presets?: PluginSettingsPresetId[]
     schema?: string
     uiSchema?: string
     defaults: Record<string, unknown>
@@ -152,6 +163,183 @@ const ALLOWED_FORMATS: readonly PluginFieldFormat[] = [
   "schedule",
   "model-role",
 ]
+
+const ALLOWED_SETTINGS_PRESETS: readonly PluginSettingsPresetId[] = [
+  "connector-common",
+  "cursor-window",
+  "folder-source",
+  "full-sync-safety",
+  "ai-triage",
+]
+
+const PRESET_DEFINITIONS: Record<
+  PluginSettingsPresetId,
+  { groupTitle: string; properties: Record<string, PluginConfigProperty> }
+> = {
+  "folder-source": {
+    groupTitle: "Source",
+    properties: {
+      sourceFolder: {
+        type: "string",
+        format: "path",
+        title: "Source folder",
+        description: "Local folder to read files from.",
+        default: "",
+      },
+    },
+  },
+  "cursor-window": {
+    groupTitle: "Sync window",
+    properties: {
+      lookbackDays: {
+        type: "integer",
+        title: "Initial lookback (days)",
+        description: "How many days back to read on the first run when no checkpoint exists yet.",
+        default: 30,
+        minimum: 1,
+        maximum: 3650,
+      },
+    },
+  },
+  "ai-triage": {
+    groupTitle: "AI filtering",
+    properties: {
+      useAiTriage: {
+        type: "boolean",
+        title: "Filter items with AI",
+        description: "Use a configured language model to skip noise items before importing.",
+        default: false,
+      },
+      modelRole: {
+        type: "string",
+        format: "model-role",
+        title: "AI model role",
+        description: "Which model tier to use when AI filtering is turned on.",
+        default: "light",
+      },
+    },
+  },
+  "full-sync-safety": {
+    groupTitle: "Privacy and safety",
+    properties: {
+      confirmLargeDelete: {
+        type: "boolean",
+        title: "Confirm bulk deletions",
+        description: "Allow removing sources when more than 10% of previously imported items disappear at once.",
+        default: false,
+      },
+    },
+  },
+  "connector-common": {
+    groupTitle: "Privacy and safety",
+    properties: {
+      dataClass: {
+        type: "string",
+        title: "Data classification",
+        description: "Sensitivity label attached to imported sources for model routing rules.",
+        default: "internal",
+        enum: ["public", "internal", "restricted"],
+      },
+    },
+  },
+}
+
+function parseSettingsPresets(raw: unknown): PluginSettingsPresetId[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) {
+    throw new Error('Manifest "configuration.presets" must be an array of preset names')
+  }
+  const out: PluginSettingsPresetId[] = []
+  for (const item of raw) {
+    if (typeof item !== "string" || !ALLOWED_SETTINGS_PRESETS.some((p) => p === item)) {
+      throw new Error(`Unknown configuration preset "${String(item)}"`)
+    }
+    const preset = item as PluginSettingsPresetId
+    if (!out.includes(preset)) out.push(preset)
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function mergeConfigWithPresets(
+  presets: readonly PluginSettingsPresetId[] | undefined,
+  customSchema: PluginConfigSchema | null,
+  customUiSchema: PluginUiSchema | null,
+): { configSchema: PluginConfigSchema | null; uiSchema: PluginUiSchema | null } {
+  if (!presets || presets.length === 0) {
+    return { configSchema: customSchema, uiSchema: customUiSchema }
+  }
+
+  const presetProps: Record<string, PluginConfigProperty> = {}
+  const presetGroupOrder: string[] = []
+  const presetGroupFields = new Map<string, string[]>()
+
+  for (const presetId of presets) {
+    const def = PRESET_DEFINITIONS[presetId]
+    if (!presetGroupOrder.includes(def.groupTitle)) {
+      presetGroupOrder.push(def.groupTitle)
+    }
+    const groupList = presetGroupFields.get(def.groupTitle) ?? []
+    for (const [key, prop] of Object.entries(def.properties)) {
+      presetProps[key] = { ...prop }
+      if (!groupList.includes(key)) groupList.push(key)
+    }
+    presetGroupFields.set(def.groupTitle, groupList)
+  }
+
+  const customProps = customSchema?.properties ?? {}
+  const mergedProps: Record<string, PluginConfigProperty> = {}
+
+  // Put custom plugin-specific fields first, overriding any preset field with the same key.
+  for (const [key, prop] of Object.entries(customProps)) {
+    mergedProps[key] = presetProps[key] ? { ...presetProps[key], ...prop } : { ...prop }
+  }
+  for (const [key, prop] of Object.entries(presetProps)) {
+    if (!Object.prototype.hasOwnProperty.call(mergedProps, key)) {
+      mergedProps[key] = { ...prop }
+    }
+  }
+
+  const configSchema: PluginConfigSchema = {
+    type: "object",
+    properties: mergedProps,
+    required: customSchema?.required ? [...customSchema.required] : [],
+  }
+
+  if (customUiSchema && customUiSchema.groups.length > 0) {
+    return { configSchema, uiSchema: customUiSchema }
+  }
+
+  const CANONICAL_GROUP_ORDER = [
+    "Source",
+    "Sync window",
+    "AI filtering",
+    "Privacy and safety",
+  ]
+  const orderedPresetTitles = [
+    ...CANONICAL_GROUP_ORDER.filter((t) => presetGroupOrder.includes(t)),
+    ...presetGroupOrder.filter((t) => !CANONICAL_GROUP_ORDER.includes(t)),
+  ]
+
+  const customOnlyKeys = Object.keys(customProps).filter(
+    (k) => !Object.prototype.hasOwnProperty.call(presetProps, k),
+  )
+  const groups: PluginUiGroup[] = []
+  if (customOnlyKeys.length > 0) {
+    groups.push({ title: "Connector options", fields: customOnlyKeys })
+  }
+  for (const title of orderedPresetTitles) {
+    const fields = (presetGroupFields.get(title) ?? []).filter((f) =>
+      Object.prototype.hasOwnProperty.call(mergedProps, f),
+    )
+    if (fields.length > 0) {
+      groups.push({ title, fields })
+    }
+  }
+  return {
+    configSchema,
+    uiSchema: groups.length > 0 ? { groups } : null,
+  }
+}
 
 export const KNOWN_PROMPT_PLACEHOLDERS = [
   "project",
@@ -309,12 +497,14 @@ function stringList(raw: unknown, field: string): string[] {
 }
 
 const ALLOWED_DOMAIN_EVENTS: readonly WikiDomainEventType[] = [
+  "app.startup",
   "source.accepted",
   "ingest.completed",
   "pages.changed",
   "pages.searchable",
   "review.resolved",
   "timer.fired",
+  "calendar.fired",
   "activity.completed",
 ]
 
@@ -381,6 +571,9 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
       : timerObj && typeof timerObj.everySeconds === "number"
         ? timerObj.everySeconds
         : undefined
+    const minCumulativeCount = typeof item.minCumulativeCount === "number" && item.minCumulativeCount > 1
+      ? Math.floor(item.minCumulativeCount)
+      : undefined
     const useDecisionStep = item.useDecisionStep === true || item.handler === "events.evaluate"
     return {
       id,
@@ -389,6 +582,7 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
       pathPrefixes: stringList(item.pathPrefixes, `subscriptions[${idx}].pathPrefixes`),
       ignoreAuthors: stringList(item.ignoreAuthors, `subscriptions[${idx}].ignoreAuthors`),
       afterActivities: afterActivities.length > 0 ? afterActivities : undefined,
+      minCumulativeCount,
       debounceMs,
       minIntervalMs,
       everySeconds,
@@ -482,6 +676,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
 
   let configuration: PluginManifest["configuration"]
   if (isRecord(raw.configuration)) {
+    const presets = parseSettingsPresets(raw.configuration.presets)
     const schema = typeof raw.configuration.schema === "string"
       ? assertSafePackageRelPath(raw.configuration.schema, "configuration.schema")
       : undefined
@@ -491,7 +686,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
     const defaults = isRecord(raw.configuration.defaults)
       ? { ...raw.configuration.defaults }
       : {}
-    configuration = { schema, uiSchema, defaults }
+    configuration = { presets, schema, uiSchema, defaults }
   }
 
   const schemaAddendum = typeof raw.schemaAddendum === "string" && raw.schemaAddendum.trim()

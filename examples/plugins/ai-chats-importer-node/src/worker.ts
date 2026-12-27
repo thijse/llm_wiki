@@ -1,10 +1,13 @@
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import {
+  PluginConfigurationError,
   contentVersionHex,
   definePlugin,
+  readCommonConnectorConfig,
   slugify,
   startPluginWorker,
+  submitConnectorBatch,
   type PluginRunContext,
   type PluginSourceRecord,
 } from "@/plugin-sdk"
@@ -106,10 +109,13 @@ function parseConversationsJson(raw: unknown): ParsedAiConversation[] {
 }
 
 async function syncAiChats(ctx: PluginRunContext) {
-  const exportFolder = typeof ctx.config.exportFolder === "string" ? ctx.config.exportFolder.trim() : ""
+  const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"])
+  const exportFolder = common.sourceFolder
   const fixtureConversations = Array.isArray(ctx.input.fixtureConversations) ? ctx.input.fixtureConversations : null
   if (!exportFolder && !fixtureConversations) {
-    throw new Error("Choose an AI chat export folder in Settings -> Activity -> AI Chat Exports Connector first.")
+    throw new PluginConfigurationError(
+      "Choose an AI chat export folder in Settings, Activity, AI Chat Exports Connector first.",
+    )
   }
 
   let conversations: ParsedAiConversation[] = []
@@ -127,18 +133,7 @@ async function syncAiChats(ctx: PluginRunContext) {
   }
 
   const minTurns = typeof ctx.config.minTurns === "number" ? Math.max(1, Math.floor(ctx.config.minTurns)) : 1
-  const dataClass =
-    ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted"
-      ? ctx.config.dataClass
-      : "internal"
-
   const kept = conversations.filter((c) => c.turns.filter((t) => t.role === "user").length >= minTurns)
-  if (ctx.dryRun) {
-    return {
-      summary: `Preview: ${kept.length} AI conversation(s) ready to import`,
-      stats: { conversations: kept.length },
-    }
-  }
 
   const records: PluginSourceRecord[] = []
   for (const conv of kept) {
@@ -152,7 +147,7 @@ async function syncAiChats(ctx: PluginRunContext) {
       `title: "${conv.title.replace(/"/g, '\\"')}"`,
       `date: ${conv.dateOnly}`,
       `questions: ${userCount}`,
-      `data_class: ${dataClass}`,
+      `data_class: ${common.dataClass}`,
       "tags: [ai-chat]",
       "---",
       "",
@@ -167,40 +162,23 @@ async function syncAiChats(ctx: PluginRunContext) {
       title: conv.title,
       date: conv.dateOnly,
       relativePath: `ai-chats/ai-chat-${conv.dateOnly}-${slug}-${hash}.md`,
-      dataClass,
+      dataClass: common.dataClass,
       tags: ["ai-chat"],
       content: `${lines.join("\n").trimEnd()}\n`,
     })
   }
 
-  let accepted = 0
-  let unchanged = 0
-  if (records.length > 0) {
-    const submitRes = await ctx.sources.submit({
-      records,
-      checkpoint: `ai-chats:${records.length}`,
-      listingMode: "cursor",
-    })
-    const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : []
-    accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length
-    unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length
-  }
-
-  await ctx.state.write({
-    lastImported: records.length,
-    syncedAt: new Date().toISOString(),
-  })
-
-  return {
-    summary: records.length === 0
-      ? "No matching AI chat exports found"
-      : `Imported ${records.length} conversation(s): ${accepted} new/updated, ${unchanged} unchanged`,
-    stats: {
-      conversations: records.length,
-      sourcesAccepted: accepted,
-      sourcesUnchanged: unchanged,
+  return submitConnectorBatch(ctx, {
+    records,
+    checkpoint: `ai-chats:${records.length}`,
+    listingMode: "cursor",
+    itemLabel: "conversation",
+    extraStats: { conversations: records.length },
+    nextState: {
+      lastImported: records.length,
+      syncedAt: new Date().toISOString(),
     },
-  }
+  })
 }
 
 startPluginWorker(

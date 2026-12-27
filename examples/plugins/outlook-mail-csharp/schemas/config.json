@@ -4,16 +4,8 @@
     "folders": {
       "type": "string",
       "title": "Outlook folders",
-      "description": "Comma-separated folder names to scan (for example Inbox, Sent Items).",
+      "description": "Comma-separated folder names to scan, such as Inbox, Sent Items.",
       "default": "Inbox, Sent Items"
-    },
-    "lookbackDays": {
-      "type": "integer",
-      "title": "Initial lookback (days)",
-      "description": "How far back to read on the first sync before a checkpoint exists.",
-      "default": 30,
-      "minimum": 1,
-      "maximum": 3650
     },
     "skipSenderPatterns": {
       "type": "string",
@@ -26,19 +18,7 @@
       "title": "Weekly digest subject patterns",
       "description": "Comma-separated subject substrings grouped into one weekly digest file.",
       "default": "newsletter, digest, notification"
-    },
-    "useAiTriage": {
-      "type": "boolean",
-      "title": "Filter noise with light AI model",
-      "description": "Ask the configured light AI model whether borderline emails should be skipped.",
-      "default": false
-    },
-    "dataClass": {
-      "type": "string",
-      "title": "Data classification",
-      "enum": ["public", "internal", "restricted"],
-      "default": "internal"
     }
   },
-  "required": ["folders", "lookbackDays"]
+  "required": ["folders"]
 }

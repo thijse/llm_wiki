@@ -23,77 +23,32 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         PluginRunContext context,
         CancellationToken cancellationToken)
     {
-        var lookbackDays = Math.Clamp(context.GetConfigInt("lookbackDays", 30), 1, 3650);
-        var skipSubjects = SplitCsv(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
+        var common = context.GetCommonConnectorConfig();
+        var skipSubjects = PluginRunContext.SplitCsvList(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
         var includeDeclined = context.GetConfigBool("includeDeclined", false);
-        var dataClass = context.GetConfigString("dataClass", "internal");
 
-        var state = await context.ReadStateAsync(cancellationToken).ConfigureAwait(false);
-        var sinceUtc = DateTimeOffset.UtcNow.AddDays(-lookbackDays);
-        if (state.ValueKind == JsonValueKind.Object &&
-            state.TryGetProperty("lastStartUtc", out var lastProp) &&
-            lastProp.ValueKind == JsonValueKind.String &&
-            DateTimeOffset.TryParse(lastProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedCursor))
-        {
-            sinceUtc = parsedCursor;
-        }
+        var sinceUtc = await context.ReadCursorUtcAsync("lastStartUtc", common.LookbackDays, cancellationToken)
+            .ConfigureAwait(false);
 
         context.ReportProgress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
         var meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
                        ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
 
-        var rules = new CalendarFilterRules(skipSubjects, includeDeclined, dataClass);
+        var rules = new CalendarFilterRules(skipSubjects, includeDeclined, common.DataClass);
         var records = CalendarGrouping.BuildSourceRecords(meetings, rules);
 
-        if (context.DryRun)
-        {
-            return new PluginRunResult(
-                Summary: $"Preview: {meetings.Count} meeting(s) grouped into {records.Count} source file(s)",
-                Stats: new Dictionary<string, double>
-                {
-                    ["meetingsRead"] = meetings.Count,
-                    ["sourceFiles"] = records.Count
-                });
-        }
-
-        var nextCursorUtc = meetings.Count > 0
-            ? meetings.Max(m => m.StartUtc)
-            : sinceUtc;
+        var nextCursorUtc = meetings.Count > 0 ? meetings.Max(m => m.StartUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
-        var accepted = 0;
-        var unchanged = 0;
-        if (records.Count > 0)
-        {
-            context.ReportProgress($"Submitting {records.Count} meeting source record(s)", 1, 1);
-            var batchResult = await context.SubmitSourcesAsync(
-                new SourceBatchRequestDto(
-                    Records: records,
-                    Checkpoint: checkpointIso,
-                    ListingMode: "cursor"),
-                cancellationToken).ConfigureAwait(false);
-
-            accepted = batchResult.Receipts.Count(r => r.Status is "accepted" or "waiting-for-project");
-            unchanged = batchResult.Receipts.Count(r => r.Status == "unchanged");
-        }
-
-        if (meetings.Count > 0)
-        {
-            await context.WriteStateAsync(
-                new { lastStartUtc = checkpointIso },
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return new PluginRunResult(
-            Summary: meetings.Count == 0
-                ? "No new Outlook meetings since last sync"
-                : $"Synced {meetings.Count} meeting(s): {accepted} new/updated source(s), {unchanged} unchanged",
-            Stats: new Dictionary<string, double>
-            {
-                ["meetingsRead"] = meetings.Count,
-                ["sourcesAccepted"] = accepted,
-                ["sourcesUnchanged"] = unchanged
-            });
+        return await context.SubmitConnectorBatchAsync(
+            records: records,
+            checkpoint: checkpointIso,
+            itemLabel: "meeting",
+            emptyLabel: "Outlook meeting",
+            totalSourceItems: meetings.Count,
+            listingMode: "cursor",
+            nextState: meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
+            ct: cancellationToken).ConfigureAwait(false);
     }
 
     private static IReadOnlyList<CalendarMeetingItem>? ExtractFixtureMeetingsIfProvided(
@@ -114,7 +69,4 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
 
         return items.Where(m => m.StartUtc > sinceUtc).ToList();
     }
-
-    private static IReadOnlyList<string> SplitCsv(string raw) =>
-        raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

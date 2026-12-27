@@ -46,6 +46,7 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common", "cursor-window", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "folders": "Inbox, Sent Items",
@@ -53,6 +54,7 @@
       "skipSenderPatterns": "noreply@, no-reply@, notifications@",
       "digestSubjectPatterns": "newsletter, digest, notification",
       "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal"
     }
   },

@@ -1,30 +1,11 @@
 {
   "type": "object",
   "properties": {
-    "sourceFolder": {
-      "type": "string",
-      "format": "path",
-      "title": "External source folder",
-      "description": "Folder outside the wiki whose Markdown and text files should be imported.",
-      "default": ""
-    },
     "extensions": {
       "type": "string",
       "title": "Allowed extensions",
       "description": "Comma-separated file extensions to import.",
       "default": ".md, .txt"
-    },
-    "dataClass": {
-      "type": "string",
-      "title": "Data classification",
-      "enum": ["public", "internal", "restricted"],
-      "default": "internal"
-    },
-    "confirmLargeDelete": {
-      "type": "boolean",
-      "title": "Confirm bulk deletions (>10%)",
-      "description": "Allow removing missing sources when more than 10% of imported files disappeared.",
-      "default": false
     }
   },
   "required": ["extensions"]

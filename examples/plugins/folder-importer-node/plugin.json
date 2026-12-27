@@ -36,6 +36,7 @@
     }
   ],
   "configuration": {
+    "presets": ["connector-common", "folder-source", "full-sync-safety"],
     "schema": "schemas/config.json",
     "defaults": {
       "sourceFolder": "",

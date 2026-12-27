@@ -1,6 +1,13 @@
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
-import { contentVersionHex, slugify, type PluginSourceRecord } from "@/plugin-sdk"
+import {
+  contentVersionHex,
+  slugify,
+  upsertHeaderOwnedSection,
+  type PluginChange,
+  type PluginRunContext,
+  type PluginSourceRecord,
+} from "@/plugin-sdk"
 
 export interface TeamsPersonProfile {
   id: string
@@ -9,6 +16,11 @@ export interface TeamsPersonProfile {
   jobTitle?: string
   department?: string
   officeLocation?: string
+  managerEmail?: string
+  managerName?: string
+  photoPath?: string
+  photoBytesBase64?: string
+  photoExt?: string
 }
 
 export interface TeamsChatMessage {
@@ -84,8 +96,11 @@ export function isoWeekKey(isoDateStr: string): { weekKey: string; monthKey: str
   return { weekKey, monthKey, dateOnly }
 }
 
+const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"] as const
+
 export async function readTeamsPeopleFromFolder(exportFolder: string): Promise<TeamsPersonProfile[]> {
-  const candidates = ["people.json", "users.json", "directory.json"]
+  const candidates = ["profiles.json", "people.json", "users.json", "directory.json"]
+  let profiles: TeamsPersonProfile[] = []
   for (const fileName of candidates) {
     const full = path.join(exportFolder, fileName)
     const text = await fs.readFile(full, "utf8").catch(() => null)
@@ -95,10 +110,77 @@ export async function readTeamsPeopleFromFolder(exportFolder: string): Promise<T
       ? parsed
       : isRecord(parsed) && Array.isArray(parsed.value)
         ? parsed.value
-        : []
-    return parseTeamsPeopleArray(arr)
+        : isRecord(parsed) && Array.isArray(parsed.profiles)
+          ? parsed.profiles
+          : []
+    profiles = parseTeamsPeopleArray(arr)
+    break
   }
-  return []
+
+  for (const profile of profiles) {
+    if (profile.photoBytesBase64) continue
+    const loaded = await resolvePhotoFromFolder(exportFolder, profile)
+    if (loaded) {
+      profile.photoBytesBase64 = loaded.base64
+      profile.photoExt = loaded.ext
+    }
+  }
+  return profiles
+}
+
+async function resolvePhotoFromFolder(
+  exportFolder: string,
+  profile: TeamsPersonProfile,
+): Promise<{ base64: string; ext: string } | null> {
+  const rootResolved = path.resolve(exportFolder)
+  const slug = personSlug(profile.displayName)
+  const emailStem = profile.email ? profile.email.toLowerCase().trim() : ""
+  const candidateRelPaths: string[] = []
+
+  if (profile.photoPath) {
+    candidateRelPaths.push(profile.photoPath)
+  }
+  for (const ext of PHOTO_EXTENSIONS) {
+    candidateRelPaths.push(`photos/${slug}${ext}`)
+    if (emailStem) {
+      candidateRelPaths.push(`photos/${emailStem}${ext}`)
+      candidateRelPaths.push(`photos/${emailStem.split("@")[0]}${ext}`)
+    }
+    candidateRelPaths.push(`${slug}${ext}`)
+    if (emailStem) {
+      candidateRelPaths.push(`${emailStem}${ext}`)
+    }
+  }
+
+  for (const rel of candidateRelPaths) {
+    const cleanRel = rel.replace(/^[/\\]+/, "")
+    const full = path.resolve(exportFolder, cleanRel)
+    if (!full.startsWith(rootResolved + path.sep) && full !== rootResolved) continue
+    const ext = path.extname(full).toLowerCase()
+    if (!PHOTO_EXTENSIONS.includes(ext as (typeof PHOTO_EXTENSIONS)[number])) continue
+    const bytes = await fs.readFile(full).catch(() => null)
+    if (bytes && bytes.length > 0) {
+      return { base64: bytes.toString("base64"), ext }
+    }
+  }
+  return null
+}
+
+function parseDataUriPhoto(raw: string): { base64: string; ext: string } | null {
+  const m = /^data:image\/(jpeg|jpg|png|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw.trim())
+  if (!m) return null
+  const subtype = m[1].toLowerCase()
+  const ext =
+    subtype === "png"
+      ? ".png"
+      : subtype === "webp"
+        ? ".webp"
+        : subtype === "gif"
+          ? ".gif"
+          : subtype === "svg+xml"
+            ? ".svg"
+            : ".jpg"
+  return { base64: m[2].replace(/\s+/g, ""), ext }
 }
 
 export function parseTeamsPeopleArray(arr: readonly unknown[]): TeamsPersonProfile[] {
@@ -122,13 +204,65 @@ export function parseTeamsPeopleArray(arr: readonly unknown[]): TeamsPersonProfi
     const id = typeof item.id === "string" && item.id.trim()
       ? item.id.trim()
       : email || slugify(displayName)
+    const jobTitle = typeof item.jobTitle === "string"
+      ? item.jobTitle.trim()
+      : typeof item.title === "string"
+        ? item.title.trim()
+        : undefined
+    const officeLocation = typeof item.officeLocation === "string"
+      ? item.officeLocation.trim()
+      : typeof item.office === "string"
+        ? item.office.trim()
+        : undefined
+    const managerObj = isRecord(item.manager) ? item.manager : null
+    const managerEmail = typeof item.managerEmail === "string"
+      ? item.managerEmail.trim()
+      : managerObj && typeof managerObj.mail === "string"
+        ? managerObj.mail.trim()
+        : managerObj && typeof managerObj.email === "string"
+          ? managerObj.email.trim()
+          : undefined
+    const managerName = typeof item.managerName === "string"
+      ? normalizeDisplayName(item.managerName)
+      : managerObj && typeof managerObj.displayName === "string"
+        ? normalizeDisplayName(managerObj.displayName)
+        : undefined
+
+    let photoPath: string | undefined
+    let photoBytesBase64 = typeof item.photoBytesBase64 === "string" && item.photoBytesBase64.trim()
+      ? item.photoBytesBase64.trim()
+      : undefined
+    let photoExt = typeof item.photoExt === "string" && item.photoExt.trim()
+      ? item.photoExt.trim().toLowerCase()
+      : undefined
+
+    const rawPhoto = typeof item.photo === "string"
+      ? item.photo.trim()
+      : typeof item.photoPath === "string"
+        ? item.photoPath.trim()
+        : ""
+    if (rawPhoto) {
+      const inline = parseDataUriPhoto(rawPhoto)
+      if (inline) {
+        photoBytesBase64 = inline.base64
+        photoExt = inline.ext
+      } else {
+        photoPath = rawPhoto
+      }
+    }
+
     out.push({
       id,
       displayName,
       email,
-      jobTitle: typeof item.jobTitle === "string" ? item.jobTitle.trim() : undefined,
-      department: typeof item.department === "string" ? item.department.trim() : undefined,
-      officeLocation: typeof item.officeLocation === "string" ? item.officeLocation.trim() : undefined,
+      jobTitle: jobTitle || undefined,
+      department: typeof item.department === "string" && item.department.trim() ? item.department.trim() : undefined,
+      officeLocation: officeLocation || undefined,
+      managerEmail: managerEmail || undefined,
+      managerName: managerName || undefined,
+      photoPath,
+      photoBytesBase64,
+      photoExt,
     })
   }
   return out
@@ -218,6 +352,174 @@ export function formatDirectoryLine(profile: TeamsPersonProfile): string {
     profile.email ? `<${profile.email}>` : undefined,
   ].filter(Boolean)
   return `**Directory:** ${profile.displayName}${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`
+}
+
+function resolveManagerProfile(
+  profile: TeamsPersonProfile,
+  byEmail: ReadonlyMap<string, TeamsPersonProfile>,
+  byName: ReadonlyMap<string, TeamsPersonProfile>,
+): TeamsPersonProfile | null {
+  if (profile.managerEmail) {
+    const found = byEmail.get(profile.managerEmail.toLowerCase())
+    if (found && found !== profile) return found
+  }
+  if (profile.managerName) {
+    const found = byName.get(profile.managerName.toLowerCase())
+    if (found && found !== profile) return found
+  }
+  return null
+}
+
+function formatColleagueRef(name: string, knownPageSlugs: ReadonlySet<string>): string {
+  const slug = personSlug(name)
+  return knownPageSlugs.has(slug) ? `[[people/${slug}|${name}]]` : name
+}
+
+export function buildPersonProfileCard(
+  profile: TeamsPersonProfile,
+  allProfiles: readonly TeamsPersonProfile[],
+  knownPageSlugs: ReadonlySet<string>,
+  mediaMarkdownPath?: string,
+): string {
+  const byEmail = new Map<string, TeamsPersonProfile>()
+  const byName = new Map<string, TeamsPersonProfile>()
+  for (const p of allProfiles) {
+    if (p.email) byEmail.set(p.email.toLowerCase(), p)
+    byName.set(p.displayName.toLowerCase(), p)
+  }
+
+  const manager = resolveManagerProfile(profile, byEmail, byName)
+  const managerDisplay = manager?.displayName ?? profile.managerName ?? profile.managerEmail
+
+  const directReports = allProfiles
+    .filter((p) => p !== profile && resolveManagerProfile(p, byEmail, byName) === profile)
+    .map((p) => p.displayName)
+    .sort((a, b) => a.localeCompare(b))
+
+  const peers = manager
+    ? allProfiles
+        .filter((p) => p !== profile && resolveManagerProfile(p, byEmail, byName) === manager)
+        .map((p) => p.displayName)
+        .sort((a, b) => a.localeCompare(b))
+        .slice(0, 8)
+    : []
+
+  const details: string[] = []
+  if (profile.jobTitle) details.push(profile.jobTitle)
+  if (profile.department) details.push(profile.department)
+  if (profile.officeLocation) details.push(profile.officeLocation)
+  if (profile.email) details.push(`<${profile.email}>`)
+  if (managerDisplay) {
+    details.push(`reports to ${formatColleagueRef(managerDisplay, knownPageSlugs)}`)
+  }
+  if (directReports.length > 0) {
+    details.push(`team: ${directReports.map((n) => formatColleagueRef(n, knownPageSlugs)).join(", ")}`)
+  }
+  if (peers.length > 0) {
+    details.push(`same manager: ${peers.map((n) => formatColleagueRef(n, knownPageSlugs)).join(", ")}`)
+  }
+
+  const directoryLine = details.length > 0
+    ? `**Directory:** ${details.join(" · ")}`
+    : `**Directory:** ${profile.displayName}`
+
+  if (mediaMarkdownPath) {
+    return `![Photo of ${profile.displayName}](${mediaMarkdownPath})\n\n${directoryLine}`
+  }
+  return directoryLine
+}
+
+export async function syncDirectoryProfilesToWiki(
+  ctx: PluginRunContext,
+  pluginId: string,
+  profiles: readonly TeamsPersonProfile[],
+  options: {
+    updatePersonPages: boolean
+    createMissingPages: boolean
+  },
+): Promise<{ pagesChanged: number; photosWritten: number }> {
+  if (!options.updatePersonPages || profiles.length === 0) {
+    return { pagesChanged: 0, photosWritten: 0 }
+  }
+
+  const allWiki = await ctx.wiki.list()
+  const existingMap = new Map<string, string>()
+  const knownPersonSlugs = new Set<string>()
+  for (const p of allWiki) {
+    existingMap.set(p.toLowerCase(), p)
+    const m = /^wiki\/people\/([^/]+)\.md$/i.exec(p)
+    if (m) knownPersonSlugs.add(m[1].toLowerCase())
+  }
+
+  if (options.createMissingPages) {
+    for (const profile of profiles) {
+      knownPersonSlugs.add(personSlug(profile.displayName))
+    }
+  }
+
+  let photosWritten = 0
+  const changes: PluginChange[] = []
+
+  for (const profile of profiles) {
+    if (ctx.signal.aborted) break
+    const slug = personSlug(profile.displayName)
+    const targetPath = `wiki/people/${slug}.md`
+    const existingActual = existingMap.get(targetPath.toLowerCase())
+    if (!existingActual && !options.createMissingPages) continue
+
+    let mediaMarkdownPath: string | undefined
+    if (profile.photoBytesBase64) {
+      const ext = profile.photoExt && profile.photoExt.startsWith(".") ? profile.photoExt : ".jpg"
+      const mediaRel = `people/${slug}${ext}`
+      const res = await ctx.wiki.writeMedia(mediaRel, profile.photoBytesBase64)
+      if (res.written) photosWritten += 1
+      mediaMarkdownPath = `../media/${mediaRel}`
+    }
+
+    const cardBody = buildPersonProfileCard(profile, profiles, knownPersonSlugs, mediaMarkdownPath)
+    if (existingActual) {
+      const page = await ctx.wiki.read(existingActual)
+      const updated = upsertHeaderOwnedSection(page.content, pluginId, "profile", cardBody)
+      if (updated !== page.content) {
+        changes.push({
+          path: existingActual,
+          action: "write",
+          mode: "apply",
+          content: updated,
+          baseVersion: page.version,
+          reason: `Updated directory profile for ${profile.displayName}`,
+        })
+      }
+    } else {
+      const today = new Date().toISOString().slice(0, 10)
+      const header = [
+        "---",
+        `title: "${profile.displayName.replace(/"/g, '\\"')}"`,
+        "type: person",
+        `updated: ${today}`,
+        "tags: [person]",
+        "---",
+        "",
+        `# ${profile.displayName}`,
+      ].join("\n")
+      const createdContent = upsertHeaderOwnedSection(null, pluginId, "profile", cardBody, header)
+      changes.push({
+        path: targetPath,
+        action: "write",
+        mode: "apply",
+        content: createdContent,
+        reason: `Created directory profile page for ${profile.displayName}`,
+      })
+    }
+  }
+
+  let pagesChanged = 0
+  if (changes.length > 0) {
+    const receipts = await ctx.changes.submit(changes)
+    pagesChanged = receipts.filter((r) => r.outcome === "written").length
+  }
+
+  return { pagesChanged, photosWritten }
 }
 
 export async function buildChatSourceRecords(

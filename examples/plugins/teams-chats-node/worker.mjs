@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { spawn } from "node:child_process";
 //#region node_modules/js-yaml/dist/js-yaml.mjs
 /*! js-yaml 4.1.1 https://github.com/nodeca/js-yaml @license MIT */
 function isNothing(subject) {
@@ -2264,6 +2265,16 @@ async function contentVersionHex(content) {
 	for (let i = 0; i < view.length; i += 1) hex += view[i].toString(16).padStart(2, "0");
 	return hex;
 }
+/**
+* Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+* before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+*/
+var PluginConfigurationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "PluginConfigurationError";
+	}
+};
 function definePlugin(definition) {
 	return definition;
 }
@@ -2390,7 +2401,20 @@ function startPluginWorker(definition) {
 					dateTo: opts?.dateTo
 				}, { signal: cancelController.signal }),
 				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
-				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+				writeMedia: async (relPath, base64) => {
+					const res = await peer.request("wiki.writeMedia", {
+						path: relPath,
+						base64
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string") throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`);
+					return {
+						path: res.path,
+						written: res.written === true,
+						unchanged: res.unchanged === true,
+						dryRun: res.dryRun === true
+					};
+				}
 			},
 			models: { generate: async (opts) => {
 				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
@@ -2440,14 +2464,26 @@ function startPluginWorker(definition) {
 					stats: output?.stats,
 					needsAttention: output?.needsAttention
 				});
-			}).catch((err) => {
+			}).catch(async (err) => {
 				if (cancelController.signal.aborted) {
 					process.exit(0);
 					return;
 				}
 				const msg = err instanceof Error ? err.message : String(err);
-				process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
-				process.exit(1);
+				if (err instanceof PluginConfigurationError) {
+					await peer.request("run.finish", {
+						summary: "Waiting for setup",
+						needsAttention: msg
+					}).catch(() => void 0);
+					return;
+				}
+				await peer.request("run.finish", {
+					summary: "Run failed",
+					error: msg
+				}).catch(() => {
+					process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
+					process.exit(1);
+				});
 			});
 		});
 		return { accepted: true };
@@ -2456,6 +2492,87 @@ function startPluginWorker(definition) {
 	process.stdin.setEncoding("utf8");
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
+}
+function readCommonConnectorConfig(ctx, folderKeys = [
+	"sourceFolder",
+	"exportFolder",
+	"reposRoot"
+]) {
+	const raw = ctx.config;
+	const dcRaw = raw.dataClass;
+	const dataClass = dcRaw === "public" || dcRaw === "restricted" ? dcRaw : "internal";
+	const lookbackDays = typeof raw.lookbackDays === "number" && Number.isFinite(raw.lookbackDays) ? Math.max(1, Math.min(3650, Math.floor(raw.lookbackDays))) : 30;
+	const confirmLargeDelete = raw.confirmLargeDelete === true;
+	const useAiTriage = raw.useAiTriage === true;
+	const roleRaw = raw.modelRole;
+	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	let sourceFolder = "";
+	for (const key of folderKeys) {
+		const candidate = raw[key];
+		if (typeof candidate === "string" && candidate.trim()) {
+			sourceFolder = candidate.trim();
+			break;
+		}
+	}
+	return {
+		dataClass,
+		lookbackDays,
+		confirmLargeDelete,
+		useAiTriage,
+		modelRole,
+		sourceFolder
+	};
+}
+function parseSourceSubmitCounts(submitRes) {
+	const receipts = isRecord$1(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
+	return {
+		accepted: receipts.filter((r) => isRecord$1(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length,
+		unchanged: receipts.filter((r) => isRecord$1(r) && r.status === "unchanged").length,
+		held: isRecord$1(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
+	};
+}
+async function submitConnectorBatch(ctx, options) {
+	const itemCount = options.totalSourceItems ?? options.records.length;
+	const label = options.itemLabel ?? "item";
+	if (ctx.dryRun) return {
+		summary: `Preview: ${itemCount} ${label}(s) grouped into ${options.records.length} source file(s)`,
+		stats: {
+			itemsRead: itemCount,
+			sourceFiles: options.records.length,
+			...options.extraStats ?? {}
+		}
+	};
+	let accepted = 0;
+	let unchanged = 0;
+	let held = 0;
+	if (options.records.length > 0 || options.completeListing) {
+		const counts = parseSourceSubmitCounts(await ctx.sources.submit({
+			records: options.records,
+			checkpoint: options.checkpoint,
+			listingMode: options.listingMode ?? "cursor",
+			completeListing: options.completeListing === true,
+			confirmLargeDelete: options.confirmLargeDelete === true
+		}));
+		accepted = counts.accepted;
+		unchanged = counts.unchanged;
+		held = counts.held;
+	}
+	if (options.nextState) await ctx.state.write(options.nextState);
+	const heldSuffix = held > 0 ? `, ${held} deletion(s) held` : "";
+	return {
+		summary: itemCount === 0 && accepted === 0 && held === 0 ? `No new ${label}s since last sync` : `Synced ${itemCount} ${label}(s): ${accepted} new or updated, ${unchanged} unchanged${heldSuffix}`,
+		stats: {
+			itemsRead: itemCount,
+			accepted,
+			unchanged,
+			held,
+			sourcesAccepted: accepted,
+			sourcesUnchanged: unchanged,
+			...held > 0 ? { deletionsHeld: held } : {},
+			...options.extraStats ?? {}
+		},
+		needsAttention: held > 0 ? `Held back ${held} deletion(s) because more than 10% of sources disappeared at once. Turn on "Confirm bulk deletions" in plugin settings to remove them.` : void 0
+	};
 }
 //#endregion
 //#region examples/plugins/shared/teams-base.ts
@@ -2654,49 +2771,314 @@ async function buildChatSourceRecords(chats, options) {
 	return records;
 }
 //#endregion
+//#region examples/plugins/shared/teams-mcp-client.ts
+var READ_ONLY_TOOL_PREFIXES = [
+	"teams_status",
+	"teams_list_",
+	"teams_get_",
+	"teams_find_",
+	"teams_search_",
+	"teams_read_"
+];
+function isAllowedReadOnlyTool(name) {
+	return READ_ONLY_TOOL_PREFIXES.some((p) => name === p || name.startsWith(p));
+}
+var ReadOnlyMcpStdioClient = class {
+	constructor() {
+		this.proc = null;
+		this.nextId = 1;
+		this.pending = /* @__PURE__ */ new Map();
+		this.buffer = "";
+		this.availableTools = /* @__PURE__ */ new Set();
+	}
+	async connect(options) {
+		const child = options.mcpServerScript ? spawn(process.execPath, [options.mcpServerScript], {
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			windowsHide: true
+		}) : process.platform === "win32" ? spawn("cmd.exe", [
+			"/d",
+			"/s",
+			"/c",
+			"npx --prefer-offline -y msteams-mcp@0.30.2"
+		], {
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			windowsHide: true
+		}) : spawn("npx", [
+			"--prefer-offline",
+			"-y",
+			"msteams-mcp@0.30.2"
+		], { stdio: [
+			"pipe",
+			"pipe",
+			"pipe"
+		] });
+		this.proc = child;
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk) => {
+			this.buffer += chunk;
+			let idx = this.buffer.indexOf("\n");
+			while (idx !== -1) {
+				const line = this.buffer.slice(0, idx).trim();
+				this.buffer = this.buffer.slice(idx + 1);
+				if (line) this.handleLine(line);
+				idx = this.buffer.indexOf("\n");
+			}
+		});
+		child.on("error", (err) => {
+			for (const [, p] of this.pending) p.reject(err);
+			this.pending.clear();
+		});
+		child.on("exit", (code) => {
+			const err = /* @__PURE__ */ new Error(`MCP server exited (code ${code ?? "null"})`);
+			for (const [, p] of this.pending) p.reject(err);
+			this.pending.clear();
+		});
+		try {
+			await this.request("initialize", {
+				protocolVersion: "2024-11-05",
+				capabilities: {},
+				clientInfo: {
+					name: "llm-wiki-teams-connector",
+					version: "0.1.0"
+				}
+			}, 2e4);
+			this.notify("notifications/initialized", {});
+			const listRes = await this.request("tools/list", {}, 15e3);
+			if (isRecord(listRes) && Array.isArray(listRes.tools)) {
+				for (const t of listRes.tools) if (isRecord(t) && typeof t.name === "string") this.availableTools.add(t.name);
+			}
+		} catch {
+			await this.close();
+			throw new PluginConfigurationError(`Sign in to Microsoft Teams (run npx -y msteams-mcp@0.30.2 --login in a terminal) or choose a Teams export folder in Settings, Activity, ${options.pluginDisplayName}.`);
+		}
+	}
+	hasTool(name) {
+		return this.availableTools.has(name);
+	}
+	listReadOnlyTools() {
+		return Array.from(this.availableTools).filter(isAllowedReadOnlyTool);
+	}
+	async callReadOnlyTool(name, args = {}) {
+		if (!isAllowedReadOnlyTool(name)) throw new Error(`Refusing non-read-only MCP tool "${name}"`);
+		const res = await this.request("tools/call", {
+			name,
+			arguments: args
+		}, 3e4);
+		if (!isRecord(res)) return res;
+		if (res.isError === true) {
+			const text = extractTextContent(res.content);
+			throw new Error(text || `MCP tool ${name} returned an error`);
+		}
+		return res;
+	}
+	async close() {
+		const proc = this.proc;
+		this.proc = null;
+		if (!proc) return;
+		try {
+			proc.stdin.end();
+			proc.kill();
+		} catch {}
+	}
+	notify(method, params) {
+		if (!this.proc) return;
+		this.proc.stdin.write(`${JSON.stringify({
+			jsonrpc: "2.0",
+			method,
+			params
+		})}\n`);
+	}
+	request(method, params, timeoutMs) {
+		if (!this.proc) return Promise.reject(/* @__PURE__ */ new Error("MCP client is not connected"));
+		const id = this.nextId++;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.pending.delete(id);
+				reject(/* @__PURE__ */ new Error(`MCP request ${method} timed out`));
+			}, timeoutMs);
+			this.pending.set(id, {
+				resolve: (v) => {
+					clearTimeout(timer);
+					resolve(v);
+				},
+				reject: (e) => {
+					clearTimeout(timer);
+					reject(e);
+				}
+			});
+			this.proc.stdin.write(`${JSON.stringify({
+				jsonrpc: "2.0",
+				id,
+				method,
+				params
+			})}\n`);
+		});
+	}
+	handleLine(line) {
+		let msg;
+		try {
+			msg = JSON.parse(line);
+		} catch {
+			return;
+		}
+		if (!isRecord(msg) || typeof msg.id !== "number") return;
+		const pending = this.pending.get(msg.id);
+		if (!pending) return;
+		this.pending.delete(msg.id);
+		if (isRecord(msg.error)) {
+			pending.reject(new Error(typeof msg.error.message === "string" ? msg.error.message : "MCP error"));
+			return;
+		}
+		pending.resolve(msg.result);
+	}
+};
+function extractTextContent(content) {
+	if (!Array.isArray(content)) return typeof content === "string" ? content : "";
+	return content.filter((c) => isRecord(c) && c.type === "text" && typeof c.text === "string").map((c) => String(c.text)).join("\n").trim();
+}
+function tryParseJsonFromToolResult(res) {
+	if (!isRecord(res)) return null;
+	const text = extractTextContent(res.content);
+	if (!text) return null;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+async function ensureSignedIn(client, pluginDisplayName) {
+	if (!client.hasTool("teams_status")) return "";
+	const parsed = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_status").catch(() => null));
+	const rawText = typeof parsed === "string" ? parsed : JSON.stringify(parsed ?? "");
+	if (/not\s+(logged|signed)\s+in|unauthenticated|expired|login\s+required/i.test(rawText) || isRecord(parsed) && (parsed.authenticated === false || parsed.loggedIn === false)) throw new PluginConfigurationError(`Microsoft Teams session is not signed in. Run npx -y msteams-mcp@0.30.2 --login in a terminal, or choose a Teams export folder in Settings, Activity, ${pluginDisplayName}.`);
+	if (isRecord(parsed)) {
+		const user = isRecord(parsed.user) ? parsed.user : parsed;
+		if (typeof user.displayName === "string") return normalizeDisplayName(user.displayName);
+		if (typeof user.name === "string") return normalizeDisplayName(user.name);
+	}
+	return "";
+}
+async function readTeamsChatsViaMcp(options) {
+	const client = new ReadOnlyMcpStdioClient();
+	await client.connect(options);
+	try {
+		const detectedSelfName = await ensureSignedIn(client, options.pluginDisplayName);
+		if (!client.hasTool("teams_list_chats")) return {
+			chats: [],
+			detectedSelfName
+		};
+		const parsedList = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_list_chats", { limit: 50 }));
+		const rawChats = Array.isArray(parsedList) ? parsedList : isRecord(parsedList) && Array.isArray(parsedList.chats) ? parsedList.chats : isRecord(parsedList) && Array.isArray(parsedList.value) ? parsedList.value : [];
+		const withInlineMessages = parseTeamsChatsArray(rawChats);
+		if (withInlineMessages.length > 0) return {
+			chats: filterChatsSince(withInlineMessages, options.sinceIso),
+			detectedSelfName
+		};
+		const msgTool = client.hasTool("teams_get_chat_messages") ? "teams_get_chat_messages" : client.hasTool("teams_get_messages") ? "teams_get_messages" : client.hasTool("teams_get_thread") ? "teams_get_thread" : "";
+		const chats = [];
+		for (const raw of rawChats) {
+			if (options.signal?.aborted) break;
+			if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id.trim()) continue;
+			if (!msgTool) continue;
+			const parsedMsgs = tryParseJsonFromToolResult(await client.callReadOnlyTool(msgTool, {
+				chatId: raw.id,
+				id: raw.id,
+				limit: 100
+			}).catch(() => null));
+			const msgArr = Array.isArray(parsedMsgs) ? parsedMsgs : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.messages) ? parsedMsgs.messages : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.value) ? parsedMsgs.value : [];
+			const hydrated = parseTeamsChatsArray([{
+				...raw,
+				messages: msgArr
+			}]);
+			chats.push(...hydrated);
+		}
+		return {
+			chats: filterChatsSince(chats, options.sinceIso),
+			detectedSelfName
+		};
+	} finally {
+		await client.close();
+	}
+}
+function filterChatsSince(chats, sinceIso) {
+	if (!sinceIso) return chats;
+	const out = [];
+	for (const chat of chats) {
+		const msgs = chat.messages.filter((m) => m.createdUtc >= sinceIso);
+		if (msgs.length > 0) out.push({
+			...chat,
+			messages: msgs
+		});
+	}
+	return out;
+}
+//#endregion
 //#region examples/plugins/teams-chats-node/src/worker.ts
 async function syncTeamsChats(ctx) {
-	const exportFolder = typeof ctx.config.exportFolder === "string" ? ctx.config.exportFolder.trim() : "";
+	const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"]);
+	const exportFolder = common.sourceFolder;
+	const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto";
 	const fixtureChats = Array.isArray(ctx.input.fixtureChats) ? ctx.input.fixtureChats : null;
-	if (!exportFolder && !fixtureChats) throw new Error("Choose a Teams export folder in Settings -> Activity -> Teams Chats Connector first.");
-	const chats = fixtureChats ? parseTeamsChatsArray(fixtureChats) : await readTeamsChatsFromFolder(exportFolder);
-	const records = await buildChatSourceRecords(chats, {
-		selfName: typeof ctx.config.selfName === "string" ? ctx.config.selfName.trim() : "",
-		digestMaxMessages: typeof ctx.config.digestMaxMessages === "number" ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages))) : 2,
-		dataClass: ctx.config.dataClass === "public" || ctx.config.dataClass === "restricted" ? ctx.config.dataClass : "internal"
-	});
-	if (ctx.dryRun) return {
-		summary: `Preview: ${chats.length} conversation(s) grouped into ${records.length} weekly source file(s)`,
-		stats: {
-			conversations: chats.length,
-			sourceFiles: records.length
-		}
-	};
-	let accepted = 0;
-	let unchanged = 0;
-	if (records.length > 0) {
-		const submitRes = await ctx.sources.submit({
-			records,
-			checkpoint: `chats:${chats.length}:${records.length}`,
-			listingMode: "cursor"
+	const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : void 0;
+	const prevState = await ctx.state.read();
+	const sinceIso = typeof prevState.lastMessageUtc === "string" && prevState.lastMessageUtc ? prevState.lastMessageUtc : (/* @__PURE__ */ new Date(Date.now() - common.lookbackDays * 864e5)).toISOString();
+	let chats = [];
+	let detectedSelfName = "";
+	if (fixtureChats) chats = parseTeamsChatsArray(fixtureChats);
+	else if (sourceMode === "export-folder") {
+		if (!exportFolder) throw new PluginConfigurationError("Choose a Teams export folder in Settings, Activity, Teams Chats Connector first.");
+		chats = await readTeamsChatsFromFolder(exportFolder);
+	} else if (sourceMode === "msteams-mcp") {
+		const live = await readTeamsChatsViaMcp({
+			mcpServerScript,
+			sinceIso,
+			pluginDisplayName: "Teams Chats Connector",
+			signal: ctx.signal
 		});
-		const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
-		accepted = receipts.filter((r) => isRecord(r) && (r.status === "accepted" || r.status === "waiting-for-project")).length;
-		unchanged = receipts.filter((r) => isRecord(r) && r.status === "unchanged").length;
+		chats = live.chats;
+		detectedSelfName = live.detectedSelfName;
+	} else if (exportFolder) chats = await readTeamsChatsFromFolder(exportFolder);
+	else {
+		const live = await readTeamsChatsViaMcp({
+			mcpServerScript,
+			sinceIso,
+			pluginDisplayName: "Teams Chats Connector",
+			signal: ctx.signal
+		});
+		chats = live.chats;
+		detectedSelfName = live.detectedSelfName;
 	}
-	await ctx.state.write({
-		lastConversations: chats.length,
-		lastSourceFiles: records.length,
-		syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+	const selfName = (typeof ctx.config.selfName === "string" ? ctx.config.selfName.trim() : "") || detectedSelfName;
+	const digestMaxMessages = typeof ctx.config.digestMaxMessages === "number" ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages))) : 2;
+	const records = await buildChatSourceRecords(chats, {
+		selfName,
+		digestMaxMessages,
+		dataClass: common.dataClass
 	});
-	return {
-		summary: chats.length === 0 ? "No Teams chat files found in export folder" : `Synced ${chats.length} conversation(s): ${accepted} new/updated source(s), ${unchanged} unchanged`,
-		stats: {
-			conversations: chats.length,
-			sourcesAccepted: accepted,
-			sourcesUnchanged: unchanged
+	let latestUtc = sinceIso;
+	for (const c of chats) for (const m of c.messages) if (m.createdUtc > latestUtc) latestUtc = m.createdUtc;
+	return submitConnectorBatch(ctx, {
+		records,
+		checkpoint: `chats:${chats.length}:${records.length}`,
+		listingMode: "cursor",
+		itemLabel: "conversation",
+		totalSourceItems: chats.length,
+		extraStats: { conversations: chats.length },
+		nextState: {
+			lastConversations: chats.length,
+			lastSourceFiles: records.length,
+			...chats.length > 0 ? { lastMessageUtc: latestUtc } : {},
+			syncedAt: (/* @__PURE__ */ new Date()).toISOString()
 		}
-	};
+	});
 }
 startPluginWorker(definePlugin({
 	healthCheck: () => ({ healthy: true }),

@@ -2426,6 +2426,16 @@ function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody,
 	const trimmed = existingContent.trimEnd();
 	return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
 }
+/**
+* Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
+* before it can run. Reported cleanly as `needsAttention` rather than a process crash.
+*/
+var PluginConfigurationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "PluginConfigurationError";
+	}
+};
 function definePlugin(definition) {
 	return definition;
 }
@@ -2552,7 +2562,20 @@ function startPluginWorker(definition) {
 					dateTo: opts?.dateTo
 				}, { signal: cancelController.signal }),
 				graph: (relPath) => peer.request("wiki.graph", { path: relPath }, { signal: cancelController.signal }),
-				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal })
+				readiness: (paths) => peer.request("wiki.readiness", { paths }, { signal: cancelController.signal }),
+				writeMedia: async (relPath, base64) => {
+					const res = await peer.request("wiki.writeMedia", {
+						path: relPath,
+						base64
+					}, { signal: cancelController.signal });
+					if (!isRecord(res) || typeof res.path !== "string") throw new Error(`Invalid wiki.writeMedia reply for "${relPath}"`);
+					return {
+						path: res.path,
+						written: res.written === true,
+						unchanged: res.unchanged === true,
+						dryRun: res.dryRun === true
+					};
+				}
 			},
 			models: { generate: async (opts) => {
 				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
@@ -2602,14 +2625,26 @@ function startPluginWorker(definition) {
 					stats: output?.stats,
 					needsAttention: output?.needsAttention
 				});
-			}).catch((err) => {
+			}).catch(async (err) => {
 				if (cancelController.signal.aborted) {
 					process.exit(0);
 					return;
 				}
 				const msg = err instanceof Error ? err.message : String(err);
-				process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
-				process.exit(1);
+				if (err instanceof PluginConfigurationError) {
+					await peer.request("run.finish", {
+						summary: "Waiting for setup",
+						needsAttention: msg
+					}).catch(() => void 0);
+					return;
+				}
+				await peer.request("run.finish", {
+					summary: "Run failed",
+					error: msg
+				}).catch(() => {
+					process.stderr.write(`[${boundPluginId || "plugin"}] error: ${msg}\n`);
+					process.exit(1);
+				});
 			});
 		});
 		return { accepted: true };

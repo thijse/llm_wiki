@@ -1,7 +1,23 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace LlmWiki.PluginSdk;
+
+public sealed class PluginConfigurationException(string message) : Exception(message);
+
+public sealed record CommonConnectorConfigDto(
+    string DataClass,
+    int LookbackDays,
+    bool ConfirmLargeDelete,
+    bool UseAiTriage,
+    string ModelRole,
+    string SourceFolder);
+
+public sealed record WikiPageReadDto(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("content")] string Content,
+    [property: JsonPropertyName("version")] string Version);
 
 public sealed record HealthStatus(
     [property: JsonPropertyName("healthy")] bool Healthy,
@@ -223,5 +239,171 @@ public sealed class PluginRunContext
         CancellationToken ct = default)
     {
         await _requestAsync("changes.submit", new { changes, defaultMode }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> WriteMediaAsync(
+        string relativeMediaPath,
+        byte[] bytes,
+        CancellationToken ct = default)
+    {
+        var base64 = Convert.ToBase64String(bytes);
+        var reply = await _requestAsync(
+            "wiki.writeMedia",
+            new { path = relativeMediaPath, base64 },
+            ct).ConfigureAwait(false);
+        return reply.ValueKind == JsonValueKind.Object &&
+               reply.TryGetProperty("written", out var w) &&
+               w.ValueKind == JsonValueKind.True;
+    }
+
+    public async Task<IReadOnlyList<string>> ListWikiPagesAsync(CancellationToken ct = default)
+    {
+        var reply = await _requestAsync("wiki.list", new { }, ct).ConfigureAwait(false);
+        if (reply.ValueKind == JsonValueKind.Object &&
+            reply.TryGetProperty("paths", out var arr) &&
+            arr.ValueKind == JsonValueKind.Array)
+        {
+            return arr.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!)
+                .ToList();
+        }
+        return Array.Empty<string>();
+    }
+
+    public async Task<WikiPageReadDto> ReadWikiPageAsync(string path, CancellationToken ct = default)
+    {
+        var reply = await _requestAsync("wiki.read", new { path }, ct).ConfigureAwait(false);
+        return reply.Deserialize<WikiPageReadDto>()
+               ?? throw new InvalidOperationException($"Invalid wiki.read reply for {path}");
+    }
+
+    public CommonConnectorConfigDto GetCommonConnectorConfig(params string[] folderKeys)
+    {
+        var keys = folderKeys.Length > 0 ? folderKeys : new[] { "sourceFolder", "exportFolder", "reposRoot" };
+        var folder = string.Empty;
+        foreach (var k in keys)
+        {
+            var v = GetConfigString(k).Trim();
+            if (!string.IsNullOrEmpty(v))
+            {
+                folder = v;
+                break;
+            }
+        }
+
+        var dc = GetConfigString("dataClass", "internal");
+        if (dc is not ("public" or "internal" or "restricted" or "confidential"))
+        {
+            dc = "internal";
+        }
+        if (dc == "confidential") dc = "restricted";
+
+        var role = GetConfigString("modelRole", "light");
+        if (role is not ("light" or "heavy" or "vision"))
+        {
+            role = "light";
+        }
+
+        return new CommonConnectorConfigDto(
+            DataClass: dc,
+            LookbackDays: Math.Clamp(GetConfigInt("lookbackDays", 30), 1, 3650),
+            ConfirmLargeDelete: GetConfigBool("confirmLargeDelete", false),
+            UseAiTriage: GetConfigBool("useAiTriage", false),
+            modelRole_or_default(role),
+            SourceFolder: folder);
+
+        static string modelRole_or_default(string r) => r;
+    }
+
+    public static IReadOnlyList<string> SplitCsvList(string raw) =>
+        raw.Split(new[] { ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    public async Task<DateTimeOffset> ReadCursorUtcAsync(
+        string cursorProperty,
+        int lookbackDays,
+        CancellationToken ct = default)
+    {
+        var fallback = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(lookbackDays, 1, 3650));
+        var state = await ReadStateAsync(ct).ConfigureAwait(false);
+        if (state.ValueKind == JsonValueKind.Object &&
+            state.TryGetProperty(cursorProperty, out var prop) &&
+            prop.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(prop.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
+    public async Task<PluginRunResult> SubmitConnectorBatchAsync(
+        IReadOnlyList<SourceRecordDto> records,
+        string checkpoint,
+        string itemLabel = "item",
+        string? emptyLabel = null,
+        int? totalSourceItems = null,
+        string listingMode = "cursor",
+        bool completeListing = false,
+        bool confirmLargeDelete = false,
+        object? nextState = null,
+        CancellationToken ct = default)
+    {
+        var itemCount = totalSourceItems ?? records.Count;
+        var statKey = $"{itemLabel}sRead";
+        if (DryRun)
+        {
+            return new PluginRunResult(
+                Summary: $"Preview: {itemCount} {itemLabel}(s) grouped into {records.Count} source file(s)",
+                Stats: new Dictionary<string, double>
+                {
+                    [statKey] = itemCount,
+                    ["sourceFiles"] = records.Count
+                });
+        }
+
+        var accepted = 0;
+        var unchanged = 0;
+        var held = 0;
+        if (records.Count > 0 || completeListing)
+        {
+            ReportProgress($"Submitting {records.Count} {itemLabel} source record(s)", 1, 1);
+            var batchResult = await SubmitSourcesAsync(
+                new SourceBatchRequestDto(
+                    Records: records,
+                    Checkpoint: checkpoint,
+                    ListingMode: listingMode,
+                    CompleteListing: completeListing,
+                    ConfirmLargeDelete: confirmLargeDelete),
+                ct).ConfigureAwait(false);
+
+            accepted = batchResult.Receipts.Count(r => r.Status is "accepted" or "waiting-for-project");
+            unchanged = batchResult.Receipts.Count(r => r.Status == "unchanged");
+            held = batchResult.HeldDeletions?.Count ?? 0;
+        }
+
+        if (nextState is not null)
+        {
+            await WriteStateAsync(nextState, ct).ConfigureAwait(false);
+        }
+
+        var heldSuffix = held > 0 ? $", {held} deletion(s) held" : string.Empty;
+        var zeroLabel = emptyLabel ?? itemLabel;
+        var summary = itemCount == 0 && accepted == 0 && held == 0
+            ? $"No new {zeroLabel}s since last sync"
+            : $"Synced {itemCount} {itemLabel}(s): {accepted} new/updated source(s), {unchanged} unchanged{heldSuffix}";
+
+        var stats = new Dictionary<string, double>
+        {
+            [statKey] = itemCount,
+            ["sourcesAccepted"] = accepted,
+            ["sourcesUnchanged"] = unchanged
+        };
+        if (held > 0) stats["deletionsHeld"] = held;
+
+        var needsAttention = held > 0
+            ? $"Held back {held} deletion(s) because more than 10% of sources disappeared at once. Turn on \"Confirm bulk deletions\" in plugin settings to remove them."
+            : null;
+
+        return new PluginRunResult(summary, stats, needsAttention);
     }
 }

@@ -23,96 +23,48 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
         PluginRunContext context,
         CancellationToken cancellationToken)
     {
-        var foldersRaw = context.GetConfigString("folders", "Inbox, Sent Items");
-        var folders = foldersRaw
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        var common = context.GetCommonConnectorConfig();
+        var folders = PluginRunContext.SplitCsvList(context.GetConfigString("folders", "Inbox, Sent Items")).ToList();
         if (folders.Count == 0) folders.Add("Inbox");
 
-        var lookbackDays = Math.Clamp(context.GetConfigInt("lookbackDays", 30), 1, 3650);
-        var skipSenders = SplitCsv(context.GetConfigString("skipSenderPatterns", "noreply@, no-reply@, notifications@"));
-        var digestSubjects = SplitCsv(context.GetConfigString("digestSubjectPatterns", "newsletter, digest, notification"));
-        var dataClass = context.GetConfigString("dataClass", "internal");
-        var useAiTriage = context.GetConfigBool("useAiTriage", false);
+        var skipSenders = PluginRunContext.SplitCsvList(context.GetConfigString("skipSenderPatterns", "noreply@, no-reply@, notifications@"));
+        var digestSubjects = PluginRunContext.SplitCsvList(context.GetConfigString("digestSubjectPatterns", "newsletter, digest, notification"));
 
-        var state = await context.ReadStateAsync(cancellationToken).ConfigureAwait(false);
-        var sinceUtc = DateTimeOffset.UtcNow.AddDays(-lookbackDays);
-        if (state.ValueKind == JsonValueKind.Object &&
-            state.TryGetProperty("lastReceivedUtc", out var lastProp) &&
-            lastProp.ValueKind == JsonValueKind.String &&
-            DateTimeOffset.TryParse(lastProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedCursor))
-        {
-            sinceUtc = parsedCursor;
-        }
+        var sinceUtc = await context.ReadCursorUtcAsync("lastReceivedUtc", common.LookbackDays, cancellationToken)
+            .ConfigureAwait(false);
 
         context.ReportProgress($"Reading messages newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
         var messages = ExtractFixtureMessagesIfProvided(context.Input, sinceUtc)
                        ?? _reader.ReadMessagesSince(folders, sinceUtc, cancellationToken);
 
-        if (useAiTriage && messages.Count > 0 && !context.DryRun)
+        if (common.UseAiTriage && messages.Count > 0 && !context.DryRun)
         {
-            messages = await FilterMessagesWithAiTriageAsync(context, messages, dataClass, cancellationToken)
+            messages = await FilterMessagesWithAiTriageAsync(context, messages, common.DataClass, common.ModelRole, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        var rules = new MailFilterRules(skipSenders, digestSubjects, dataClass);
+        var rules = new MailFilterRules(skipSenders, digestSubjects, common.DataClass);
         var records = MailGrouping.BuildSourceRecords(messages, rules);
 
-        if (context.DryRun)
-        {
-            return new PluginRunResult(
-                Summary: $"Preview: {messages.Count} new message(s) grouped into {records.Count} source file(s)",
-                Stats: new Dictionary<string, double>
-                {
-                    ["messagesRead"] = messages.Count,
-                    ["sourceFiles"] = records.Count
-                });
-        }
-
-        var nextCursorUtc = messages.Count > 0
-            ? messages.Max(m => m.ReceivedUtc)
-            : sinceUtc;
+        var nextCursorUtc = messages.Count > 0 ? messages.Max(m => m.ReceivedUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
-        var accepted = 0;
-        var unchanged = 0;
-        if (records.Count > 0)
-        {
-            context.ReportProgress($"Submitting {records.Count} mail source record(s)", 1, 1);
-            var batchResult = await context.SubmitSourcesAsync(
-                new SourceBatchRequestDto(
-                    Records: records,
-                    Checkpoint: checkpointIso,
-                    ListingMode: "cursor"),
-                cancellationToken).ConfigureAwait(false);
-
-            accepted = batchResult.Receipts.Count(r => r.Status is "accepted" or "waiting-for-project");
-            unchanged = batchResult.Receipts.Count(r => r.Status == "unchanged");
-        }
-
-        if (messages.Count > 0)
-        {
-            await context.WriteStateAsync(
-                new { lastReceivedUtc = checkpointIso },
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return new PluginRunResult(
-            Summary: messages.Count == 0
-                ? "No new Outlook messages since last sync"
-                : $"Synced {messages.Count} message(s): {accepted} new/updated source(s), {unchanged} unchanged",
-            Stats: new Dictionary<string, double>
-            {
-                ["messagesRead"] = messages.Count,
-                ["sourcesAccepted"] = accepted,
-                ["sourcesUnchanged"] = unchanged
-            });
+        return await context.SubmitConnectorBatchAsync(
+            records: records,
+            checkpoint: checkpointIso,
+            itemLabel: "message",
+            emptyLabel: "Outlook message",
+            totalSourceItems: messages.Count,
+            listingMode: "cursor",
+            nextState: messages.Count > 0 ? new { lastReceivedUtc = checkpointIso } : null,
+            ct: cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<MailMessageItem>> FilterMessagesWithAiTriageAsync(
         PluginRunContext context,
         IReadOnlyList<MailMessageItem> messages,
         string dataClass,
+        string modelRole,
         CancellationToken ct)
     {
         var promptTemplate = context.Prompts.TryGetValue("triage", out var custom) && !string.IsNullOrWhiteSpace(custom)
@@ -128,7 +80,7 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
             var reply = await context.GenerateModelTextAsync(
                 userPrompt: $"Subject: {m.Subject}\nSender: {m.SenderName} <{m.SenderEmail}>\nBody:\n{snippet}\n\nReply with one word: thread, digest, or skip.",
                 systemPrompt: promptTemplate,
-                role: "light",
+                role: modelRole,
                 dataClass: dataClass,
                 maxTokens: 20,
                 ct: ct).ConfigureAwait(false);
@@ -159,7 +111,4 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
 
         return items.Where(m => m.ReceivedUtc > sinceUtc).ToList();
     }
-
-    private static IReadOnlyList<string> SplitCsv(string raw) =>
-        raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }
