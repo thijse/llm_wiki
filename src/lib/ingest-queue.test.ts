@@ -66,6 +66,7 @@ import {
   cancelAllTasks,
   movePendingTask,
   clearCompletedTasks,
+  clearAllTasks,
   clearQueueState,
   cleanupWrittenFiles,
   getQueue,
@@ -991,6 +992,42 @@ describe("ingest-queue — cancelAllTasks", () => {
     await cancelAllTasks()
     const secondCall = await cancelAllTasks()
     expect(secondCall).toBe(0)
+  })
+})
+
+describe("ingest-queue — clearAllTasks", () => {
+  it("removes every task, stops the running one and saves an empty queue", async () => {
+    mockAutoIngest.mockImplementation(() => new Promise(() => {}))
+    await enqueueBatch(TEST_ID, [
+      { sourcePath: "a.md", folderContext: "" },
+      { sourcePath: "b.md", folderContext: "" },
+      { sourcePath: "c.md", folderContext: "" },
+    ])
+    await flushMicrotasks(2)
+    ;(getQueue()[2] as { status: string }).status = "failed"
+
+    const removed = await clearAllTasks()
+
+    expect(removed).toBe(3)
+    expect(getQueue()).toEqual([])
+    expect(mockWriteFileAtomic).toHaveBeenLastCalledWith(`${TEST_PATH}/.llm-wiki/ingest-queue.json`, "[]")
+    expect(mockAutoIngest).toHaveBeenCalledTimes(1)
+  })
+
+  it("accepts new tasks afterwards", async () => {
+    mockAutoIngest.mockImplementation(() => new Promise(() => {}))
+    await enqueueIngest(TEST_ID, "a.md")
+    await flushMicrotasks(2)
+    await clearAllTasks()
+
+    await enqueueIngest(TEST_ID, "b.md")
+    await flushMicrotasks(2)
+
+    expect(getQueue().map((task) => [task.sourcePath, task.status])).toEqual([["b.md", "processing"]])
+  })
+
+  it("returns 0 when the queue is empty", async () => {
+    expect(await clearAllTasks()).toBe(0)
   })
 })
 

@@ -835,6 +835,46 @@ export async function cancelAllTasks(): Promise<number> {
 }
 
 /**
+ * Permanently remove every task of the active project. Running work is
+ * stopped; a commit already inside a file write is allowed to finish first.
+ */
+export async function clearAllTasks(): Promise<number> {
+  if (!currentProjectId || !currentProjectPath) return 0
+  const projectId = currentProjectId
+  const projectPath = currentProjectPath
+  const taskIds = new Set(queue.filter((task) => task.projectId === projectId).map((task) => task.id))
+  if (taskIds.size === 0) return 0
+
+  // A new epoch stops late completions from writing the cleared tasks back.
+  queueEpoch += 1
+  clearUsageLimitAutoResume()
+  paused = true
+  const runs = [...activeRuns.values()]
+  for (const run of runs) {
+    run.controller.abort()
+    run.releaseCommitTurn()
+  }
+  if (sweepAbortController) {
+    sweepAbortController.abort()
+    sweepAbortController = null
+  }
+  const committingRuns = runs.filter((run) => run.commitActive)
+  if (committingRuns.length > 0) {
+    await Promise.allSettled(committingRuns.map((run) => run.completion))
+  }
+  activeRuns.clear()
+  scheduling = false
+
+  queue = queue.filter((task) => !taskIds.has(task.id))
+  for (const taskId of taskIds) cancelledInFlightTaskIds.delete(taskId)
+  paused = false
+  resetQueueAccounting()
+  await saveQueue(projectPath)
+  console.log(`[Ingest Queue] Permanently cleared: ${taskIds.size} tasks`)
+  return taskIds.size
+}
+
+/**
  * Pause queue processing. The currently-running task (if any) is aborted
  * and returned to pending; no pending tasks are handed to the LLM until
  * resumeProcessing() is called. Use this to stop token spend without

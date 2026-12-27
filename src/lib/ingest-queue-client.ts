@@ -214,6 +214,11 @@ export async function cancelAllTasks(): Promise<number> {
   return call<number>("cancelAllTasks")
 }
 
+export async function clearAllTasks(): Promise<number> {
+  if (mode === "local") return local.clearAllTasks()
+  return call<number>("clearAllTasks")
+}
+
 export async function removeTask(taskId: string): Promise<boolean> {
   if (mode === "local") return local.removeTask(taskId)
   return call<boolean>("removeTask", [taskId])

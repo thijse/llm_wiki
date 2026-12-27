@@ -1,5 +1,6 @@
 import {
   cancelAllTasks,
+  clearAllTasks,
   cancelTask,
   cancelTasks,
   clearCompletedTasks,
@@ -37,6 +38,7 @@ import type { Publish } from "./ports"
 /** Queue functions the app window and the API may call, as `ingest.<name>` with `{ args: [...] }`. */
 const QUEUE_METHODS = {
   cancelAllTasks,
+  clearAllTasks,
   cancelTask,
   cancelTasks,
   clearCompletedTasks,
