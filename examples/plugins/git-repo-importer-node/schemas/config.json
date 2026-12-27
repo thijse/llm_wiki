@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "reposRoot": {
+      "type": "string",
+      "format": "path",
+      "title": "Repositories folder",
+      "description": "Parent folder containing one or more local Git repositories (or a single Git repository path).",
+      "default": ""
+    },
+    "lookbackDays": {
+      "type": "integer",
+      "title": "Commit lookback (days)",
+      "description": "Include commits from the last N days.",
+      "default": 90,
+      "minimum": 1,
+      "maximum": 3650
+    },
+    "authorFilter": {
+      "type": "string",
+      "title": "Author filter (optional)",
+      "description": "Only summarize commits matching this author name or email substring.",
+      "default": ""
+    },
+    "dataClass": {
+      "type": "string",
+      "title": "Data classification",
+      "description": "Classification tag attached to imported repository sources.",
+      "default": "internal",
+      "enum": ["public", "internal", "restricted"]
+    }
+  }
+}

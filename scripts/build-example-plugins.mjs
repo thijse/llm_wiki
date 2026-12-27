@@ -1,4 +1,6 @@
-// Bundles example Node plugins into self-contained .mjs files (no runtime node_modules).
+// Bundles example Node plugins into self-contained .mjs files and stages shippable plugin packages in dist-plugins/.
+import { execFileSync } from "node:child_process"
+import fs from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"
@@ -8,6 +10,10 @@ const pluginFolders = [
   "examples/plugins/tag-index-node",
   "examples/plugins/semantic-linker-node",
   "examples/plugins/folder-importer-node",
+  "examples/plugins/teams-people-node",
+  "examples/plugins/teams-chats-node",
+  "examples/plugins/git-repo-importer-node",
+  "examples/plugins/ai-chats-importer-node",
 ]
 
 for (const rel of pluginFolders) {
@@ -29,3 +35,48 @@ for (const rel of pluginFolders) {
   })
   console.log(`built ${path.join(pluginDir, "worker.mjs")}`)
 }
+
+if (process.platform === "win32") {
+  const csproj = path.join(root, "plugins-dotnet", "LlmWiki.OutlookConnector", "LlmWiki.OutlookConnector.csproj")
+  const mailBin = path.join(root, "examples", "plugins", "outlook-mail-csharp", "bin")
+  const meetingsBin = path.join(root, "examples", "plugins", "outlook-meetings-csharp", "bin")
+  try {
+    execFileSync(
+      "dotnet",
+      ["publish", csproj, "-c", "Release", "-o", mailBin, "-p:PublishReadyToRun=false", "--nologo", "-v", "quiet"],
+      { stdio: "inherit", windowsHide: true },
+    )
+    await fs.rm(meetingsBin, { recursive: true, force: true })
+    await fs.cp(mailBin, meetingsBin, { recursive: true })
+    console.log("built C# Outlook Mail and Outlook Meetings connectors")
+  } catch (err) {
+    console.warn("[build:plugins] skipping C# plugin publish (dotnet unavailable or failed):", err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Stage bundled plugin packages into dist-plugins/ (skipping src/ folders and any C# plugin not yet compiled).
+const distPlugins = path.join(root, "dist-plugins")
+await fs.rm(distPlugins, { recursive: true, force: true })
+await fs.mkdir(distPlugins, { recursive: true })
+
+const examplesRoot = path.join(root, "examples", "plugins")
+const children = await fs.readdir(examplesRoot, { withFileTypes: true })
+for (const child of children) {
+  if (!child.isDirectory() || child.name === "shared") continue
+  const srcDir = path.join(examplesRoot, child.name)
+  const manifestPath = path.join(srcDir, "plugin.json")
+  const manifestRaw = await fs.readFile(manifestPath, "utf8").catch(() => null)
+  if (!manifestRaw) continue
+  const manifest = JSON.parse(manifestRaw)
+  if (manifest?.runtime?.kind === "process" && typeof manifest.runtime.executable === "string") {
+    const exePath = path.join(srcDir, manifest.runtime.executable)
+    const exeStat = await fs.stat(exePath).catch(() => null)
+    if (!exeStat) continue
+  }
+  const destDir = path.join(distPlugins, child.name)
+  await fs.cp(srcDir, destDir, {
+    recursive: true,
+    filter: (p) => path.basename(p) !== "src",
+  })
+}
+console.log(`staged bundled plugins in ${distPlugins}`)

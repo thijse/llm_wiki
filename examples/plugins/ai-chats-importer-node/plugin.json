@@ -1,0 +1,42 @@
+{
+  "manifestVersion": 1,
+  "id": "ai-chats-importer",
+  "name": "AI Chat Exports Connector",
+  "version": "0.1.0",
+  "description": "Imports exported ChatGPT or Claude conversation JSON files into dated Markdown sources.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "sources.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Import AI chat exports",
+      "description": "Read conversation export JSON files and submit new or updated chat sources.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview AI chat exports",
+      "description": "Count conversations in the export folder without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "exportFolder": "",
+      "minTurns": 1,
+      "dataClass": "internal"
+    }
+  }
+}

@@ -6,6 +6,7 @@
   "description": "Imports new emails automatically from a running Classic Outlook desktop client into monthly threads and weekly digests.",
   "protocolVersion": 1,
   "kinds": ["importer"],
+  "tags": ["connector"],
   "runtime": {
     "kind": "process",
     "executable": "bin/LlmWiki.OutlookConnector.exe",

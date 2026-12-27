@@ -6,6 +6,7 @@
   "description": "Builds a wiki/lists/tags-index.md page grouping pages by frontmatter tag.",
   "protocolVersion": 1,
   "kinds": ["librarian"],
+  "tags": ["content-generation", "librarian"],
   "runtime": {
     "kind": "node",
     "entry": "worker.mjs",

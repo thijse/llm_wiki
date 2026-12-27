@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 1,
+  "id": "git-repo-importer",
+  "name": "Git Repositories Connector",
+  "version": "0.1.0",
+  "description": "Scans local Git repositories and summarizes recent commit history, contributors, file types, and README notes into wiki sources.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "sources.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync Git repositories",
+      "description": "Read recent commits and repository summaries from configured local Git folders.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview Git repositories",
+      "description": "Count discovered Git repositories without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "reposRoot": "",
+      "lookbackDays": 90,
+      "authorFilter": "",
+      "dataClass": "internal"
+    }
+  }
+}

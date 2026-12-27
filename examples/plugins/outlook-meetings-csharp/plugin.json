@@ -1,0 +1,56 @@
+{
+  "manifestVersion": 1,
+  "id": "outlook-meetings",
+  "name": "Outlook Meetings Connector",
+  "version": "0.1.0",
+  "description": "Imports calendar meetings from a running Classic Outlook desktop client, grouping recurring series by quarter and short meetings by month.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "process",
+    "executable": "bin/LlmWiki.OutlookConnector.exe",
+    "args": ["--mode", "meetings"]
+  },
+  "healthCheck": true,
+  "resources": ["outlook-com"],
+  "capabilities": [
+    "sources.submit",
+    "sources.status",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync Outlook meetings",
+      "description": "Read calendar meetings newer than the last checkpoint from Classic Outlook.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview new meetings",
+      "description": "Count new meetings and grouped source files without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "after-outlook-mail",
+      "afterActivities": ["plugin:outlook-mail"],
+      "command": "run",
+      "debounceMs": 1000,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "lookbackDays": 30,
+      "skipSubjectPatterns": "Canceled:, Out of Office, Focus Time",
+      "includeDeclined": false,
+      "dataClass": "internal"
+    }
+  }
+}

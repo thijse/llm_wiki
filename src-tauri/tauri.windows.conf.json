@@ -16,7 +16,8 @@
       "../mcp-server/node_modules": "mcp-server/node_modules",
       "node/node.exe": "node/node.exe",
       "node/LICENSE": "node/LICENSE",
-      "../dist-worker": "worker"
+      "../dist-worker": "worker",
+      "../dist-plugins": "plugins"
     }
   }
 }

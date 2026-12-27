@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "exportFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "Teams export folder",
+      "description": "Folder containing people.json, users.json, or directory.json.",
+      "default": ""
+    },
+    "updatePersonPages": {
+      "type": "boolean",
+      "title": "Update existing person pages",
+      "description": "Maintain an owned directory profile block on matching wiki/people/*.md pages.",
+      "default": true
+    },
+    "dataClass": {
+      "type": "string",
+      "title": "Data classification",
+      "description": "Classification tag attached to imported directory sources.",
+      "default": "internal",
+      "enum": ["public", "internal", "restricted"]
+    }
+  }
+}

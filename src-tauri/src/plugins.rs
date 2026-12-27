@@ -342,6 +342,39 @@ pub fn plugin_data_dir<R: Runtime>(app: AppHandle<R>) -> Result<String, String> 
     Ok(normalized.to_string_lossy().replace('\\', "/"))
 }
 
+/// Worker-only: returns the bundled plugins directory shipped with the app (or repo fallback in dev).
+pub fn plugin_bundled_dir<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    if let Ok(override_dir) = std::env::var("LLM_WIKI_BUNDLED_PLUGINS") {
+        let p = PathBuf::from(override_dir);
+        if p.is_dir() {
+            return Ok(Some(
+                plain_plugin_path(p).to_string_lossy().replace('\\', "/"),
+            ));
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidate = res_dir.join("plugins");
+        if candidate.is_dir() {
+            return Ok(Some(
+                plain_plugin_path(candidate)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            ));
+        }
+    }
+    let repo_dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("dist-plugins");
+    if repo_dist.is_dir() {
+        return Ok(Some(
+            plain_plugin_path(repo_dist)
+                .to_string_lossy()
+                .replace('\\', "/"),
+        ));
+    }
+    Ok(None)
+}
+
 /// Checks whether a plugin credential is stored, and when it was last updated (never returns the secret).
 #[tauri::command]
 pub fn plugin_credential_status(

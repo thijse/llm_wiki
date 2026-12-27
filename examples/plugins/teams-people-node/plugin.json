@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 1,
+  "id": "teams-people",
+  "name": "Teams People Directory",
+  "version": "0.1.0",
+  "description": "Imports people profiles from a Teams or Microsoft Graph export folder and maintains directory headers on person pages.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "changes.submit",
+    "sources.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync people directory",
+      "description": "Import directory profiles and update person pages.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview directory profiles",
+      "description": "Count directory profiles without writing files.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "exportFolder": "",
+      "updatePersonPages": true,
+      "dataClass": "internal"
+    }
+  }
+}

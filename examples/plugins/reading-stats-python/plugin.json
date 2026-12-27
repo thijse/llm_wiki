@@ -6,6 +6,8 @@
   "description": "Counts words and estimated reading time across the wiki using Python without an SDK.",
   "protocolVersion": 1,
   "kinds": ["librarian"],
+  "tags": ["librarian"],
+  "enabledByDefault": false,
   "runtime": {
     "kind": "python",
     "executable": "python",

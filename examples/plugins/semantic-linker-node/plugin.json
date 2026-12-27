@@ -6,6 +6,7 @@
   "description": "Finds meaningful connections between pages that share no obvious identifiers, using search and AI.",
   "protocolVersion": 1,
   "kinds": ["librarian"],
+  "tags": ["librarian", "content-generation"],
   "runtime": {
     "kind": "node",
     "entry": "worker.mjs",

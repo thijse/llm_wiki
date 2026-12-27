@@ -7,8 +7,8 @@ import { createRunStops } from "@/lib/runs"
 import { installWorkflowPorts } from "@/ports"
 import { createWorkerPorts } from "@/worker/ports"
 import { createReviewService } from "@/worker/review-service"
-import { AutomationEngine } from "./automation"
-import type { PluginSubscriptionSpec } from "./manifest"
+import { AutomationEngine, hasActivityCycle } from "./automation"
+import { parsePluginManifest, type PluginSubscriptionSpec } from "./manifest"
 
 const diskFiles = new Map<string, string>()
 const changeLog = new Map<
@@ -272,5 +272,95 @@ describe("Phase 8 AutomationEngine", () => {
     expect(expanderRuns).toBeLessThanOrEqual(2)
     expect(compressorRuns).toBe(1)
     expect(addedReviews.some((r) => r.type === "discussion")).toBe(true)
+  })
+
+  it("chains activities via afterActivities in order and stops cycles without looping", async () => {
+    const manifest = parsePluginManifest({
+      manifestVersion: 1,
+      id: "teams-chats",
+      name: "Teams Chats",
+      version: "0.1.0",
+      kinds: ["importer"],
+      runtime: { kind: "node", entry: "worker.mjs" },
+      subscriptions: [
+        {
+          id: "after-people",
+          afterActivities: ["plugin:teams-people"],
+          debounceMs: 10,
+        },
+      ],
+    })
+    expect(manifest.subscriptions?.[0]?.events).toEqual(["activity.completed"])
+    expect(manifest.subscriptions?.[0]?.afterActivities).toEqual(["plugin:teams-people"])
+
+    const order: string[] = []
+    engine.registerSubscriber({
+      targetId: "plugin:teams-chats",
+      authorId: "plugin:teams-chats",
+      enabled: true,
+      subscriptions: manifest.subscriptions ?? [],
+      execute: async ({ trigger }) => {
+        order.push(`teams-chats(${trigger})`)
+        return { pagesChanged: 0 }
+      },
+    })
+    engine.registerSubscriber({
+      targetId: "people-name-resolver",
+      authorId: "librarian:people-name-resolver",
+      enabled: true,
+      subscriptions: [
+        makeSub({
+          events: ["activity.completed"],
+          afterActivities: ["plugin:teams-chats"],
+          debounceMs: 10,
+        }),
+      ],
+      execute: async ({ trigger }) => {
+        order.push(`people-name-resolver(${trigger})`)
+        return { pagesChanged: 0 }
+      },
+    })
+    // Register a cyclic subscriber pointing back to teams-people -> visitedActivities blocks re-entry!
+    engine.registerSubscriber({
+      targetId: "plugin:teams-people",
+      authorId: "plugin:teams-people",
+      enabled: true,
+      subscriptions: [
+        makeSub({
+          events: ["activity.completed"],
+          afterActivities: ["people-name-resolver"],
+          debounceMs: 10,
+        }),
+      ],
+      execute: async ({ trigger }) => {
+        order.push(`teams-people(${trigger})`)
+        return { pagesChanged: 0 }
+      },
+    })
+
+    expect(
+      hasActivityCycle(
+        "plugin:teams-people",
+        ["people-name-resolver"],
+        new Map([
+          ["plugin:teams-chats", ["plugin:teams-people"]],
+          ["people-name-resolver", ["plugin:teams-chats"]],
+        ]),
+      ),
+    ).toBe(true)
+
+    engine.emit({
+      type: "activity.completed",
+      projectPath: "/proj",
+      activity: "plugin:teams-people",
+      author: "plugin:teams-people",
+      visitedActivities: ["plugin:teams-people"],
+    })
+
+    await new Promise((r) => setTimeout(r, 120))
+    expect(order).toEqual([
+      "teams-chats(after:plugin:teams-people)",
+      "people-name-resolver(after:plugin:teams-chats)",
+    ])
   })
 })

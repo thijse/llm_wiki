@@ -8,6 +8,7 @@ import { PluginRunner, type HostBridge } from "./plugin-runner"
 
 export interface PluginServiceOptions {
   rootDir?: string
+  bundledDir?: string
   publish?: (topic: string, payload: unknown) => void
 }
 
@@ -23,7 +24,14 @@ export function registerPluginService(
       registryPromise = (async () => {
         const dir = options.rootDir
           ?? await peer.request<string>("host.invoke", { command: "plugin_data_dir", args: {} })
-        const reg = new PluginRegistry(dir)
+        const bundledDir = options.bundledDir
+          ?? (options.rootDir
+            ? undefined
+            : await peer
+                .request<string | null>("host.invoke", { command: "plugin_bundled_dir", args: {} })
+                .then((val) => (typeof val === "string" && val.trim() ? val : undefined))
+                .catch(() => undefined))
+        const reg = new PluginRegistry(dir, bundledDir)
         await reg.ensureLoaded()
         return reg
       })().catch((err: unknown) => {
@@ -70,29 +78,32 @@ export function registerPluginService(
   const automation = createWorkerAutomation({ getRegistry, getRunner })
   registerAutomationService(peer, automation)
 
-  const notifyChanged = (list: InstalledPluginSummary[]) => {
-    automation.syncPlugins(list)
+  const notifyChanged = async (list: InstalledPluginSummary[]) => {
+    const reg = await getRegistry()
+    const triggers = await reg.getAutomationTriggers()
+    automation.syncPlugins(list, triggers)
     options.publish?.("plugins.changed", { plugins: list })
   }
 
   peer.handle("plugins.list", async () => {
     const reg = await getRegistry()
     const list = reg.list()
-    automation.syncPlugins(list)
+    const triggers = await reg.getAutomationTriggers()
+    automation.syncPlugins(list, triggers)
     return list
   })
 
   peer.handle("plugins.reload", async () => {
     const reg = await getRegistry()
     const list = await reg.reload()
-    notifyChanged(list)
+    await notifyChanged(list)
     return list
   })
 
   peer.handle("plugins.install", async (params) => {
     const reg = await getRegistry()
     const installed = await reg.installFromFolder(stringParam(params, "sourceDir"))
-    notifyChanged(reg.list())
+    await notifyChanged(reg.list())
     return installed
   })
 
@@ -101,7 +112,7 @@ export function registerPluginService(
     const pluginId = stringParam(params, "pluginId")
     const enabled = isRecord(params) && params.enabled === true
     const updated = await reg.setEnabled(pluginId, enabled)
-    notifyChanged(reg.list())
+    await notifyChanged(reg.list())
     return updated
   })
 
@@ -110,7 +121,7 @@ export function registerPluginService(
     const pluginId = stringParam(params, "pluginId")
     await reg.uninstall(pluginId)
     automation.engine.unregisterSubscriber(`plugin:${pluginId}`)
-    notifyChanged(reg.list())
+    await notifyChanged(reg.list())
     return { ok: true }
   })
 

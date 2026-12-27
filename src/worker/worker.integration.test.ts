@@ -90,6 +90,8 @@ async function fakeCommand(
       return []
     case "plugin_data_dir":
       return path.join(buildDir, "plugins")
+    case "plugin_bundled_dir":
+      return null
     default:
       unsupported.push(command)
       throw new Error(`Fake Rust core: unsupported command ${command}`)

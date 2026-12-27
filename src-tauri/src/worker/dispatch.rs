@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager, Runtime};
 #[cfg(test)]
 const WORKER_ONLY_COMMANDS: &[&str] = &[
     "store_get",
+    "plugin_bundled_dir",
     "plugin_credential_get",
     "plugin_assign_job",
     "plugin_release_job",
@@ -66,6 +67,7 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "anytxt_search",
     "store_get",
     "plugin_data_dir",
+    "plugin_bundled_dir",
     "plugin_credential_status",
     "plugin_credential_get",
     "plugin_assign_job",
@@ -339,6 +341,7 @@ pub async fn host_invoke<R: Runtime>(
         ),
         "store_get" => store_get(app, &arg::<String>(a, "name")?, &arg::<String>(a, "key")?),
         "plugin_data_dir" => to_json(crate::plugins::plugin_data_dir(app.clone())),
+        "plugin_bundled_dir" => to_json(crate::plugins::plugin_bundled_dir(app.clone())),
         "plugin_credential_status" => to_json(crate::plugins::plugin_credential_status(
             arg(a, "pluginId")?,
             arg(a, "key")?,

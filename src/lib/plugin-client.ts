@@ -3,7 +3,7 @@ import { queueMode } from "@/lib/ingest-queue-client"
 import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 import { pushSettingsToWorker } from "@/lib/worker-settings"
 import { isRecord } from "@/rpc/params"
-import type { PluginSettingsSnapshot } from "@/worker/plugin-registry"
+import type { ActivityTriggerConfig, PluginSettingsSnapshot } from "@/worker/plugin-registry"
 import type { PluginHealthResult, PluginRunResult } from "@/worker/plugin-runner"
 
 const PLUGIN_RUN_TIMEOUT_MS = 60 * 60_000
@@ -131,4 +131,18 @@ export async function isAutomationTargetPaused(
   if (queueMode() !== "worker") return false
   const res = await workerCall<{ paused?: boolean }>("automation.isPaused", { targetId, projectPath })
   return res.paused === true
+}
+
+export async function getAutomationTriggers(): Promise<Record<string, ActivityTriggerConfig>> {
+  if (queueMode() !== "worker") return {}
+  return workerCall<Record<string, ActivityTriggerConfig>>("automation.getTriggers", {})
+}
+
+export async function setAutomationTrigger(options: {
+  targetId: string
+  everyMinutes?: number
+  afterActivities?: string[]
+}): Promise<Record<string, ActivityTriggerConfig>> {
+  ensureWorkerEnabled()
+  return workerCall<Record<string, ActivityTriggerConfig>>("automation.setTrigger", options)
 }

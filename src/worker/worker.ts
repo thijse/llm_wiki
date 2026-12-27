@@ -85,15 +85,65 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerLintService(peer)
   registerLibrarianService(peer)
   const automation = registerPluginService(peer, { publish })
+  // Load bundled & installed plugin subscriptions at worker start so after-activity chains are active immediately.
+  automation.refreshFromRegistry().catch(() => undefined)
+  const completedRunIds = new Set<string>()
   onDomainTopic = (topic, payload) => {
     if (topic === "ingest.drained" && isRecord(payload) && typeof payload.projectPath === "string") {
+      const now = Date.now()
       automation.engine.emit({
         type: "ingest.completed",
         projectPath: payload.projectPath,
         author: "ingest",
         chainDepth: 0,
-        at: Date.now(),
+        at: now,
       })
+      automation.engine.emit({
+        type: "activity.completed",
+        projectPath: payload.projectPath,
+        activity: "ingest",
+        author: "ingest",
+        visitedActivities: ["ingest"],
+        chainDepth: 0,
+        at: now,
+      })
+      return
+    }
+    if (topic === "runs.changed" && isRecord(payload) && isRecord(payload.run)) {
+      const r = payload.run
+      const runId = typeof r.id === "string" ? r.id : ""
+      const activity = typeof r.activity === "string" ? r.activity : ""
+      const projectPath = typeof r.projectPath === "string" ? r.projectPath : ""
+      const state = typeof r.state === "string" ? r.state : ""
+      const trigger = typeof r.trigger === "string" ? r.trigger : ""
+      if (
+        !runId ||
+        !activity ||
+        !projectPath ||
+        state !== "done" ||
+        activity === "ingest" ||
+        trigger === "preview" ||
+        completedRunIds.has(runId)
+      ) {
+        return
+      }
+      completedRunIds.add(runId)
+      if (completedRunIds.size > 500) {
+        const oldest = completedRunIds.values().next().value
+        if (oldest) completedRunIds.delete(oldest)
+      }
+      if (!automation.engine.isRunningViaAutomation(activity, projectPath)) {
+        automation.engine.emit({
+          type: "activity.completed",
+          projectPath,
+          activity,
+          author: activity,
+          runId,
+          visitedActivities: [activity],
+          chainDepth: 0,
+          at: Date.now(),
+        })
+      }
     }
   }
   peer.handle("shutdown", async () => {

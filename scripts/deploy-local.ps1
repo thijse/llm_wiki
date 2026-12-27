@@ -80,9 +80,9 @@ foreach ($dir in 'dist', 'node_modules') {
     robocopy "$repo\mcp-server\$dir" "$InstallDir\mcp-server\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy $dir failed ($LASTEXITCODE)" }
 }
-# The background worker: Tauri copies these resources next to the build's exe.
+# The background worker and bundled plugins: Tauri copies these resources next to the build's exe.
 $buildDir = Split-Path $exe -Parent
-foreach ($dir in 'node', 'worker') {
+foreach ($dir in 'node', 'worker', 'plugins') {
     if (-not (Test-Path "$buildDir\$dir")) { throw "No $dir folder next to the build at $buildDir (run npm run build:$buildProfile)" }
     robocopy "$buildDir\$dir" "$InstallDir\$dir" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy $dir failed ($LASTEXITCODE)" }

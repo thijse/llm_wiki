@@ -4,8 +4,9 @@ node_modules/
 # Build outputs
 dist/
 dist-ssr/
-# Background worker bundle (npm run build:worker) and the Node runtime shipped with it
+# Background worker bundle (npm run build:worker), bundled plugins, and the Node runtime shipped with it
 dist-worker/
+dist-plugins/
 src-tauri/node/
 # RC artifacts pulled from CI for local Windows / Intel Mac verification.
 # These are pre-release binaries downloaded via `gh run download`, never
@@ -19,7 +20,7 @@ src-tauri/target/
 # .NET plugin build artifacts
 plugins-dotnet/**/bin/
 plugins-dotnet/**/obj/
-examples/plugins/outlook-mail-csharp/bin/
+examples/plugins/*/bin/
 
 # Tauri generated files
 src-tauri/gen/

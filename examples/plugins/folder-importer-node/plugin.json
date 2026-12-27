@@ -6,6 +6,7 @@
   "description": "Imports Markdown and text files from an external folder using stable IDs, checkpoints, and deletion safety.",
   "protocolVersion": 1,
   "kinds": ["importer"],
+  "tags": ["connector"],
   "runtime": {
     "kind": "node",
     "entry": "worker.mjs",

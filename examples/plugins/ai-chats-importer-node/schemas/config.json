@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "exportFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "AI chat export folder",
+      "description": "Folder containing conversations.json or exported chat JSON files.",
+      "default": ""
+    },
+    "minTurns": {
+      "type": "integer",
+      "title": "Minimum user questions",
+      "description": "Skip conversations with fewer than this many user prompts.",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 50
+    },
+    "dataClass": {
+      "type": "string",
+      "title": "Data classification",
+      "description": "Classification tag attached to imported AI chat sources.",
+      "default": "internal",
+      "enum": ["public", "internal", "restricted"]
+    }
+  }
+}

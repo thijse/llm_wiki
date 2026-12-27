@@ -1,0 +1,53 @@
+{
+  "manifestVersion": 1,
+  "id": "teams-chats",
+  "name": "Teams Chats Connector",
+  "version": "0.1.0",
+  "description": "Imports 1:1, group, and meeting chats from a Teams export folder into weekly source files and weekly digests.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "sources.submit",
+    "sources.status",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync Teams chats",
+      "description": "Import weekly chat transcripts and digests from the export folder.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview Teams chats",
+      "description": "Count conversations and weekly source files without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "after-teams-people",
+      "afterActivities": ["plugin:teams-people"],
+      "command": "run",
+      "debounceMs": 500,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "exportFolder": "",
+      "selfName": "",
+      "digestMaxMessages": 2,
+      "dataClass": "internal"
+    }
+  }
+}

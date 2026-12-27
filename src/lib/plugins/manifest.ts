@@ -67,6 +67,12 @@ export interface PluginUiSchema {
   groups: PluginUiGroup[]
 }
 
+export type ActivityCategoryTag =
+  | "connector"
+  | "content-generation"
+  | "librarian"
+  | "maintenance"
+
 export type WikiDomainEventType =
   | "source.accepted"
   | "ingest.completed"
@@ -74,6 +80,7 @@ export type WikiDomainEventType =
   | "pages.searchable"
   | "review.resolved"
   | "timer.fired"
+  | "activity.completed"
 
 export interface PluginSubscriptionSpec {
   id: string
@@ -81,6 +88,7 @@ export interface PluginSubscriptionSpec {
   command: string
   pathPrefixes: string[]
   ignoreAuthors: string[]
+  afterActivities?: string[]
   debounceMs: number
   minIntervalMs: number
   everySeconds?: number
@@ -102,6 +110,8 @@ export interface PluginManifest {
   description?: string
   protocolVersion: 1
   kinds: PluginKind[]
+  tags?: ActivityCategoryTag[]
+  enabledByDefault?: boolean
   runtime: PluginRuntimeSpec
   commands: PluginCommandSpec[]
   capabilities: string[]
@@ -121,6 +131,7 @@ export interface PluginManifest {
 export interface InstalledPluginSummary {
   manifest: PluginManifest
   enabled: boolean
+  bundled?: boolean
   installedAt: string
   packageDir: string
   configSchema: PluginConfigSchema | null
@@ -304,10 +315,34 @@ const ALLOWED_DOMAIN_EVENTS: readonly WikiDomainEventType[] = [
   "pages.searchable",
   "review.resolved",
   "timer.fired",
+  "activity.completed",
+]
+
+const ALLOWED_TAGS: readonly ActivityCategoryTag[] = [
+  "connector",
+  "content-generation",
+  "librarian",
+  "maintenance",
 ]
 
 function isDomainEvent(val: unknown): val is WikiDomainEventType {
   return typeof val === "string" && ALLOWED_DOMAIN_EVENTS.some((e) => e === val)
+}
+
+function isActivityCategoryTag(val: unknown): val is ActivityCategoryTag {
+  return typeof val === "string" && ALLOWED_TAGS.some((t) => t === val)
+}
+
+export function inferPluginTags(manifest: Pick<PluginManifest, "kinds" | "tags">): ActivityCategoryTag[] {
+  if (manifest.tags && manifest.tags.length > 0) return manifest.tags
+  const derived = new Set<ActivityCategoryTag>()
+  for (const kind of manifest.kinds) {
+    if (kind === "importer") derived.add("connector")
+    else if (kind === "librarian") derived.add("librarian")
+    else if (kind === "tool") derived.add("content-generation")
+  }
+  if (derived.size === 0) derived.add("content-generation")
+  return Array.from(derived)
 }
 
 function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
@@ -316,6 +351,7 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
   return raw.map((item, idx) => {
     if (!isRecord(item)) throw new Error(`subscriptions[${idx}] must be an object`)
     const id = requireString(item, "id", `subscriptions[${idx}]`)
+    const afterActivities = stringList(item.afterActivities, `subscriptions[${idx}].afterActivities`)
     const rawEvents = Array.isArray(item.events) ? item.events : []
     const events: WikiDomainEventType[] = []
     for (const ev of rawEvents) {
@@ -323,6 +359,9 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
         throw new Error(`Unknown subscription event "${String(ev)}" in "${id}"`)
       }
       events.push(ev)
+    }
+    if (afterActivities.length > 0 && !events.includes("activity.completed")) {
+      events.push("activity.completed")
     }
     if (events.length === 0) {
       throw new Error(`Subscription "${id}" must list at least one event`)
@@ -349,6 +388,7 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
       command: typeof item.command === "string" && item.command.trim() ? item.command.trim() : "run",
       pathPrefixes: stringList(item.pathPrefixes, `subscriptions[${idx}].pathPrefixes`),
       ignoreAuthors: stringList(item.ignoreAuthors, `subscriptions[${idx}].ignoreAuthors`),
+      afterActivities: afterActivities.length > 0 ? afterActivities : undefined,
       debounceMs,
       minIntervalMs,
       everySeconds,
@@ -413,6 +453,19 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
   }
   if (kinds.length === 0) kinds.push("tool")
 
+  let tags: ActivityCategoryTag[] | undefined
+  if (Array.isArray(raw.tags)) {
+    const parsedTags: ActivityCategoryTag[] = []
+    for (const t of raw.tags) {
+      if (!isActivityCategoryTag(t)) {
+        throw new Error(`Unknown plugin tag "${String(t)}"`)
+      }
+      if (!parsedTags.includes(t)) parsedTags.push(t)
+    }
+    if (parsedTags.length > 0) tags = parsedTags
+  }
+
+  const enabledByDefault = raw.enabledByDefault !== false
   const runtime = parseRuntime(raw.runtime)
   const commands = parseCommands(raw.commands)
   const capabilities = stringList(raw.capabilities, "capabilities")
@@ -453,6 +506,8 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
     description: typeof raw.description === "string" ? raw.description.trim() : undefined,
     protocolVersion: 1,
     kinds,
+    tags,
+    enabledByDefault,
     runtime,
     commands,
     capabilities,

@@ -22,8 +22,14 @@ import { isRecord } from "@/rpc/params"
 interface RegistryEntry {
   id: string
   enabled: boolean
+  bundled?: boolean
   installedAt: string
   packageDir: string
+}
+
+export interface ActivityTriggerConfig {
+  everyMinutes?: number
+  afterActivities?: string[]
 }
 
 interface StoredPluginSettings {
@@ -134,16 +140,22 @@ async function loadPackageFromDir(
 
 export class PluginRegistry {
   private readonly rootDir: string
+  private readonly bundledDir?: string
   private readonly loaded = new Map<string, InstalledPluginSummary>()
   private readonly pinnedDirs = new Map<string, number>()
   private initialized = false
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, bundledDir?: string) {
     this.rootDir = rootDir
+    this.bundledDir = bundledDir && bundledDir.trim() ? bundledDir.trim() : undefined
   }
 
   private get registryFile(): string {
     return path.join(this.rootDir, "registry.json")
+  }
+
+  private get triggersFile(): string {
+    return path.join(this.rootDir, "automation-triggers.json")
   }
 
   private settingsFile(pluginId: string): string {
@@ -180,6 +192,7 @@ export class PluginRegistry {
               return [{
                 id: item.id,
                 enabled: item.enabled !== false,
+                bundled: item.bundled === true,
                 installedAt: typeof item.installedAt === "string" ? item.installedAt : new Date().toISOString(),
                 packageDir: item.packageDir,
               }]
@@ -192,7 +205,12 @@ export class PluginRegistry {
       }
     }
 
+    const bundledOverrides = new Map<string, boolean>()
     for (const entry of entries) {
+      if (entry.bundled) {
+        bundledOverrides.set(entry.id, entry.enabled)
+        continue
+      }
       try {
         const summary = await loadPackageFromDir(entry.packageDir, entry.enabled, entry.installedAt)
         this.loaded.set(summary.manifest.id, summary)
@@ -200,6 +218,37 @@ export class PluginRegistry {
         console.warn(`[plugins] skipping broken package "${entry.id}":`, err)
       }
     }
+
+    if (this.bundledDir && (await pathExists(this.bundledDir))) {
+      try {
+        const children = await fs.readdir(this.bundledDir, { withFileTypes: true })
+        for (const child of children) {
+          if (!child.isDirectory()) continue
+          const candidateDir = path.join(this.bundledDir, child.name)
+          if (!(await pathExists(path.join(candidateDir, "plugin.json")))) continue
+          try {
+            const tempSummary = await loadPackageFromDir(candidateDir, true, "bundled")
+            const id = tempSummary.manifest.id
+            // User-installed package with the same id takes precedence over the bundled one.
+            if (this.loaded.has(id)) continue
+            const defaultEnabled = tempSummary.manifest.enabledByDefault !== false
+            const enabled = bundledOverrides.has(id)
+              ? (bundledOverrides.get(id) as boolean)
+              : defaultEnabled
+            this.loaded.set(id, {
+              ...tempSummary,
+              enabled,
+              bundled: true,
+            })
+          } catch (err) {
+            console.warn(`[plugins] skipping bundled package "${child.name}":`, err)
+          }
+        }
+      } catch (err) {
+        console.warn("[plugins] failed to scan bundled plugins folder:", err)
+      }
+    }
+
     this.initialized = true
     return this.list()
   }
@@ -208,6 +257,7 @@ export class PluginRegistry {
     const entries: RegistryEntry[] = Array.from(this.loaded.values()).map((item) => ({
       id: item.manifest.id,
       enabled: item.enabled,
+      bundled: item.bundled === true ? true : undefined,
       installedAt: item.installedAt,
       packageDir: item.packageDir,
     }))
@@ -261,7 +311,7 @@ export class PluginRegistry {
     this.loaded.set(id, installed)
     await this.saveRegistry()
 
-    if (previous && previous.packageDir !== installed.packageDir) {
+    if (previous && !previous.bundled && previous.packageDir !== installed.packageDir) {
       if ((this.pinnedDirs.get(normalizePath(previous.packageDir)) ?? 0) === 0) {
         await fs.rm(previous.packageDir, { recursive: true, force: true }).catch(() => undefined)
       }
@@ -283,6 +333,9 @@ export class PluginRegistry {
     await this.ensureLoaded()
     const existing = this.loaded.get(pluginId)
     if (!existing) return
+    if (existing.bundled) {
+      throw new Error(`"${existing.manifest.name}" comes with the app; disable it instead of uninstalling`)
+    }
     if ((this.pinnedDirs.get(normalizePath(existing.packageDir)) ?? 0) > 0) {
       throw new Error(`Cannot uninstall "${existing.manifest.name}" while a run is active`)
     }
@@ -493,6 +546,44 @@ export class PluginRegistry {
     }
     const rawHtml = await fs.readFile(entryFull, "utf8")
     return buildIsolatedPanelSrcDoc(rawHtml)
+  }
+
+  async getAutomationTriggers(): Promise<Record<string, ActivityTriggerConfig>> {
+    if (!(await pathExists(this.triggersFile))) return {}
+    try {
+      const raw = await readJsonFile(this.triggersFile)
+      if (!isRecord(raw)) return {}
+      const out: Record<string, ActivityTriggerConfig> = {}
+      for (const [key, val] of Object.entries(raw)) {
+        if (!isRecord(val)) continue
+        const everyMinutes = typeof val.everyMinutes === "number" && val.everyMinutes > 0
+          ? Math.floor(val.everyMinutes)
+          : undefined
+        const afterActivities = Array.isArray(val.afterActivities)
+          ? val.afterActivities.filter((x): x is string => typeof x === "string" && x.trim() !== "")
+          : undefined
+        out[key] = { everyMinutes, afterActivities }
+      }
+      return out
+    } catch {
+      return {}
+    }
+  }
+
+  async setAutomationTrigger(
+    targetId: string,
+    config: ActivityTriggerConfig,
+  ): Promise<Record<string, ActivityTriggerConfig>> {
+    const current = await this.getAutomationTriggers()
+    const everyMinutes = typeof config.everyMinutes === "number" && config.everyMinutes > 0
+      ? Math.max(1, Math.min(10_080, Math.floor(config.everyMinutes)))
+      : undefined
+    const afterActivities = config.afterActivities
+      ? Array.from(new Set(config.afterActivities.map((s) => s.trim()).filter(Boolean)))
+      : undefined
+    current[targetId] = { everyMinutes, afterActivities }
+    await writeJsonAtomic(this.triggersFile, current)
+    return current
   }
 }
 

@@ -141,6 +141,71 @@ AssertTrue(finish1.GetProperty("summary").GetString()!.Contains("Synced 4 messag
 AssertEqual(finish2.GetProperty("summary").GetString(), "No new Outlook messages since last sync", "Summary 2");
 Console.WriteLine("ok  OutlookConnectorPlugin JSON-RPC protocol and checkpoint sync");
 
+// 5. Verify CalendarGrouping and OutlookMeetingsPlugin over the shared C# library.
+var sampleMeetings = new List<CalendarMeetingItem>
+{
+    new(
+        EntryId: "cal-1",
+        SeriesKey: "series-weekly-sync",
+        Subject: "Weekly Engineering Sync",
+        OrganizerName: "Sara Lind",
+        OrganizerEmail: "sara@example.org",
+        Attendees: new[] { "Jan Jansen", "Elena Rostova" },
+        ResponseStatus: "accepted",
+        IsRecurring: true,
+        StartUtc: DateTimeOffset.Parse("2026-10-06T09:00:00Z"),
+        EndUtc: DateTimeOffset.Parse("2026-10-06T09:30:00Z"),
+        Location: "Room 4",
+        BodyText: "Recurring engineering check-in."),
+    new(
+        EntryId: "cal-2",
+        SeriesKey: "series-weekly-sync",
+        Subject: "Weekly Engineering Sync",
+        OrganizerName: "Sara Lind",
+        OrganizerEmail: "sara@example.org",
+        Attendees: new[] { "Jan Jansen", "Elena Rostova" },
+        ResponseStatus: "accepted",
+        IsRecurring: true,
+        StartUtc: DateTimeOffset.Parse("2026-10-13T09:00:00Z"),
+        EndUtc: DateTimeOffset.Parse("2026-10-13T09:30:00Z"),
+        Location: "Room 4",
+        BodyText: "Recurring engineering check-in."),
+    new(
+        EntryId: "cal-3",
+        SeriesKey: null,
+        Subject: "Architecture Deep Dive",
+        OrganizerName: "Jan Jansen",
+        OrganizerEmail: "jan@example.org",
+        Attendees: new[] { "Sara Lind" },
+        ResponseStatus: "organized",
+        IsRecurring: false,
+        StartUtc: DateTimeOffset.Parse("2026-10-20T14:00:00Z"),
+        EndUtc: DateTimeOffset.Parse("2026-10-20T15:00:00Z"),
+        Location: "Online",
+        BodyText: "Detailed agenda covering storage layout, plugin protocol, and review workflows."),
+    new(
+        EntryId: "cal-4",
+        SeriesKey: null,
+        Subject: "Quick Catch-up",
+        OrganizerName: "Jan Jansen",
+        OrganizerEmail: "jan@example.org",
+        Attendees: new[] { "Elena Rostova" },
+        ResponseStatus: "organized",
+        IsRecurring: false,
+        StartUtc: DateTimeOffset.Parse("2026-10-22T10:00:00Z"),
+        EndUtc: DateTimeOffset.Parse("2026-10-22T10:15:00Z"),
+        Location: "Online",
+        BodyText: "")
+};
+
+var meetingsPlugin = new OutlookMeetingsPlugin(new FakeCalendarReader(sampleMeetings));
+var meetingsHost = new FakePluginHost();
+var mFinish1 = await meetingsHost.RunPluginOnceAsync(meetingsPlugin, "outlook-meetings", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+AssertEqual(meetingsHost.SubmittedBatches.Count, 1, "Meetings sync submits one batch");
+AssertEqual(meetingsHost.SubmittedBatches[0].Records.Count, 3, "Recurring series + agenda meeting + short monthly digest");
+AssertTrue(mFinish1.GetProperty("summary").GetString()!.Contains("Synced 4 meeting(s)", StringComparison.Ordinal), "Meetings summary");
+Console.WriteLine("ok  OutlookMeetingsPlugin recurring series, agenda, and short-meetings grouping");
+
 return 0;
 
 sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceReader
@@ -152,4 +217,14 @@ sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceRea
         DateTimeOffset sinceUtc,
         CancellationToken cancellationToken) =>
         all.Where(m => m.ReceivedUtc > sinceUtc).ToList();
+}
+
+sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalendarSourceReader
+{
+    public HealthStatus CheckHealth() => new(true);
+
+    public IReadOnlyList<CalendarMeetingItem> ReadMeetingsSince(
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken) =>
+        all.Where(m => m.StartUtc > sinceUtc).ToList();
 }

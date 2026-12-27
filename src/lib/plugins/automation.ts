@@ -13,15 +13,45 @@ import { normalizePath } from "@/lib/path-utils"
 import type { PluginSubscriptionSpec, WikiDomainEventType } from "./manifest"
 
 export const MAX_CHAIN_DEPTH = 3
+export const MAX_ACTIVITY_CHAIN_STEPS = 8
 
 export interface WikiDomainEvent {
   type: WikiDomainEventType
   projectPath: string
   paths?: string[]
   author?: string
+  activity?: string
   runId?: string
   chainDepth?: number
+  visitedActivities?: string[]
   at?: number
+}
+
+/**
+ * Checks whether setting `targetId` to run after `afterActivities` introduces a direct or indirect loop.
+ */
+export function hasActivityCycle(
+  targetId: string,
+  afterActivities: readonly string[],
+  existingAfterByTarget: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  if (afterActivities.includes(targetId)) return true
+  // An edge `A` in `B.afterActivities` means: when `A` finishes, `B` runs (`A -> B`).
+  // A cycle exists if `targetId` can reach any member of `afterActivities` along existing `X -> Y` edges,
+  // equivalently if walking backwards from `afterActivities` via `afterActivities` reaches `targetId`.
+  const stack = [...afterActivities]
+  const seen = new Set<string>()
+  while (stack.length > 0) {
+    const cur = stack.pop()!
+    if (cur === targetId) return true
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    const upstream = existingAfterByTarget.get(cur) ?? []
+    for (const next of upstream) {
+      stack.push(next)
+    }
+  }
+  return false
 }
 
 export type EvaluationDecision =
@@ -55,6 +85,7 @@ export interface AutomationSubscriber {
 interface BucketState {
   events: WikiDomainEvent[]
   paths: Set<string>
+  visitedActivities: Set<string>
   maxChainDepth: number
   timer: ReturnType<typeof setTimeout> | null
   lastRunAt: number
@@ -76,12 +107,22 @@ function pathSignature(paths: readonly string[]): string {
 
 function matchesSubscription(
   sub: PluginSubscriptionSpec,
+  subscriberTargetId: string,
   subscriberAuthor: string,
   event: WikiDomainEvent,
 ): boolean {
   if (!sub.events.includes(event.type)) return false
   const depth = event.chainDepth ?? 0
-  if (depth >= MAX_CHAIN_DEPTH) return false
+
+  if (event.type === "activity.completed") {
+    if (!event.activity || event.activity === subscriberTargetId) return false
+    const allowed = sub.afterActivities ?? []
+    if (!allowed.includes(event.activity) && !allowed.includes("*")) return false
+    if ((event.visitedActivities ?? []).includes(subscriberTargetId)) return false
+    if (depth >= MAX_ACTIVITY_CHAIN_STEPS) return false
+  } else {
+    if (depth >= MAX_CHAIN_DEPTH) return false
+  }
 
   if (event.author) {
     if (event.author === subscriberAuthor) return false
@@ -107,6 +148,7 @@ export class AutomationEngine {
   private readonly pausedEvents = new Map<string, { projectPath: string; events: WikiDomainEvent[]; paths: Set<string> }>()
   private readonly intervalTimers = new Map<string, ReturnType<typeof setInterval>>()
   private readonly activeProjects = new Set<string>()
+  private readonly activeAutomationRuns = new Map<string, number>()
 
   registerSubscriber(sub: AutomationSubscriber): void {
     this.clearTimersFor(sub.targetId)
@@ -124,6 +166,26 @@ export class AutomationEngine {
   trackProject(projectPath: string): void {
     const norm = normalizePath(projectPath)
     if (norm) this.activeProjects.add(norm)
+  }
+
+  isRunningViaAutomation(targetId: string, projectPath: string): boolean {
+    return (this.activeAutomationRuns.get(pauseKey(targetId, projectPath)) ?? 0) > 0
+  }
+
+  afterEdgesByTarget(): Map<string, string[]> {
+    const out = new Map<string, string[]>()
+    for (const sub of this.subscribers.values()) {
+      if (!sub.enabled) continue
+      const list = new Set<string>()
+      for (const spec of sub.subscriptions) {
+        if (!spec.enabledByDefault) continue
+        for (const upstream of spec.afterActivities ?? []) {
+          if (upstream && upstream !== "*") list.add(upstream)
+        }
+      }
+      if (list.size > 0) out.set(sub.targetId, Array.from(list))
+    }
+    return out
   }
 
   isPaused(targetId: string, projectPath: string): boolean {
@@ -147,6 +209,7 @@ export class AutomationEngine {
         this.recordPausedEvents(targetId, normProject, bucket.events)
         bucket.events = []
         bucket.paths.clear()
+        bucket.visitedActivities.clear()
       }
     }
   }
@@ -164,13 +227,17 @@ export class AutomationEngine {
 
     // Catch up ONCE per matching subscription with all coalesced events!
     for (const spec of subscriber.subscriptions) {
-      const matching = held.events.filter((e) => matchesSubscription(spec, subscriber.authorId, e))
+      const matching = held.events.filter((e) =>
+        matchesSubscription(spec, subscriber.targetId, subscriber.authorId, e),
+      )
       if (matching.length === 0) continue
       const bKey = bucketKey(targetId, spec.id, normProject)
       const bucket = this.ensureBucket(bKey)
       for (const ev of matching) {
         bucket.events.push(ev)
         for (const p of ev.paths ?? []) bucket.paths.add(p)
+        if (ev.activity) bucket.visitedActivities.add(ev.activity)
+        for (const v of ev.visitedActivities ?? []) bucket.visitedActivities.add(v)
       }
       await this.flushBucket(subscriber, spec, normProject, bucket, "catch-up")
     }
@@ -193,6 +260,7 @@ export class AutomationEngine {
       }
       bucket.events = []
       bucket.paths.clear()
+      bucket.visitedActivities.clear()
     }
   }
 
@@ -206,7 +274,7 @@ export class AutomationEngine {
 
       if (this.isPaused(subscriber.targetId, normProject)) {
         const anySubMatches = subscriber.subscriptions.some((s) =>
-          matchesSubscription(s, subscriber.authorId, event),
+          matchesSubscription(s, subscriber.targetId, subscriber.authorId, event),
         )
         if (anySubMatches) {
           this.recordPausedEvents(subscriber.targetId, normProject, [event])
@@ -216,7 +284,7 @@ export class AutomationEngine {
 
       for (const spec of subscriber.subscriptions) {
         if (!spec.enabledByDefault) continue
-        if (!matchesSubscription(spec, subscriber.authorId, event)) continue
+        if (!matchesSubscription(spec, subscriber.targetId, subscriber.authorId, event)) continue
         this.enqueueForSubscription(subscriber, spec, normProject, event)
       }
     }
@@ -255,6 +323,7 @@ export class AutomationEngine {
       bucket = {
         events: [],
         paths: new Set<string>(),
+        visitedActivities: new Set<string>(),
         maxChainDepth: 0,
         timer: null,
         lastRunAt: 0,
@@ -276,6 +345,8 @@ export class AutomationEngine {
     const bucket = this.ensureBucket(bKey)
     bucket.events.push(event)
     for (const p of event.paths ?? []) bucket.paths.add(p)
+    if (event.activity) bucket.visitedActivities.add(event.activity)
+    for (const v of event.visitedActivities ?? []) bucket.visitedActivities.add(v)
     bucket.maxChainDepth = Math.max(bucket.maxChainDepth, event.chainDepth ?? 0)
 
     if (bucket.timer) clearTimeout(bucket.timer)
@@ -285,9 +356,13 @@ export class AutomationEngine {
     const rateWait = Math.max(0, earliestNext - now)
     const waitMs = Math.max(spec.debounceMs, rateWait)
 
+    const triggerLabel = event.type === "activity.completed" && event.activity
+      ? `after:${event.activity}`
+      : `event:${event.type}`
+
     bucket.timer = setTimeout(() => {
       bucket.timer = null
-      this.flushBucket(subscriber, spec, projectPath, bucket, `event:${event.type}`).catch((err: unknown) => {
+      this.flushBucket(subscriber, spec, projectPath, bucket, triggerLabel).catch((err: unknown) => {
         console.warn(`[automation] failed run for ${subscriber.targetId}:`, err)
       })
     }, waitMs)
@@ -305,10 +380,24 @@ export class AutomationEngine {
 
     const batchEvents = [...bucket.events]
     const batchPaths = Array.from(bucket.paths).sort()
-    const sig = pathSignature(batchPaths)
+    const visited = Array.from(bucket.visitedActivities)
+    const completedParents = Array.from(
+      new Set(
+        batchEvents
+          .filter((e) => e.type === "activity.completed" && Boolean(e.activity))
+          .map((e) => e.activity as string),
+      ),
+    )
+    const effectiveTrigger = completedParents.length > 0 && trigger.startsWith("after:")
+      ? `after:${completedParents.join(",")}`
+      : trigger
+    const sig = completedParents.length > 0
+      ? `after:${completedParents.sort().join(",")}\0${pathSignature(batchPaths)}`
+      : pathSignature(batchPaths)
     const chainDepth = bucket.maxChainDepth
     bucket.events = []
     bucket.paths.clear()
+    bucket.visitedActivities.clear()
     bucket.maxChainDepth = 0
 
     if (bucket.suppressedSignature !== null && sig === bucket.suppressedSignature) {
@@ -318,6 +407,9 @@ export class AutomationEngine {
     bucket.suppressedSignature = null
 
     let customInput: Record<string, unknown> = { paths: batchPaths }
+    if (completedParents.length > 0) {
+      customInput.afterActivities = completedParents
+    }
     if (spec.useDecisionStep && subscriber.evaluate) {
       const decision = await subscriber.evaluate({
         subscription: spec,
@@ -331,11 +423,12 @@ export class AutomationEngine {
       if (decision.action === "defer") {
         for (const ev of batchEvents) bucket.events.push(ev)
         for (const p of batchPaths) bucket.paths.add(p)
+        for (const v of visited) bucket.visitedActivities.add(v)
         bucket.maxChainDepth = chainDepth
         if (bucket.timer) clearTimeout(bucket.timer)
         bucket.timer = setTimeout(() => {
           bucket.timer = null
-          this.flushBucket(subscriber, spec, projectPath, bucket, trigger).catch(() => undefined)
+          this.flushBucket(subscriber, spec, projectPath, bucket, effectiveTrigger).catch(() => undefined)
         }, Math.max(50, decision.delayMs))
         return
       }
@@ -344,29 +437,46 @@ export class AutomationEngine {
       }
     }
 
+    const activeKey = pauseKey(subscriber.targetId, projectPath)
+    this.activeAutomationRuns.set(activeKey, (this.activeAutomationRuns.get(activeKey) ?? 0) + 1)
     bucket.runningSignature = sig
     bucket.lastRunAt = Date.now()
     try {
       const outcome = await subscriber.execute({
         subscription: spec,
         projectPath,
-        trigger,
+        trigger: effectiveTrigger,
         paths: batchPaths,
         input: customInput,
         chainDepth,
       })
-      if (!outcome.stopped && outcome.pagesChanged > 0) {
+      if (!outcome.stopped) {
         this.emit({
-          type: "pages.changed",
+          type: "activity.completed",
           projectPath,
-          paths: outcome.changedPaths ?? batchPaths,
+          activity: subscriber.targetId,
           author: subscriber.authorId,
+          paths: outcome.changedPaths ?? batchPaths,
           chainDepth: chainDepth + 1,
+          visitedActivities: Array.from(new Set([...visited, subscriber.targetId])),
           at: Date.now(),
         })
+        if (outcome.pagesChanged > 0) {
+          this.emit({
+            type: "pages.changed",
+            projectPath,
+            paths: outcome.changedPaths ?? batchPaths,
+            author: subscriber.authorId,
+            chainDepth: chainDepth + 1,
+            at: Date.now(),
+          })
+        }
       }
     } finally {
       bucket.runningSignature = null
+      const rem = (this.activeAutomationRuns.get(activeKey) ?? 1) - 1
+      if (rem <= 0) this.activeAutomationRuns.delete(activeKey)
+      else this.activeAutomationRuns.set(activeKey, rem)
     }
   }
 
@@ -379,12 +489,17 @@ export class AutomationEngine {
       const tKey = `${subscriber.targetId}\0${spec.id}`
       const handle = setInterval(() => {
         for (const projectPath of this.activeProjects) {
-          this.emit({
+          const timerEvent: WikiDomainEvent = {
             type: "timer.fired",
             projectPath,
             chainDepth: 0,
             at: Date.now(),
-          })
+          }
+          if (this.isPaused(subscriber.targetId, projectPath)) {
+            this.recordPausedEvents(subscriber.targetId, projectPath, [timerEvent])
+          } else {
+            this.enqueueForSubscription(subscriber, spec, projectPath, timerEvent)
+          }
         }
       }, intervalMs)
       handle.unref?.()

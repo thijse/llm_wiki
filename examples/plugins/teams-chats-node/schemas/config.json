@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "exportFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "Teams export folder",
+      "description": "Folder containing chats.json or *.chat.json files.",
+      "default": ""
+    },
+    "selfName": {
+      "type": "string",
+      "title": "Your display name",
+      "description": "Used to name 1:1 chats after the other participant.",
+      "default": ""
+    },
+    "digestMaxMessages": {
+      "type": "integer",
+      "title": "Digest threshold (messages per week)",
+      "description": "Weekly chat buckets with at most this many messages are bundled into a single weekly digest.",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 20
+    },
+    "dataClass": {
+      "type": "string",
+      "title": "Data classification",
+      "description": "Classification tag attached to imported chat sources.",
+      "default": "internal",
+      "enum": ["public", "internal", "restricted"]
+    }
+  }
+}
