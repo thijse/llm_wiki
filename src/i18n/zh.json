@@ -1166,6 +1166,14 @@
     "needsModel": "请先在设置中配置 AI 模型。",
     "preview": "预览",
     "pluginDisabled": "此插件已在设置的“插件”页面中停用。",
+    "runsAfter": "在以下活动完成后运行：{{names}}",
+    "tags": {
+      "all": "全部",
+      "connector": "连接器",
+      "content-generation": "内容生成",
+      "librarian": "整理器",
+      "maintenance": "维护"
+    },
     "earlierRuns": "更早的运行",
     "otherProjects": "其他项目中的工作",
     "workerDown": {

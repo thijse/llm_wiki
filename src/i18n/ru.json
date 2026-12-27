@@ -1166,6 +1166,14 @@
     "needsModel": "Сначала настройте модель ИИ в Настройках.",
     "preview": "Предпросмотр",
     "pluginDisabled": "Этот плагин выключен в Настройках, Плагины.",
+    "runsAfter": "Запускается после: {{names}}",
+    "tags": {
+      "all": "Все",
+      "connector": "Коннектор",
+      "content-generation": "Генерация контента",
+      "librarian": "Библиотекарь",
+      "maintenance": "Обслуживание"
+    },
     "earlierRuns": "Предыдущие запуски",
     "otherProjects": "Работа в других проектах",
     "workerDown": {

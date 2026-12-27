@@ -17,9 +17,12 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
+  ACTIVITY_CATEGORY_TAGS,
   ACTIVITY_IDS,
+  BUILTIN_ACTIVITY_TAGS,
   durationMs,
   formatDuration,
+  matchesActivityTagFilter,
   otherProjectRuns,
   progressShare,
   projectLabel,
@@ -28,6 +31,7 @@ import {
   summarizeActivity,
   watchedFolderTimer,
   workerWarning,
+  type ActivityCategoryTag,
   type ActivityId,
   type ActivitySummary,
   type WorkerWarning,
@@ -44,11 +48,13 @@ import {
 } from "@/lib/ingest-queue-client"
 import { requestSettingsSection } from "@/lib/settings-nav"
 import {
+  getAutomationTriggers,
   listInstalledPlugins,
   runInstalledPlugin,
   subscribePluginChanges,
 } from "@/lib/plugin-client"
-import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
+import { inferPluginTags, type InstalledPluginSummary } from "@/lib/plugins/manifest"
+import type { ActivityTriggerConfig } from "@/worker/plugin-registry"
 import { workerRestart } from "@/commands/worker"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
@@ -136,6 +142,7 @@ export function RunLog({ run }: { run: RunRecord }) {
 interface CardProps {
   activity: string
   summary: ActivitySummary
+  tags?: ActivityCategoryTag[]
   titleOverride?: string
   descriptionOverride?: string
   onRunNow?: () => void
@@ -156,6 +163,7 @@ interface CardProps {
 function ActivityCard({
   activity,
   summary,
+  tags = [],
   titleOverride,
   descriptionOverride,
   onRunNow,
@@ -185,8 +193,18 @@ function ActivityCard({
       <button type="button" className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => setOpen(!open)}>
         <StatusIcon summary={summary} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="font-medium">{titleOverride ?? t(`activityPage.activities.${activity}.name`)}</span>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium">{titleOverride ?? t(`activityPage.activities.${activity}.name`)}</span>
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal text-muted-foreground"
+                >
+                  {t(`activityPage.tags.${tag}`)}
+                </span>
+              ))}
+            </div>
             <span className="shrink-0 text-xs text-muted-foreground">
               {running ? t("activityPage.workingSince", { time: new Date(running.startedAt).toLocaleTimeString() }) : t("activityPage.lastRun", { date: lastRun })}
             </span>
@@ -288,6 +306,7 @@ export function ActivityView() {
   const markSeen = useRunStore((s) => s.markSeen)
   const [queue, setQueue] = useState(() => getQueueSummary())
   const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
+  const [triggers, setTriggers] = useState<Record<string, ActivityTriggerConfig>>({})
   const workerStatus = useWorkerStatusStore((s) => s.status)
   const workerDownSince = useWorkerStatusStore((s) => s.downSince)
   const warning = workerWarning(workerStatus, workerDownSince)
@@ -301,16 +320,19 @@ export function ActivityView() {
   useEffect(() => {
     if (!workerStatus?.enabled || workerStatus.state !== "ready") {
       setPlugins([])
+      setTriggers({})
       return
     }
-    listInstalledPlugins()
-      .then((list) => setPlugins(list))
-      .catch((err: unknown) => console.warn("[Activity] Failed to load plugins:", err))
-    return subscribePluginChanges(() => {
+    const refresh = () => {
       listInstalledPlugins()
         .then((list) => setPlugins(list))
+        .catch((err: unknown) => console.warn("[Activity] Failed to load plugins:", err))
+      getAutomationTriggers()
+        .then((map) => setTriggers(map))
         .catch(() => undefined)
-    })
+    }
+    refresh()
+    return subscribePluginChanges(refresh)
   }, [workerStatus?.enabled, workerStatus?.state, workerStatus?.generation])
 
   if (!project) return <ActivityPageContent runs={runs} />
@@ -318,6 +340,30 @@ export function ActivityView() {
   const openSettings = (section: string, pluginId?: string) => () => {
     requestSettingsSection(section, pluginId)
     setActiveView("settings")
+  }
+  const activityDisplayName = (targetId: string): string => {
+    if (targetId.startsWith("plugin:")) {
+      const pid = targetId.slice("plugin:".length)
+      const found = plugins.find((p) => p.manifest.id === pid)
+      return found ? found.manifest.name : pid
+    }
+    return t(`activityPage.activities.${targetId}.name`, { defaultValue: targetId })
+  }
+  const triggerNotesFor = (targetId: string): string[] => {
+    const tr = triggers[targetId]
+    if (!tr) return []
+    const out: string[] = []
+    if (tr.everyMinutes && tr.everyMinutes > 0) {
+      out.push(t("activityPage.timerOn", { minutes: tr.everyMinutes }))
+    }
+    if (tr.afterActivities && tr.afterActivities.length > 0) {
+      out.push(
+        t("activityPage.runsAfter", {
+          names: tr.afterActivities.map(activityDisplayName).join(", "),
+        }),
+      )
+    }
+    return out
   }
   const runLint = () => {
     import("@/lib/lint-run")
@@ -378,39 +424,56 @@ export function ActivityView() {
     ingest: {
       onRunNow: checkSources,
       runNowLabelKey: "activityPage.checkNow",
-      onOpenSettings: () => setActiveView("sources"),
-      openLabelKey: "activityPage.openSources",
+      onOpenSettings: openSettings("activity", "ingest"),
       notes: queueNote ? [queueNote] : [],
-      extraButtons: ingestButtons,
+      extraButtons: [
+        ...ingestButtons,
+        { key: "sources", label: t("activityPage.openSources"), onClick: () => setActiveView("sources") },
+      ],
     },
     "scheduled-import": {
       onRunNow: scanWatchedFolder,
       runNowDisabled: timer === "no-folder",
       runNowHintKey: "activityPage.needsFolder",
-      onOpenSettings: openSettings("scheduled-import"),
+      onOpenSettings: openSettings("activity", "scheduled-import"),
       notes: [timer === "on" ? t("activityPage.timerOn", { minutes: scheduledImportConfig.interval }) : timer === "off" ? t("activityPage.timerOff") : t("activityPage.needsFolder")],
       extraButtons: watchedButtons,
     },
-    lint: { onRunNow: runLint, onOpenSettings: () => setActiveView("lint"), openLabelKey: "activityPage.openFindings" },
+    lint: {
+      onRunNow: runLint,
+      onOpenSettings: openSettings("activity", "lint"),
+      extraButtons: [
+        { key: "findings", label: t("activityPage.openFindings"), onClick: () => setActiveView("lint") },
+      ],
+    },
     "duplicate-scan": {
       onRunNow: scanDuplicates,
       runNowDisabled: !hasUsableLlm(llmConfig),
       runNowHintKey: "activityPage.needsModel",
-      onOpenSettings: () => setActiveView("duplicates"),
-      openLabelKey: "activityPage.openFindings",
+      onOpenSettings: openSettings("activity", "duplicate-scan"),
+      extraButtons: [
+        { key: "findings", label: t("activityPage.openFindings"), onClick: () => setActiveView("duplicates") },
+      ],
     },
     "list-builder": {
       onRunNow: runBuiltInLibrarian("list-builder"),
+      onOpenSettings: openSettings("activity", "list-builder"),
+      notes: triggerNotesFor("list-builder"),
     },
     "source-list-linker": {
       onRunNow: runBuiltInLibrarian("source-list-linker"),
+      onOpenSettings: openSettings("activity", "source-list-linker"),
+      notes: triggerNotesFor("source-list-linker"),
     },
     "people-name-resolver": {
       onRunNow: runBuiltInLibrarian("people-name-resolver"),
+      onOpenSettings: openSettings("activity", "people-name-resolver"),
+      notes: triggerNotesFor("people-name-resolver"),
     },
   }
 
   const pluginCards: PluginCardItem[] = plugins.map((plugin) => {
+    const activityKey = `plugin:${plugin.manifest.id}`
     const previewCmd = plugin.manifest.commands.find((c) => c.preview)
     const extraButtons: NonNullable<CardProps["extraButtons"]> = []
     if (plugin.enabled && previewCmd) {
@@ -428,8 +491,13 @@ export function ActivityView() {
         },
       })
     }
+    const cardNotes = [
+      ...(!plugin.enabled ? [t("activityPage.pluginDisabled")] : []),
+      ...triggerNotesFor(activityKey),
+    ]
     return {
-      activity: `plugin:${plugin.manifest.id}`,
+      activity: activityKey,
+      tags: inferPluginTags(plugin.manifest),
       title: `${plugin.manifest.name} (v${plugin.manifest.version})`,
       description: plugin.manifest.description ?? plugin.manifest.id,
       onRunNow: () => {
@@ -442,8 +510,8 @@ export function ActivityView() {
       },
       runNowDisabled: !plugin.enabled,
       runNowHintKey: !plugin.enabled ? "activityPage.pluginDisabled" : undefined,
-      onOpenSettings: openSettings("plugins", plugin.manifest.id),
-      notes: !plugin.enabled ? [t("activityPage.pluginDisabled")] : [],
+      onOpenSettings: openSettings("activity", activityKey),
+      notes: cardNotes,
       extraButtons,
     }
   })
@@ -493,6 +561,7 @@ type CardActions = Partial<Record<ActivityId, Omit<CardProps, "activity" | "summ
 
 export interface PluginCardItem {
   activity: string
+  tags?: ActivityCategoryTag[]
   title: string
   description: string
   onRunNow?: () => void
@@ -510,6 +579,7 @@ export function ActivityPageContent({
   plugins = [],
   workerWarning: warning = null,
   onRestartWorker,
+  initialTagFilter = "all",
 }: {
   projectPath?: string
   runs: RunRecord[]
@@ -517,12 +587,25 @@ export function ActivityPageContent({
   plugins?: PluginCardItem[]
   workerWarning?: WorkerWarning | null
   onRestartWorker?: () => void
+  initialTagFilter?: ActivityCategoryTag | "all"
 }) {
   const { t } = useTranslation()
+  const [selectedTag, setSelectedTag] = useState<ActivityCategoryTag | "all">(initialTagFilter)
   if (!projectPath) {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t("activityPage.noProject")}</div>
   }
   const elsewhere = otherProjectRuns(runs, projectPath)
+  const totalCount = ACTIVITY_IDS.length + plugins.length
+  const countForTag = (tag: ActivityCategoryTag) =>
+    ACTIVITY_IDS.filter((id) => matchesActivityTagFilter(BUILTIN_ACTIVITY_TAGS[id], tag)).length +
+    plugins.filter((p) => matchesActivityTagFilter(p.tags, tag)).length
+
+  const visibleBuiltins = ACTIVITY_IDS.filter((id) =>
+    matchesActivityTagFilter(BUILTIN_ACTIVITY_TAGS[id], selectedTag),
+  )
+  const visiblePlugins = plugins.filter((p) =>
+    matchesActivityTagFilter(p.tags, selectedTag),
+  )
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
@@ -531,14 +614,56 @@ export function ActivityPageContent({
           <h2 className="text-lg font-semibold">{t("activityPage.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("activityPage.subtitle")}</p>
         </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedTag === "all"}
+            onClick={() => setSelectedTag("all")}
+            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+              selectedTag === "all"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-background text-muted-foreground hover:bg-muted"
+            }`}
+          >
+            {t("activityPage.tags.all")} ({totalCount})
+          </button>
+          {ACTIVITY_CATEGORY_TAGS.map((tag) => {
+            const count = countForTag(tag)
+            const active = selectedTag === tag
+            return (
+              <button
+                key={tag}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedTag(tag)}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                  active
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                {t(`activityPage.tags.${tag}`)} ({count})
+              </button>
+            )
+          })}
+        </div>
         {warning && <WorkerWarningBanner warning={warning} onRestart={onRestartWorker} />}
-        {ACTIVITY_IDS.map((activity) => (
-          <ActivityCard key={activity} activity={activity} summary={summarizeActivity(runs, activity, projectPath)} {...actions[activity]} />
+        {visibleBuiltins.map((activity) => (
+          <ActivityCard
+            key={activity}
+            activity={activity}
+            tags={BUILTIN_ACTIVITY_TAGS[activity]}
+            summary={summarizeActivity(runs, activity, projectPath)}
+            {...actions[activity]}
+          />
         ))}
-        {plugins.map((plugin) => (
+        {visiblePlugins.map((plugin) => (
           <ActivityCard
             key={plugin.activity}
             activity={plugin.activity}
+            tags={plugin.tags}
             titleOverride={plugin.title}
             descriptionOverride={plugin.description}
             summary={summarizeActivity(runs, plugin.activity, projectPath)}

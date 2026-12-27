@@ -1166,6 +1166,14 @@
     "needsModel": "Set up an AI model in Settings first.",
     "preview": "Preview",
     "pluginDisabled": "This plugin is turned off in Settings, Plugins.",
+    "runsAfter": "Runs after: {{names}}",
+    "tags": {
+      "all": "All",
+      "connector": "Connector",
+      "content-generation": "Content generation",
+      "librarian": "Librarian",
+      "maintenance": "Maintenance"
+    },
     "earlierRuns": "Earlier runs",
     "otherProjects": "Working in other projects",
     "workerDown": {

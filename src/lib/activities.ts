@@ -3,7 +3,10 @@
  * card shows. An activity is a kind of work; it often matches one plugin, but not always.
  */
 import { sameProject, type RunProgress, type RunRecord } from "@/lib/runs"
+import type { ActivityCategoryTag } from "@/lib/plugins/manifest"
 import type { WorkerStatus } from "@/commands/worker"
+
+export type { ActivityCategoryTag }
 
 export type ActivityId =
   | "ingest"
@@ -24,6 +27,31 @@ export const ACTIVITY_IDS: ActivityId[] = [
   "source-list-linker",
   "people-name-resolver",
 ]
+
+export const ACTIVITY_CATEGORY_TAGS: readonly ActivityCategoryTag[] = [
+  "connector",
+  "content-generation",
+  "librarian",
+  "maintenance",
+]
+
+export const BUILTIN_ACTIVITY_TAGS: Record<ActivityId, ActivityCategoryTag[]> = {
+  ingest: ["content-generation"],
+  "scheduled-import": ["connector"],
+  lint: ["maintenance"],
+  "duplicate-scan": ["maintenance"],
+  "list-builder": ["content-generation", "librarian"],
+  "source-list-linker": ["librarian"],
+  "people-name-resolver": ["librarian"],
+}
+
+export function matchesActivityTagFilter(
+  tags: readonly ActivityCategoryTag[] | undefined,
+  filter: ActivityCategoryTag | "all",
+): boolean {
+  if (filter === "all") return true
+  return Boolean(tags && tags.includes(filter))
+}
 
 /** The parts of the ingest queue's summary the ingest card uses. */
 export interface QueueCounts {

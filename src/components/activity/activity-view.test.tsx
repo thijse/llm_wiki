@@ -113,4 +113,44 @@ describe("ActivityPageContent", () => {
     expect(html).toContain("Updated tag index (4 tag(s))")
     expect(html).toContain(">Preview<")
   })
+
+  it("displays category tag filter chips and filters built-in and plugin cards by tag", () => {
+    const plugins = [
+      {
+        activity: "plugin:outlook-mail",
+        tags: ["connector" as const],
+        title: "Outlook Mail Connector (v0.1.0)",
+        description: "Imports emails.",
+      },
+      {
+        activity: "plugin:semantic-linker",
+        tags: ["librarian" as const, "content-generation" as const],
+        title: "Semantic Linker (v0.1.0)",
+        description: "Links related pages.",
+      },
+    ]
+
+    const allHtml = renderToStaticMarkup(
+      <ActivityPageContent projectPath="C:/Wiki/P" runs={[]} plugins={plugins} />,
+    )
+    expect(allHtml).toContain("All (9)")
+    expect(allHtml).toContain("Connector (2)")
+    expect(allHtml).toContain("Content generation (3)")
+    expect(allHtml).toContain("Librarian (4)")
+    expect(allHtml).toContain("Maintenance (2)")
+
+    const connectorsOnly = renderToStaticMarkup(
+      <ActivityPageContent
+        projectPath="C:/Wiki/P"
+        runs={[]}
+        plugins={plugins}
+        initialTagFilter="connector"
+      />,
+    )
+    expect(connectorsOnly).toContain("Watched folder")
+    expect(connectorsOnly).toContain("Outlook Mail Connector (v0.1.0)")
+    expect(connectorsOnly).not.toContain("Processing sources")
+    expect(connectorsOnly).not.toContain("Duplicate scan")
+    expect(connectorsOnly).not.toContain("Semantic Linker (v0.1.0)")
+  })
 })

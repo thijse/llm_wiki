@@ -1166,6 +1166,14 @@
     "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
     "preview": "Anteprima",
     "pluginDisabled": "Questo plugin è disattivato in Impostazioni, Plugin.",
+    "runsAfter": "Si avvia dopo: {{names}}",
+    "tags": {
+      "all": "Tutte",
+      "connector": "Connettore",
+      "content-generation": "Generazione contenuti",
+      "librarian": "Bibliotecario",
+      "maintenance": "Manutenzione"
+    },
     "earlierRuns": "Esecuzioni precedenti",
     "otherProjects": "In corso in altri progetti",
     "workerDown": {
