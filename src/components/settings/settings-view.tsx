@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
+  Activity,
   Bot,
   Binary,
   Globe,
@@ -10,12 +11,9 @@ import {
   Network,
   History,
   Wrench,
-  Clock,
-  FolderSync,
   Server,
   Settings,
   FileText,
-  Blocks,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { invoke } from "@tauri-apps/api/core"
@@ -23,7 +21,7 @@ import { disable as disableAutostart, enable as enableAutostart } from "@tauri-a
 import i18n from "@/i18n"
 import { Button } from "@/components/ui/button"
 import { useWikiStore } from "@/stores/wiki-store"
-import { takeSettingsSection } from "@/lib/settings-nav"
+import { takeRequestedPluginId, takeSettingsSection } from "@/lib/settings-nav"
 import { useChatStore } from "@/stores/chat-store"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
 import { useZoomStore } from "@/stores/zoom-store"
@@ -47,12 +45,15 @@ import { WebSearchSection } from "./sections/web-search-section"
 import { OutputSection } from "./sections/output-section"
 import { InterfaceSection } from "./sections/interface-section"
 import { NetworkSection } from "./sections/network-section"
-import { ScheduledImportSection } from "./sections/scheduled-import-section"
-import { SourceWatchSection } from "./sections/source-watch-section"
+import {
+  ActivitySettingsSection,
+  resolveInitialActivitySubsection,
+  usesGlobalSettingsSaveBar,
+  type ActivitySettingsSubsection,
+} from "./sections/activity-settings-section"
 import { MineruSection } from "./sections/mineru-section"
 import { ApiServerSection } from "./sections/api-server-section"
 import { GeneralSection } from "./sections/general-section"
-import { PluginsSection } from "./sections/plugins-section"
 import { ChangelogSection } from "./sections/changelog-section"
 import { MaintenanceSection } from "./sections/maintenance-section"
 import { AboutSection } from "./sections/about-section"
@@ -64,11 +65,9 @@ type CategoryId =
   | "multimodal"
   | "web-search"
   | "network"
-  | "source-watch"
-  | "scheduled-import"
+  | "activity"
   | "mineru"
   | "api-server"
-  | "plugins"
   | "output"
   | "interface"
   | "maintenance"
@@ -91,11 +90,9 @@ const CATEGORIES: Category[] = [
   { id: "multimodal", labelKey: "settings.categories.multimodal", icon: ImageIcon },
   { id: "web-search", labelKey: "settings.categories.webSearch", icon: Globe },
   { id: "network", labelKey: "settings.categories.network", icon: Network },
-  { id: "source-watch", labelKey: "settings.categories.sourceWatch", icon: FolderSync },
-  { id: "scheduled-import", labelKey: "settings.categories.scheduledImport", icon: Clock },
+  { id: "activity", labelKey: "settings.categories.activity", icon: Activity },
   { id: "mineru", labelKey: "settings.categories.mineru", icon: FileText },
   { id: "api-server", labelKey: "settings.categories.apiServer", icon: Server },
-  { id: "plugins", labelKey: "settings.categories.plugins", icon: Blocks },
   { id: "output", labelKey: "settings.categories.output", icon: Languages },
   { id: "interface", labelKey: "settings.categories.interface", icon: Palette },
   { id: "maintenance", labelKey: "settings.categories.maintenance", icon: Wrench },
@@ -243,10 +240,25 @@ export function SettingsView() {
   // per version.
   const updateAvailable = useUpdateStore((s) => hasAvailableUpdate(s))
 
-  const [active, setActive] = useState<CategoryId>(() => {
+  const [initialNav] = useState(() => {
     const requested = takeSettingsSection()
-    return CATEGORIES.find((category) => category.id === requested)?.id ?? "llm"
+    const target = takeRequestedPluginId()
+    const isActivityAlias =
+      requested === "activity" ||
+      requested === "source-watch" ||
+      requested === "scheduled-import" ||
+      requested === "plugins"
+    const category: CategoryId = isActivityAlias
+      ? "activity"
+      : CATEGORIES.find((c) => c.id === requested)?.id ?? "llm"
+    const subsection = resolveInitialActivitySubsection(requested, target)
+    return { category, subsection }
   })
+
+  const [active, setActive] = useState<CategoryId>(initialNav.category)
+  const [activitySubsection, setActivitySubsection] = useState<ActivitySettingsSubsection>(
+    initialNav.subsection,
+  )
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [currentTheme, setCurrentTheme] = useState<AppTheme>("system")
@@ -685,16 +697,20 @@ export function SettingsView() {
         return <WebSearchSection />
       case "network":
         return <NetworkSection draft={draft} setDraft={setDraft} />
-      case "source-watch":
-        return <SourceWatchSection draft={draft} setDraft={setDraft} projectReady={!!project} />
-      case "scheduled-import":
-        return <ScheduledImportSection draft={draft} setDraft={setDraft} />
+      case "activity":
+        return (
+          <ActivitySettingsSection
+            draft={draft}
+            setDraft={setDraft}
+            projectReady={!!project}
+            subsection={activitySubsection}
+            onSubsectionChange={setActivitySubsection}
+          />
+        )
       case "mineru":
         return <MineruSection draft={draft} setDraft={setDraft} />
       case "api-server":
         return <ApiServerSection draft={draft} setDraft={setDraft} />
-      case "plugins":
-        return <PluginsSection />
       case "output":
         return <OutputSection draft={draft} setDraft={setDraft} />
       case "interface":
@@ -706,7 +722,13 @@ export function SettingsView() {
       case "about":
         return <AboutSection />
     }
-  }, [active, draft, setDraft])
+  }, [active, activitySubsection, draft, project, setDraft])
+
+  const showGlobalSaveBar =
+    active !== "about" &&
+    active !== "llm" &&
+    (active !== "activity" || usesGlobalSettingsSaveBar(activitySubsection))
+  const contentWidthClass = active === "activity" ? "max-w-4xl" : "max-w-2xl"
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -762,16 +784,13 @@ export function SettingsView() {
       {/* Content */}
       <div className="flex flex-1 flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto px-8 py-6">
-          <div className="mx-auto max-w-2xl">{body}</div>
+          <div className={`mx-auto ${contentWidthClass}`}>{body}</div>
         </div>
 
-        {/* Global Save bar hidden for sections that persist inline:
-            - "llm" saves per-row on every edit (independent per-preset state)
-            - "plugins" saves each plugin's own settings independently
-            - "about" has no draft-bound fields */}
-        {active !== "about" && active !== "llm" && active !== "plugins" && (
+        {/* Global Save bar hidden for sections that persist inline */}
+        {showGlobalSaveBar && (
           <div className="shrink-0 border-t bg-background/80 backdrop-blur px-8 py-3">
-            <div className="mx-auto flex max-w-2xl items-center justify-between gap-4">
+            <div className={`mx-auto flex ${contentWidthClass} items-center justify-between gap-4`}>
               <p className={`text-xs ${saveError ? "text-destructive" : "text-muted-foreground"}`}>
                 {saveError
                   ? t("settings.saveFailed")

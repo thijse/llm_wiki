@@ -304,7 +304,7 @@ function SchemaFieldInput({
   )
 }
 
-function PluginDetailPanel({
+export function PluginDetailPanel({
   plugin,
   projectPath,
   onToggleEnabled,
@@ -416,9 +416,15 @@ function PluginDetailPanel({
               ? t("settings.sections.plugins.disable")
               : t("settings.sections.plugins.enable")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={onUninstall} title={t("settings.sections.plugins.uninstall")}>
-            <Trash2 className="h-4 w-4 text-destructive" />
-          </Button>
+          {plugin.bundled ? (
+            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+              {t("settings.sections.plugins.bundledBadge")}
+            </span>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={onUninstall} title={t("settings.sections.plugins.uninstall")}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          )}
         </div>
       </div>
 
