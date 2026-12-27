@@ -54,3 +54,30 @@ describe("buildWikiIndex", () => {
     expect(index.byTitle.has("real title")).toBe(true)
   })
 })
+
+describe("title slug matching", () => {
+  it("indexes the frontmatter title's slug for timestamped filenames", async () => {
+    const buildWikiIndex = await loadBuildWikiIndex()
+    mockListDirectory.mockResolvedValue([mdFile("clash-detection-2026-09-06-143052.md")])
+    mockReadFile.mockResolvedValue("---\ntitle: Clash Detection\n---\n# Clash Detection\n")
+
+    const index = await buildWikiIndex("/project")
+
+    expect(index.byTitleSlug.has("clash-detection")).toBe(true)
+  })
+
+  it("resolves a candidate name against a timestamped page and nothing unrelated", async () => {
+    const { buildWikiIndex, pageExists } = await import("./sweep-reviews")
+    mockListDirectory.mockResolvedValue([mdFile("clash-detection-2026-09-06-143052.md"), mdFile("symbols.md")])
+    mockReadFile.mockImplementation(async (path: string) =>
+      path.endsWith("symbols.md") ? "---\ntitle: \"???\"\n---\n" : "---\ntitle: Clash Detection\n---\n",
+    )
+
+    const index = await buildWikiIndex("/project")
+
+    expect(pageExists("clash-detection", index)).toBe(true)
+    expect(pageExists("Clash Detection", index)).toBe(true)
+    expect(pageExists("completely-unrelated", index)).toBe(false)
+    expect(pageExists("!!!", index)).toBe(false)
+  })
+})

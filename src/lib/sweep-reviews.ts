@@ -17,6 +17,7 @@ import { streamChat } from "@/lib/llm-client"
 import type { FileNode } from "@/types/wiki"
 import { normalizePath } from "@/lib/path-utils"
 import { normalizeReviewTitle } from "@/lib/review-utils"
+import { makeQuerySlug } from "@/lib/wiki-filename"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { parseFrontmatter } from "@/lib/frontmatter"
@@ -31,6 +32,7 @@ interface WikiPageSummary {
 interface WikiIndex {
   byId: Set<string>
   byTitle: Set<string>
+  byTitleSlug: Set<string>
   pages: WikiPageSummary[]
 }
 
@@ -53,6 +55,7 @@ export async function buildWikiIndex(projectPath: string): Promise<WikiIndex> {
   const pp = normalizePath(projectPath)
   const byId = new Set<string>()
   const byTitle = new Set<string>()
+  const byTitleSlug = new Set<string>()
   const pages: WikiPageSummary[] = []
 
   try {
@@ -70,6 +73,9 @@ export async function buildWikiIndex(projectPath: string): Promise<WikiIndex> {
         if (typeof fmTitle === "string" && fmTitle.trim()) {
           title = fmTitle.trim()
           byTitle.add(title.toLowerCase())
+          // A timestamped filename never matches a bare candidate name, so index the title's slug too.
+          // Titles without letters or digits would all slug to "query" and collide.
+          if (/[\p{L}\p{N}]/u.test(title)) byTitleSlug.add(makeQuerySlug(title))
         }
       } catch {
         // skip unreadable files
@@ -81,7 +87,7 @@ export async function buildWikiIndex(projectPath: string): Promise<WikiIndex> {
     // no wiki directory yet
   }
 
-  return { byId, byTitle, pages }
+  return { byId, byTitle, byTitleSlug, pages }
 }
 
 /**
@@ -114,8 +120,8 @@ function extractCandidateNames(item: ReviewItem): string[] {
   return Array.from(names)
 }
 
-/** Check if a candidate name matches an existing wiki page */
-function pageExists(name: string, index: WikiIndex): boolean {
+/** Check if a candidate name matches an existing wiki page. Exported for tests. */
+export function pageExists(name: string, index: WikiIndex): boolean {
   const normalized = name.trim().toLowerCase()
   if (!normalized) return false
 
@@ -125,6 +131,8 @@ function pageExists(name: string, index: WikiIndex): boolean {
 
   // Exact title match (from frontmatter)
   if (index.byTitle.has(normalized)) return true
+
+  if (/[\p{L}\p{N}]/u.test(normalized) && index.byTitleSlug.has(makeQuerySlug(normalized))) return true
 
   return false
 }

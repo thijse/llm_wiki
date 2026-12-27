@@ -1,3 +1,4 @@
+import yaml from "js-yaml"
 import { stripOwnedSectionMarkers } from "./owned-sections"
 
 /**
@@ -87,6 +88,10 @@ export function sanitizeIngestedFileContent(content: string): string {
   // link transform applied at read time.
   cleaned = repairWikilinkListsInFrontmatter(cleaned)
 
+  // (3.5) Flatten YAML block scalars (`description: >-` plus indented lines)
+  // into one-line values; the frontmatter tools here expect one line per field.
+  cleaned = normalizeBlockScalarsInFrontmatter(cleaned)
+
   // (4) Normalize recurring malformed body links emitted by generation and
   // synthesis models. Frontmatter and code examples remain byte-identical.
   cleaned = normalizeMalformedWikilinks(cleaned)
@@ -95,6 +100,50 @@ export function sanitizeIngestedFileContent(content: string): string {
   cleaned = stripOwnedSectionMarkers(cleaned)
 
   return cleaned
+}
+
+/**
+ * Replace each top-level folded (`>`) or literal (`|`) block scalar in the
+ * frontmatter with a one-line value. Other lines, comments and quoting stay
+ * byte-for-byte the same.
+ */
+function normalizeBlockScalarsInFrontmatter(content: string): string {
+  const fmRe = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/
+  const m = content.match(fmRe)
+  if (!m) return content
+
+  const indicator = /^([\w-]+)(\s*:\s*)[>|](?:[-+]?[1-9]?|[1-9]?[-+]?)\s*(#.*)?$/
+  const payload = m[2]
+  if (!payload.split(/\r?\n/).some((line) => indicator.test(line))) return content
+
+  const lineEnding = m[1].endsWith("\r\n") ? "\r\n" : "\n"
+  const lines = payload.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(indicator)
+    if (!match) continue
+
+    let end = index + 1
+    while (end < lines.length && (lines[end].trim() === "" || /^\s/.test(lines[end]))) {
+      end += 1
+    }
+
+    let parsed: unknown
+    try {
+      parsed = yaml.load(lines.slice(index, end).join(lineEnding), { schema: yaml.JSON_SCHEMA })
+    } catch {
+      continue
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
+
+    const value = (parsed as Record<string, unknown>)[match[1]]
+    if (typeof value !== "string") continue
+    const normalized = value.replace(/\s*\n\s*/g, " ").trim()
+    const inlineValue = yaml.dump(normalized, { lineWidth: -1 }).trimEnd()
+    const comment = match[3] ? ` ${match[3]}` : ""
+    lines.splice(index, end - index, `${match[1]}${match[2]}${inlineValue}${comment}`)
+  }
+
+  return m[1] + lines.join(lineEnding) + m[3] + content.slice(m[0].length)
 }
 
 export function normalizeMalformedWikilinks(content: string): string {
