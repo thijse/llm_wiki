@@ -167,7 +167,7 @@ export function ReviewView() {
         })
         useWikiStore.getState().openFileInPreview(filePath, pageContent)
 
-        resolveItem(id, "Saved to Wiki")
+        resolveItem(id, t("review.savedToWiki", "Saved to Wiki"))
       } catch (err) {
         console.error("Failed to save to wiki from review:", err)
         setReviewError(id, err)
@@ -207,7 +207,7 @@ export function ReviewView() {
           projectId: project.id,
           bumpDataVersion: true,
         })
-        resolveItem(id, "Deleted")
+        resolveItem(id, t("review.deleted", "Deleted"))
       } catch (err) {
         console.error("Failed to delete:", err)
         setReviewError(id, err)

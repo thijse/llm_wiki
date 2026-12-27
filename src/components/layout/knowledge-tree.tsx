@@ -172,7 +172,7 @@ export function KnowledgeTree() {
   if (!project) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
-        No project open
+        {t("fileTree.noProject")}
       </div>
     )
   }
@@ -391,6 +391,7 @@ function DeleteButton({
   name: string
   className?: string
 }) {
+  const { t } = useTranslation()
   if (deleting) {
     return (
       <Button
@@ -398,7 +399,10 @@ function DeleteButton({
         size="icon"
         className={`h-6 w-6 shrink-0 cursor-default ${className}`}
         disabled
-        title={`Deleting ${name}…`}
+        title={t("fileTree.deleting", {
+          name,
+          defaultValue: "Deleting {{name}}…",
+        })}
       >
         <Trash2 className="h-3 w-3 animate-pulse text-destructive" />
       </Button>
@@ -414,10 +418,13 @@ function DeleteButton({
           e.stopPropagation()
           onClick()
         }}
-        title={`Click again to delete ${name} and clean up references`}
+        title={t("fileTree.confirmDeleteHint", {
+          name,
+          defaultValue: "Click again to delete {{name}} and clean up references",
+        })}
       >
         <Trash2 className="mr-0.5 h-3 w-3" />
-        Confirm
+        {t("common.confirm")}
       </Button>
     )
   }
