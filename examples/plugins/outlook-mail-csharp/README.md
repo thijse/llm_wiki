@@ -9,6 +9,6 @@ pwsh -File scripts/build-dotnet-plugins.ps1
 ```
 
 The C# source is structured in three reusable layers under `plugins-dotnet/`:
-1. `LlmWiki.PluginSdk` — reusable C# JSON-RPC 2.0 plugin SDK, text/slug/hash helpers, and `FakePluginHost`.
-2. `LlmWiki.Mail` — generic mail body cleaning, conversation grouping, monthly splitting, and weekly digest builder.
-3. `LlmWiki.OutlookConnector` — Windows Classic Outlook COM reader and plugin entry point.
+1. `LlmWiki.PluginSdk`: reusable C# JSON-RPC 2.0 plugin SDK, text/slug/hash helpers, and `FakePluginHost`.
+2. `LlmWiki.Mail`: generic mail body cleaning, conversation grouping, monthly splitting, and weekly digest builder.
+3. `LlmWiki.OutlookConnector`: Windows Classic Outlook COM reader and plugin entry point.

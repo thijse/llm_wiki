@@ -50,6 +50,8 @@
 - **Mermaid Diagram Rendering** — render Mermaid code blocks directly in chat and preview, with compact syntax-error cards instead of raw parser output
 - **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries
 - **Chrome Web Clipper** — one-click web page capture with auto-ingest into knowledge base
+- **Background worker and write gate**: Node.js background process for ingest, folder watching, librarians, and plugins, with atomic page version checks, owned sections, and per-page change history
+- **Built-in librarians and plugin host**: deterministic list builders, dated source linkers, people-name resolution, and external plugins in TypeScript, Python, or C# with OS credential storage and sandboxed HTML panels
 - **Local HTTP API + MCP Server + AI Agent Skill** — built-in `127.0.0.1:19828` JSON API and bundled MCP server for hybrid search, file read, graph traversal, source rescan, and ingest queue control; ready-made [agent skill](https://github.com/nashsu/llm_wiki_skill) installs into Claude Code / Codex with one command (`npx skills add …`)
 
 ## What is this?
@@ -377,6 +379,14 @@ The original is platform-agnostic (abstract pattern). We handle concrete cross-p
 - **Project maintenance** — ZIP export/import for migration and deterministic `wiki/index.md` rebuilding
 - **dataVersion signaling** — graph and UI automatically refresh when wiki content changes
 
+### 20. Background worker, librarians, and plugins
+
+Long-running work runs in a dedicated Node.js background worker supervised by the Rust backend, keeping the app window responsive even while hundreds of sources are being processed:
+
+- Every automated page edit passes through a write gate that checks file versions, records who wrote each change in `.llm-wiki/changes/`, and protects owned sections (`<!-- owner:section:start -->` to `<!-- owner:section:end -->`). Pages with `<!-- llm-wiki:no-agents -->` or `protected_from` in frontmatter are left alone, and manual edits inside an owned section are preserved automatically.
+- Built-in librarians keep structured lists accurate without sending full pages back through a language model. The list builder writes `wiki/lists/sources-inventory.md`, `wiki/lists/open-items.md`, and `wiki/lists/pages-by-type.md`. The source-list linker adds dated source backlinks to topic and person pages. The people-name resolver links unambiguous names, initials, and email addresses by rules, uses a small cached model call when multiple people share a name, and queues uncertain cases for review.
+- External plugins can import sources from outside tools or maintain wiki pages in TypeScript, Python, or C#. Plugins declare their permissions, settings schema, editable prompts, timer or event triggers, and optional sandboxed HTML panels in `plugin.json`. Secret fields are stored in the operating system credential store rather than in plain text files. See [examples/plugins/README.md](examples/plugins/README.md) for SDK details and working examples.
+
 ## Tech Stack
 
 | Layer | Technology |
@@ -448,13 +458,17 @@ LLM Wiki ships a built-in local HTTP API at `http://127.0.0.1:19828` (token-prot
 - `GET /api/v1/projects/{id}/reviews?status=unresolved` — export Review tab items for wiki maintenance (`status`: `unresolved`, `resolved`, or `all`; optional `type` and `limit`)
 - `PATCH /api/v1/projects/{id}/reviews/{reviewId}` — update one Review item (JSON body `{ "resolved": true, "action": "label" }`; `resolved` defaults to true, pass false to reopen)
 - `POST /api/v1/projects/{id}/reviews/resolve` — bulk-resolve Review items (JSON body `{ "ids": [...], "action": "label" }`), returns `{ resolved, notFound, count }`; the Review tab's Refresh button re-reads the result from disk
-- `POST /api/v1/projects/{id}/search` — **hybrid** retrieval (keyword + vector) returning `mode`, `tokenHits`, `vectorHits`, per-result `vectorScore`
+- `POST /api/v1/projects/{id}/search`: retrieval supporting `hybrid`, `exact`, `bm25`, `fuzzy`, `phonetic`, and `vector` methods, plus optional `types`, `folders`, `dateFrom`, and `dateTo` filters
 - `POST /api/v1/projects/{id}/chat` — backend Agent chat endpoint for wiki/source/web/AnyTXT retrieval. JSON requests remain non-streaming by default; send `"stream": true` or `Accept: text/event-stream` for SSE events (`meta`, incremental `agent`, then `done`, `cancelled`, or `error`). The terminal `done` frame contains the complete aggregate response, so clients should not render both message deltas and the final message as separate answers. `mode: "deep"` broadens evidence collection, while the full Deep Research workspace remains available in the desktop UI
 - `GET /api/v1/projects/{id}/graph` — wikilinks graph; supports `q`, `nodeType`, `limit` (max 1000), `offset`, and `edgeScope=page|filtered`, and returns `totalCount` / `hasMore` for large projects
 - `POST /api/v1/projects/{id}/sources/rescan` — trigger a backend rescan
 - `POST /api/v1/projects/{id}/pages/embed` — index one externally created or updated `wiki/*.md` page without rebuilding the whole vector database
+- `POST /api/v1/projects/{id}/pages/write`: create or update a `wiki/*.md` page through the write gate with optional optimistic `baseVersion` check
+- `GET /api/v1/projects/{id}/runs`: list recent activity runs and statistics from the background worker
+- `POST /api/v1/projects/{id}/librarians/run`: run a built-in librarian (`list-builder`, `source-list-linker`, `people-name-resolver`, or `all`)
+- `POST /api/v1/projects/{id}/plugins/run`: run an installed plugin by `pluginId`
 - `GET /api/v1/projects/{id}/ingest/status` — ingest queue counts, paused state, and up to 100 unfinished tasks (`omittedTasks` counts the rest)
-- `POST /api/v1/projects/{id}/ingest/pause`, `…/ingest/resume`, `…/ingest/retry-failed` — control the ingest queue. These only work for the project open in the desktop app (other projects get `409`); a pause lasts until resume or an app restart
+- `POST /api/v1/projects/{id}/ingest/pause`, `…/ingest/resume`, `…/ingest/retry-failed`: control the ingest queue
 
 Enable the API, generate a token, and choose whether local unauthenticated access is allowed in **Settings → API + MCP**.
 
@@ -486,6 +500,7 @@ my-wiki/
 │   ├── index.md            # Content catalog
 │   ├── log.md              # Operation history
 │   ├── overview.md         # Global summary (auto-updated)
+│   ├── lists/              # Generated inventories and open-item lists
 │   ├── entities/           # People, organizations, products
 │   ├── concepts/           # Theories, methods, techniques
 │   ├── sources/            # Source summaries
@@ -493,7 +508,7 @@ my-wiki/
 │   ├── synthesis/          # Cross-source analysis
 │   └── comparisons/        # Side-by-side comparisons
 ├── .obsidian/              # Obsidian vault config (auto-generated)
-└── .llm-wiki/              # App config, chat history, review items
+└── .llm-wiki/              # App config, chat history, review items, change records, run log
 ```
 
 ## Star History
