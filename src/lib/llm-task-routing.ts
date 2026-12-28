@@ -1,5 +1,5 @@
-import { findLlmPreset } from "@/components/settings/llm-presets"
-import { resolveConfig } from "@/components/settings/preset-resolver"
+import { findLlmPreset } from "@/lib/llm-presets"
+import { resolveConfig } from "@/lib/preset-resolver"
 import type {
   LlmConfig,
   ProjectLlmOverride,

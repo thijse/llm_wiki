@@ -25,6 +25,8 @@ import { getFileCategory, getFileExtension, isTextReadable } from "@/lib/file-ty
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { summarizeAgentFileChange } from "@/lib/agent-file-activity"
 import { ReferenceKnowledgeGraph } from "@/components/chat/reference-knowledge-graph"
+import { setLastQueryPages } from "./last-query-pages"
+import { reportSaveError } from "@/lib/save-errors"
 
 type InternalChatSendOptions = ChatSendOptions & {
   suppressUserMessage?: boolean
@@ -103,9 +105,6 @@ function contextDetailCategory(reference: MessageReference): ContextDetailCatego
   if (reference.kind === "wiki") return "wiki"
   return "external"
 }
-
-// Store the page mapping from the last query so SourceFilesBar can show which pages were cited
-export let lastQueryPages: { title: string; path: string }[] = []
 
 const AGENT_STREAM_IDLE_TIMEOUT_MS = 8 * 60 * 1000
 const AGENT_SKILL_STREAM_IDLE_TIMEOUT_MS = 15 * 60 * 1000
@@ -246,7 +245,8 @@ function ConversationSidebar({
                         // Delete persisted chat file
                         const proj = useWikiStore.getState().project
                         if (proj) {
-                          deleteFile(`${proj.path}/.llm-wiki/chats/${conv.id}.json`).catch(() => {})
+                          deleteFile(`${proj.path}/.llm-wiki/chats/${conv.id}.json`)
+                            .catch((err: unknown) => reportSaveError("the chat deletion", err))
                         }
                       }}
                     >
@@ -1024,9 +1024,9 @@ export function ChatPanel() {
             streamUnlisten?.()
           }
           if (!isCurrentRun()) return
-          lastQueryPages = references
+          setLastQueryPages(references
             .filter((ref) => ref.kind === "wiki")
-            .map((ref) => ({ title: ref.title, path: ref.path }))
+            .map((ref) => ({ title: ref.title, path: ref.path })))
           const steps = backendEvents.map(backendToolToAgentStep)
           finalized = true
           finalizeStreamForConversation(
@@ -1099,9 +1099,9 @@ export function ChatPanel() {
         const backendSteps = (backendResponse.toolEvents ?? []).map(backendToolToAgentStep)
         const backendEvents = (backendResponse.toolEvents ?? []).map(backendToolToAgentEvent)
         setAgentEvents(backendEvents.slice(-6))
-        lastQueryPages = backendReferences
+        setLastQueryPages(backendReferences
           .filter((ref) => ref.kind === "wiki")
-          .map((ref) => ({ title: ref.title, path: ref.path }))
+          .map((ref) => ({ title: ref.title, path: ref.path })))
 
         if (backendResponse.userInputRequest) {
           finalized = true

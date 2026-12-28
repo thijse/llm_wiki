@@ -12,6 +12,7 @@ import {
   type SearchProviderOverride,
 } from "@/stores/wiki-store"
 import { normalizeAnyTxtConfig } from "@/lib/anytxt-search"
+import { reportSaveError } from "@/lib/save-errors"
 import {
   SEARXNG_CATEGORY_OPTIONS,
   SERPAPI_ENGINE_OPTIONS,
@@ -119,7 +120,7 @@ export function WebSearchSection() {
       ...resolvedConfig,
       providerConfigs: nextConfigs,
     })
-    persist(next).catch(() => {})
+    persist(next).catch((err: unknown) => reportSaveError("the web search settings", err))
     setSavedId(id)
     setTimeout(() => setSavedId((cur) => (cur === id ? null : cur)), 1500)
   }
@@ -143,7 +144,7 @@ export function WebSearchSection() {
       delete next[id]
       return next
     })
-    persist(result.config).catch(() => {})
+    persist(result.config).catch((err: unknown) => reportSaveError("the web search settings", err))
   }
 
   async function testProvider(id: Exclude<SearchProvider, "none">) {
@@ -179,7 +180,8 @@ export function WebSearchSection() {
   }
 
   function updateDeepResearchSource(deepResearchSource: DeepResearchSource) {
-    persist(resolveSearchConfig({ ...resolvedConfig, deepResearchSource })).catch(() => {})
+    persist(resolveSearchConfig({ ...resolvedConfig, deepResearchSource }))
+      .catch((err: unknown) => reportSaveError("the web search settings", err))
   }
 
   function updateAnyTxt(patch: AnyTxtConfig) {
@@ -190,7 +192,7 @@ export function WebSearchSection() {
         ...patch,
       },
     })
-    persist(next).catch(() => {})
+    persist(next).catch((err: unknown) => reportSaveError("the web search settings", err))
     setSavedId("anytxt")
     setTimeout(() => setSavedId((cur) => (cur === "anytxt" ? null : cur)), 1500)
   }

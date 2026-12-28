@@ -3,6 +3,7 @@ import { useLintStore } from "@/stores/lint-store"
 import { useChatStore } from "@/stores/chat-store"
 import { useWikiStore } from "@/stores/wiki-store"
 import { saveReviewItems, saveLintItems, saveChatHistory, saveChatPreferences } from "./persist"
+import { reportSaveError } from "./save-errors"
 
 let reviewTimer: ReturnType<typeof setTimeout> | null = null
 let lintTimer: ReturnType<typeof setTimeout> | null = null
@@ -35,10 +36,11 @@ export async function flushAndSuspendAutoSave(): Promise<void> {
   const review = useReviewStore.getState().items
   const lint = useLintStore.getState().items
   const chat = useChatStore.getState()
-  await Promise.allSettled([
+  const report = (what: string) => (err: unknown) => reportSaveError(what, err)
+  await Promise.all([
     // With the background worker on, it owns review.json and has written every change already.
-    reviewForwarder() ? Promise.resolve() : saveReviewItems(projectPath, review),
-    saveLintItems(projectPath, lint),
+    reviewForwarder() ? Promise.resolve() : saveReviewItems(projectPath, review).catch(report("the review list")),
+    saveLintItems(projectPath, lint).catch(report("the lint list")),
     saveChatPreferences(projectPath, {
       useWebSearch: chat.useWebSearch,
       useAnyTxtSearch: chat.useAnyTxtSearch,
@@ -46,10 +48,10 @@ export async function flushAndSuspendAutoSave(): Promise<void> {
       retrievalMode: chat.retrievalMode,
       selectedSkills: chat.selectedSkills,
       disabledSkills: chat.disabledSkills,
-    }),
+    }).catch(report("the chat settings")),
     chat.isStreaming
       ? Promise.resolve()
-      : saveChatHistory(projectPath, chat.conversations, chat.messages),
+      : saveChatHistory(projectPath, chat.conversations, chat.messages).catch(report("the chat history")),
   ])
 }
 
@@ -89,7 +91,7 @@ export function setupAutoSave(): void {
     if (reviewTimer) clearTimeout(reviewTimer)
     reviewTimer = setTimeout(() => {
       if (projectPath) {
-        saveReviewItems(projectPath, state.items).catch(() => {})
+        saveReviewItems(projectPath, state.items).catch((err: unknown) => reportSaveError("the review list", err))
       }
     }, 1000)
   })
@@ -101,7 +103,7 @@ export function setupAutoSave(): void {
     if (lintTimer) clearTimeout(lintTimer)
     lintTimer = setTimeout(() => {
       if (projectPath) {
-        saveLintItems(projectPath, state.items).catch(() => {})
+        saveLintItems(projectPath, state.items).catch((err: unknown) => reportSaveError("the lint list", err))
       }
     }, 1000)
   })
@@ -114,17 +116,16 @@ export function setupAutoSave(): void {
     if (chatTimer) clearTimeout(chatTimer)
     chatTimer = setTimeout(() => {
       if (projectPath) {
-        Promise.allSettled([
-          saveChatPreferences(projectPath, {
-            useWebSearch: state.useWebSearch,
-            useAnyTxtSearch: state.useAnyTxtSearch,
-            agentMode: state.agentMode,
-            retrievalMode: state.retrievalMode,
-            selectedSkills: state.selectedSkills,
-            disabledSkills: state.disabledSkills,
-          }),
-          saveChatHistory(projectPath, state.conversations, state.messages),
-        ]).catch(() => {})
+        saveChatPreferences(projectPath, {
+          useWebSearch: state.useWebSearch,
+          useAnyTxtSearch: state.useAnyTxtSearch,
+          agentMode: state.agentMode,
+          retrievalMode: state.retrievalMode,
+          selectedSkills: state.selectedSkills,
+          disabledSkills: state.disabledSkills,
+        }).catch((err: unknown) => reportSaveError("the chat settings", err))
+        saveChatHistory(projectPath, state.conversations, state.messages)
+          .catch((err: unknown) => reportSaveError("the chat history", err))
       }
     }, 2000)
   })

@@ -79,7 +79,7 @@ export async function saveCustomLlmPresets(presets: CustomLlmPreset[]): Promise<
     const store = await getStore()
     await store.set(CUSTOM_LLM_PRESETS_KEY, normalized)
   })
-  customLlmPresetWrite = write.catch(() => {})
+  customLlmPresetWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
   await write
 }
 
@@ -142,7 +142,7 @@ export async function saveProjectLlmOverride(
     const existing = (await store.get<Record<string, ProjectLlmOverride>>(PROJECT_LLM_OVERRIDES_KEY)) ?? {}
     await store.set(PROJECT_LLM_OVERRIDES_KEY, { ...existing, [projectId]: config })
   })
-  projectLlmOverrideWrite = write.catch(() => {})
+  projectLlmOverrideWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
   await write
 }
 
@@ -463,7 +463,7 @@ export async function forgetProject(project: WikiProject): Promise<void> {
     const write = projectLlmOverrideWrite.then(() =>
       deleteProjectEntry(PROJECT_LLM_OVERRIDES_KEY, project.id),
     )
-    projectLlmOverrideWrite = write.catch(() => {})
+    projectLlmOverrideWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
     await write
   }
   await removeFromRecentProjects(project.path)

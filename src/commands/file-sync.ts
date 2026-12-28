@@ -1,6 +1,5 @@
 import { invoke } from "./host"
 import type { SourceWatchConfig } from "@/stores/wiki-store"
-import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 
 export type FileChangeKind = "created" | "modified" | "deleted"
 export type FileChangeStatus = "pending" | "processing" | "done" | "failed" | "superseded"
@@ -37,15 +36,16 @@ export interface FileSyncPayload {
   tasks: FileChangeTask[]
 }
 
+/** `sourceWatchConfig` must be normalized (`normalizeSourceWatchConfig`); the Rust side expects every field. */
 export function startProjectFileWatcher(
   projectId: string,
   projectPath: string,
-  sourceWatchConfig?: SourceWatchConfig,
+  sourceWatchConfig: SourceWatchConfig,
 ): Promise<FileChangeRescanResult> {
   return invoke<FileChangeRescanResult>("start_project_file_watcher", {
     projectId,
     projectPath,
-    sourceWatchConfig: normalizeSourceWatchConfig(sourceWatchConfig),
+    sourceWatchConfig,
   })
 }
 
@@ -53,16 +53,17 @@ export function stopProjectFileWatcher(): Promise<void> {
   return invoke<void>("stop_project_file_watcher")
 }
 
+/** `sourceWatchConfig` must be normalized, as for `startProjectFileWatcher`. */
 export function rescanProjectFiles(
   projectId: string,
   projectPath: string,
-  sourceWatchConfig?: SourceWatchConfig,
+  sourceWatchConfig: SourceWatchConfig,
   watchRootsOnly = false,
 ): Promise<FileChangeRescanResult> {
   return invoke<FileChangeRescanResult>("rescan_project_files", {
     projectId,
     projectPath,
-    sourceWatchConfig: normalizeSourceWatchConfig(sourceWatchConfig),
+    sourceWatchConfig,
     watchRootsOnly,
   })
 }

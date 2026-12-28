@@ -191,6 +191,33 @@ describe("Phase 8 AutomationEngine", () => {
     expect(seenBatches).toHaveLength(1)
   })
 
+  it("logs a deferred run that fails instead of dropping the error", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    let decisions = 0
+    engine.registerSubscriber({
+      targetId: "plugin:later",
+      authorId: "plugin:later",
+      enabled: true,
+      subscriptions: [makeSub({ debounceMs: 5, useDecisionStep: true })],
+      evaluate: async () => {
+        decisions += 1
+        if (decisions === 1) return { action: "defer", delayMs: 10 }
+        throw new Error("decision step crashed")
+      },
+      execute: async () => ({ pagesChanged: 0 }),
+    })
+
+    engine.emit({ type: "ingest.completed", projectPath: "/proj", paths: ["wiki/x.md"] })
+    await new Promise((r) => setTimeout(r, 120))
+
+    expect(decisions).toBe(2)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("failed deferred run for plugin:later"),
+      expect.objectContaining({ message: "decision step crashed" }),
+    )
+    warn.mockRestore()
+  })
+
   it("settles two librarians with opposing goals into a discussion item instead of flipping back and forth", async () => {
     const pagePath = "/proj/wiki/concepts/summary.md"
     const versionShort = "# Summary\n\nConcise text.\n"

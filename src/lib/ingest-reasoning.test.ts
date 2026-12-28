@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { resolveIngestReasoning } from "./reasoning-capabilities"
 import { getProviderConfig } from "./llm-providers"
-import { resolveConfig } from "@/components/settings/preset-resolver"
+import { resolveConfig } from "@/lib/preset-resolver"
 import type { LlmConfig } from "@/stores/wiki-store"
 
 const openAiConfig: LlmConfig = {

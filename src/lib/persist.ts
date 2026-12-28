@@ -8,8 +8,7 @@ import { normalizePath } from "@/lib/path-utils"
 import type { FileNode } from "@/types/wiki"
 
 async function ensureDir(projectPath: string): Promise<void> {
-  await createDirectory(`${projectPath}/.llm-wiki`).catch(() => {})
-  await createDirectory(`${projectPath}/.llm-wiki/chats`).catch(() => {})
+  await createDirectory(`${projectPath}/.llm-wiki/chats`)
 }
 
 export async function saveReviewItems(projectPath: string, items: ReviewItem[]): Promise<void> {

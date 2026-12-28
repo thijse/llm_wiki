@@ -15,8 +15,6 @@ const WORKER_ENTRIES = ["src/worker/main.ts"]
 
 const FORBIDDEN_PACKAGES = [/^react($|\/)/, /^react-dom($|\/)/, /^react-i18next$/, /^i18next$/, /^zustand($|\/)/, /^@tauri-apps\//]
 const FORBIDDEN_FOLDERS = ["src/stores/", "src/i18n/", "src/components/", "src/hooks/"]
-// Pure logic that still lives under src/components; to be moved to src/lib.
-const ALLOWED_FILES = new Set(["src/components/settings/llm-presets.ts", "src/components/settings/preset-resolver.ts"])
 
 function resolveLocal(spec: string, fromFile: string): string | null {
   let base: string
@@ -78,7 +76,7 @@ function findViolations(entries: string[]): string[] {
       }
       const rel = path.relative(ROOT, resolved).replace(/\\/g, "/")
       const forbidden = rel.endsWith(".tsx") || FORBIDDEN_FOLDERS.some((folder) => rel.startsWith(folder))
-      if (forbidden && !ALLOWED_FILES.has(rel)) {
+      if (forbidden) {
         violations.push(`${chain(file)} -> ${rel}`)
         continue
       }

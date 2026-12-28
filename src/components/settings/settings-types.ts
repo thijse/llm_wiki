@@ -1,4 +1,4 @@
-import type { CustomApiMode } from "./llm-presets"
+import type { CustomApiMode } from "@/lib/llm-presets"
 import type { CommentMarkerRule } from "@/lib/comment-markers"
 import type { AzureModelFamily, CloseBehavior, MineruEffort, MineruLocalBackend, MineruModelVersion, MineruParseMethod, ReasoningConfig, SourceWatchConfig } from "@/stores/wiki-store"
 
