@@ -379,6 +379,24 @@ fn handle_request(
         }
         (&Method::Post, ["projects", project_id, "search"]) => handle_search(app, project_id, body),
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
+        (&Method::Get, ["projects", project_id, "pages", "links"]) => {
+            handle_page_links(app, project_id, query)
+        }
+        (&Method::Get, ["projects", project_id, "pages", "changes"]) => {
+            handle_page_changes(app, project_id, query)
+        }
+        (&Method::Post, ["projects", project_id, "pages", "readiness"]) => {
+            handle_readiness(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "changes"]) => {
+            handle_submit_changes(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "sources", "submit"]) => {
+            handle_submit_sources(app, project_id, body)
+        }
+        (&Method::Get, ["projects", project_id, "sources", "status"]) => {
+            handle_source_status(app, project_id, query)
+        }
         (&Method::Post, ["projects", project_id, "sources", "rescan"]) => {
             handle_rescan(app, project_id)
         }
@@ -465,6 +483,8 @@ fn is_token_required_request(method: &Method, path: &str) -> bool {
                 | ["projects", _, "pages", "write"]
                 | ["projects", _, "librarians", "run"]
                 | ["projects", _, "plugins", "run"]
+                | ["projects", _, "changes"]
+                | ["projects", _, "sources", "submit"]
         )
 }
 
@@ -526,7 +546,9 @@ fn body_limit_for_request(method: &Method, url: &str) -> usize {
     }
     match parts.as_deref() {
         Some(["projects", _, "chat"]) => MAX_CHAT_BODY_BYTES,
-        Some(["projects", _, "pages", "write"]) => MAX_PAGE_WRITE_BODY_BYTES,
+        Some(["projects", _, "pages", "write"])
+        | Some(["projects", _, "changes"])
+        | Some(["projects", _, "sources", "submit"]) => MAX_PAGE_WRITE_BODY_BYTES,
         _ => MAX_BODY_BYTES,
     }
 }
@@ -3056,8 +3078,204 @@ fn call_worker_with_timeout(
             "The background worker is not ready; try again shortly",
         ));
     }
-    let call = supervisor.request(method, params, timeout);
-    tauri::async_runtime::block_on(call).map_err(|message| err(504, message))
+    let call = supervisor.request_detailed(method, params, timeout);
+    tauri::async_runtime::block_on(call)
+        .map_err(|error| err(worker_error_status(&error), error.message))
+}
+
+/// The worker refused malformed input with JSON-RPC -32600 or -32602: the client's fault.
+/// Other worker errors are failures inside the app; no answer at all is a timeout.
+fn worker_error_status(error: &crate::worker::WorkerCallError) -> u16 {
+    match error.code {
+        Some(-32600) | Some(-32602) => 400,
+        Some(_) => 500,
+        None => 504,
+    }
+}
+
+/// A JSON object body, or 400.
+fn parse_object_body(body: &str) -> Result<serde_json::Map<String, Value>, ApiResponse> {
+    match serde_json::from_str::<Value>(body) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err(err(400, "The body must be a JSON object")),
+        Err(e) => Err(err(400, format!("Invalid JSON: {e}"))),
+    }
+}
+
+/// `client` from the body as an author name (`api:<client>`).
+fn body_author(body: &serde_json::Map<String, Value>) -> String {
+    api_author(body.get("client").and_then(Value::as_str))
+}
+
+/// A `path` query parameter that must point to a Markdown page under `wiki/`.
+fn wiki_page_param(
+    project_path: &str,
+    params: &BTreeMap<String, String>,
+) -> Result<(String, PathBuf), ApiResponse> {
+    let Some(rel) = params
+        .get("path")
+        .map(|p| normalize_path(p.trim_start_matches('/')))
+    else {
+        return Err(err(400, "Missing path query parameter"));
+    };
+    if !rel.starts_with("wiki/") || !rel.ends_with(".md") || !is_public_project_rel(&rel) {
+        return Err(err(400, "path must be a Markdown page under wiki/"));
+    }
+    let full = safe_join(project_path, &rel).map_err(|e| err(400, e))?;
+    Ok((rel, full))
+}
+
+/// `GET /projects/{id}/pages/links?path=wiki/...`: the pages this page links to, the pages
+/// that link to it, and links to pages that do not exist.
+fn handle_page_links(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let (rel, full) = match wiki_page_param(&project.path, &parse_query(query)) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if !full.is_file() {
+        return err(404, format!("Page not found: {rel}"));
+    }
+    let call =
+        commands::search::get_page_links(project.path.clone(), full.to_string_lossy().to_string());
+    match tauri::async_runtime::block_on(call) {
+        Ok(links) => ok(json!({
+            "ok": true,
+            "projectId": project.id,
+            "path": rel,
+            "outgoing": links.outgoing,
+            "backlinks": links.backlinks,
+            "missing": links.missing,
+        })),
+        Err(e) => err(500, e),
+    }
+}
+
+/// `GET /projects/{id}/pages/changes?path=wiki/...&limit=N`: who changed the page, when and
+/// why, newest first.
+fn handle_page_changes(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let params = parse_query(query);
+    let (rel, _) = match wiki_page_param(&project.path, &params) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let limit = match params.get("limit") {
+        Some(value) => match value.parse::<usize>() {
+            Ok(value) if value > 0 => value.min(200),
+            _ => return err(400, "limit must be a positive integer"),
+        },
+        None => 20,
+    };
+    let mut records = crate::write_gate::change_records(Path::new(&project.path), &rel);
+    records.reverse();
+    records.truncate(limit);
+    ok(json!({
+        "ok": true,
+        "projectId": project.id,
+        "path": rel,
+        "records": records,
+    }))
+}
+
+/// `POST /projects/{id}/pages/readiness` with `{ paths }`: whether each page is written,
+/// linked and searchable.
+fn handle_readiness(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let body = match parse_object_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let paths = body.get("paths").cloned().unwrap_or_else(|| json!([]));
+    let params = json!({ "projectPath": project.path, "paths": paths });
+    match call_worker(app, "wiki.readiness", params) {
+        Ok(result) => ok(json!({ "ok": true, "projectId": project.id, "result": result })),
+        Err(response) => response,
+    }
+}
+
+/// `POST /projects/{id}/changes` with `{ client, changes, defaultMode?, dryRun? }`: page changes
+/// through the write gate, as proposals, or as discussion notes, recorded as `api:<client>`.
+fn handle_submit_changes(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let body = match parse_object_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let params = json!({
+        "projectPath": project.path,
+        "author": body_author(&body),
+        "changes": body.get("changes").cloned().unwrap_or(Value::Null),
+        "defaultMode": body.get("defaultMode").cloned().unwrap_or(Value::Null),
+        "dryRun": body.get("dryRun").and_then(Value::as_bool).unwrap_or(false),
+    });
+    match call_worker_with_timeout(app, "changes.submit", params, Duration::from_secs(60)) {
+        Ok(result) => {
+            invalidate_graph_cache(&project.path);
+            ok(json!({ "ok": true, "projectId": project.id, "result": result }))
+        }
+        Err(response) => response,
+    }
+}
+
+/// `POST /projects/{id}/sources/submit` with `{ client, records, ... }`: new or changed
+/// sources from an outside importer. Each client keeps its own source ids and checkpoint.
+fn handle_submit_sources(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let mut body = match parse_object_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let author = body_author(&body);
+    body.remove("client");
+    body.insert("projectPath".to_string(), json!(project.path));
+    body.insert("author".to_string(), json!(author));
+    match call_worker_with_timeout(
+        app,
+        "sources.submit",
+        Value::Object(body),
+        Duration::from_secs(120),
+    ) {
+        Ok(result) => ok(json!({ "ok": true, "projectId": project.id, "result": result })),
+        Err(response) => response,
+    }
+}
+
+/// `GET /projects/{id}/sources/status?client=...&path=<path or source id>`: whether a source
+/// was accepted, where it is in the ingest queue, and which pages it produced.
+fn handle_source_status(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let params = parse_query(query);
+    let Some(path) = params.get("path").filter(|p| !p.trim().is_empty()) else {
+        return err(400, "Missing path query parameter");
+    };
+    let worker_params = json!({
+        "projectPath": project.path,
+        "path": path,
+        "author": api_author(params.get("client").map(String::as_str)),
+    });
+    match call_worker(app, "sources.status", worker_params) {
+        Ok(result) => ok(json!({ "ok": true, "projectId": project.id, "result": result })),
+        Err(response) => response,
+    }
 }
 
 fn handle_project_runs(app: &AppHandle, project_id: &str) -> ApiResponse {
@@ -3245,6 +3463,68 @@ fn load_source_watch_config(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn worker_errors_map_bad_input_to_400_and_silence_to_504() {
+        let error = |code: Option<i64>| crate::worker::WorkerCallError {
+            code,
+            message: "x".to_string(),
+        };
+        assert_eq!(worker_error_status(&error(Some(-32600))), 400);
+        assert_eq!(worker_error_status(&error(Some(-32602))), 400);
+        assert_eq!(worker_error_status(&error(Some(-32000))), 500);
+        assert_eq!(worker_error_status(&error(None)), 504);
+    }
+
+    #[test]
+    fn content_routes_need_a_token_and_allow_large_bodies() {
+        for path in [
+            "/api/v1/projects/p/changes",
+            "/api/v1/projects/p/sources/submit",
+        ] {
+            assert!(is_token_required_request(&Method::Post, path), "{path}");
+            assert_eq!(
+                body_limit_for_request(&Method::Post, path),
+                MAX_PAGE_WRITE_BODY_BYTES
+            );
+        }
+        assert!(!is_token_required_request(
+            &Method::Get,
+            "/api/v1/projects/p/pages/links"
+        ));
+    }
+
+    #[test]
+    fn wiki_page_param_accepts_only_markdown_pages_under_wiki() {
+        let dir = std::env::temp_dir().join(format!("llmwiki-page-param-{}", Uuid::new_v4()));
+        fs::create_dir_all(dir.join("wiki/people")).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        let query = |path: &str| {
+            let mut params = BTreeMap::new();
+            params.insert("path".to_string(), path.to_string());
+            params
+        };
+        let Ok((rel, full)) = wiki_page_param(&root, &query("/wiki/people/ada.md")) else {
+            panic!("a page under wiki/ is accepted");
+        };
+        assert_eq!(rel, "wiki/people/ada.md");
+        assert!(full.ends_with("wiki/people/ada.md"));
+        for bad in [
+            "raw/sources/a.md",
+            "wiki/../purpose.md",
+            "wiki/.llm-wiki/x.md",
+            "wiki/page.txt",
+            "purpose.md",
+        ] {
+            let status = wiki_page_param(&root, &query(bad)).err().map(|e| e.status);
+            assert_eq!(status, Some(400), "{bad}");
+        }
+        let missing = wiki_page_param(&root, &BTreeMap::new())
+            .err()
+            .map(|e| e.status);
+        assert_eq!(missing, Some(400));
+        let _removed = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn ingest_api_errors_keep_a_valid_status_only() {

@@ -58,7 +58,25 @@ pub struct WorkerStatus {
     pub next_retry_at_ms: Option<u64>,
 }
 
-type Reply = oneshot::Sender<Result<Value, String>>;
+/// Why a worker call failed. `code` is the JSON-RPC error code when the worker itself refused
+/// the call (for example -32600 for a malformed request); it is `None` when the worker was not
+/// running, exited, or did not answer in time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerCallError {
+    pub code: Option<i64>,
+    pub message: String,
+}
+
+impl WorkerCallError {
+    fn transport(message: impl Into<String>) -> Self {
+        Self {
+            code: None,
+            message: message.into(),
+        }
+    }
+}
+
+type Reply = oneshot::Sender<Result<Value, WorkerCallError>>;
 
 struct Inner {
     status: WorkerStatus,
@@ -186,31 +204,47 @@ impl WorkerSupervisor {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.request_detailed(method, params, timeout)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    /// Like `request`, but keeps the worker's error code.
+    pub async fn request_detailed(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, WorkerCallError> {
         let (tx, rx) = oneshot::channel();
         let id = {
             let mut inner = self.lock();
             let Some(writer) = inner.writer.clone() else {
-                return Err(not_ready_message(&inner.status));
+                return Err(WorkerCallError::transport(not_ready_message(&inner.status)));
             };
             let id = inner.next_id;
             inner.next_id += 1;
             inner.pending.insert(id, tx);
             if writer.send(request_line(id, method, &params)).is_err() {
                 inner.pending.remove(&id);
-                return Err("The background worker is not running".to_string());
+                return Err(WorkerCallError::transport(
+                    "The background worker is not running",
+                ));
             }
             id
         };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("The background worker stopped before answering".to_string()),
+            Ok(Err(_)) => Err(WorkerCallError::transport(
+                "The background worker stopped before answering",
+            )),
             Err(_) => {
                 self.lock().pending.remove(&id);
                 self.send(&notification_line("$/cancel", &json!({ "id": id })));
-                Err(format!(
+                Err(WorkerCallError::transport(format!(
                     "The background worker did not answer \"{method}\" within {} s",
                     timeout.as_secs()
-                ))
+                )))
             }
         }
     }
@@ -459,7 +493,9 @@ impl WorkerSupervisor {
         for (_, reply) in pending {
             // A caller that already timed out no longer listens.
             reply
-                .send(Err("The background worker exited".to_string()))
+                .send(Err(WorkerCallError::transport(
+                    "The background worker exited",
+                )))
                 .ok();
         }
         for (_, id) in listeners {
@@ -508,11 +544,14 @@ impl WorkerSupervisor {
             return;
         };
         let result = match message.get("error") {
-            Some(error) => Err(error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("Unknown worker error")
-                .to_string()),
+            Some(error) => Err(WorkerCallError {
+                code: error.get("code").and_then(Value::as_i64),
+                message: error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Unknown worker error")
+                    .to_string(),
+            }),
             None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
         };
         // A caller that already timed out no longer listens.

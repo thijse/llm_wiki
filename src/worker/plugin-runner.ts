@@ -11,7 +11,7 @@ import {
   writeFileBase64,
 } from "@/commands/fs"
 import { invoke } from "@/commands/host"
-import { submitChangeset, type ChangeMode, type SubmittedChange } from "@/lib/change-service"
+import { submitChangeset } from "@/lib/change-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
 import {
   generateWithModelRole,
@@ -21,10 +21,14 @@ import {
   type ModelRole,
 } from "@/lib/platform-services"
 import {
-  getSourceSubmissionStatus,
-  submitSourceBatch,
-  type SourceSubmissionRecord,
-} from "@/lib/source-submission"
+  assertSafeProjectRelPath,
+  parseDefaultChangeMode,
+  parseReadinessPaths,
+  parseSourceBatchOptions,
+  parseSourceRecords,
+  parseSubmittedChanges,
+} from "@/lib/service-requests"
+import { getSourceSubmissionStatus, submitSourceBatch } from "@/lib/source-submission"
 import {
   assertSafePackageRelPath,
   checkNodeVersionRequirement,
@@ -146,26 +150,6 @@ function resolveSpawnSpec(summary: InstalledPluginSummary): {
     args: [...manifest.runtime.args],
     cwd,
   }
-}
-
-function assertSafeProjectRelPath(relPath: string): string {
-  const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
-  if (
-    !norm ||
-    /^[a-zA-Z]:/.test(norm) ||
-    norm.split("/").some((p) => p === ".." || p === "" || p === ".llm-wiki")
-  ) {
-    throw new Error(`Unsafe project path "${relPath}"`)
-  }
-  const allowed =
-    norm.startsWith("wiki/") ||
-    norm.startsWith("raw/") ||
-    norm === "purpose.md" ||
-    norm === "schema.md"
-  if (!allowed) {
-    throw new Error(`Path "${norm}" is outside allowed project content`)
-  }
-  return norm
 }
 
 const ALLOWED_MEDIA_EXTENSIONS = new Set([
@@ -615,11 +599,7 @@ export class PluginRunner {
 
         peer.handle("wiki.readiness", async (params) => {
           requireCapability(summary.manifest, "wiki.readiness", "wiki.read")
-          const rawPaths = isRecord(params) && Array.isArray(params.paths)
-            ? params.paths.filter((x): x is string => typeof x === "string")
-            : []
-          const cleanPaths = rawPaths.map((rp) => assertSafeProjectRelPath(rp))
-          return getWikiReadiness(projectPath, cleanPaths)
+          return getWikiReadiness(projectPath, parseReadinessPaths(isRecord(params) ? params.paths : undefined))
         })
 
         peer.handle("models.generate", async (params) => {
@@ -666,46 +646,12 @@ export class PluginRunner {
           if (stopRequested) {
             throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping; new changes are rejected")
           }
-          if (!isRecord(params) || !Array.isArray(params.changes)) {
-            throw new RpcError(RpcErrorCode.InvalidRequest, 'changes.submit requires a "changes" array')
-          }
           const hasOnlyPropose =
             !hasCapability(summary.manifest, "changes.submit") &&
             hasCapability(summary.manifest, "changes.propose")
-          const rawDefaultMode = params.defaultMode
-          const defaultMode: ChangeMode = hasOnlyPropose
-            ? "propose"
-            : rawDefaultMode === "propose" || rawDefaultMode === "discussion"
-              ? rawDefaultMode
-              : "apply"
-
-          const parsedChanges: SubmittedChange[] = params.changes.map((item) => {
-            if (!isRecord(item) || typeof item.path !== "string") {
-              throw new RpcError(RpcErrorCode.InvalidRequest, "Each change must include a path")
-            }
-            const rel = assertSafeProjectRelPath(item.path)
-            const reason = typeof item.reason === "string" ? item.reason.trim() : ""
-            if (!reason) {
-              throw new RpcError(RpcErrorCode.InvalidRequest, `Change to "${rel}" requires a non-empty reason`)
-            }
-            const itemMode: ChangeMode | undefined = hasOnlyPropose
-              ? (item.mode === "discussion" ? "discussion" : "propose")
-              : item.mode === "propose" || item.mode === "discussion" || item.mode === "apply"
-                ? item.mode
-                : undefined
-            return {
-              path: rel,
-              action: item.action === "delete" ? "delete" : "write",
-              mode: itemMode,
-              section: typeof item.section === "string" ? item.section : undefined,
-              content: typeof item.content === "string" ? item.content : undefined,
-              baseVersion: typeof item.baseVersion === "string" ? item.baseVersion : undefined,
-              reason,
-              evidence: Array.isArray(item.evidence)
-                ? item.evidence.filter((e): e is string => typeof e === "string")
-                : undefined,
-            }
-          })
+          const p = isRecord(params) ? params : {}
+          const defaultMode = parseDefaultChangeMode(p.defaultMode, hasOnlyPropose)
+          const parsedChanges = parseSubmittedChanges(p.changes, hasOnlyPropose)
 
           const results = await submitChangeset({
             projectPath,
@@ -742,29 +688,7 @@ export class PluginRunner {
             throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
           }
           const p = isRecord(params) ? params : {}
-          if (!Array.isArray(p.records)) {
-            throw new RpcError(RpcErrorCode.InvalidRequest, 'sources.submit requires a "records" array')
-          }
-          const records: SourceSubmissionRecord[] = p.records.map((item, idx) => {
-            if (!isRecord(item) || typeof item.id !== "string" || typeof item.title !== "string" || typeof item.content !== "string") {
-              throw new RpcError(RpcErrorCode.InvalidRequest, `sources.submit record[${idx}] requires id, title, and content`)
-            }
-            const dc: DataClass | undefined =
-              item.dataClass === "public" || item.dataClass === "internal" || item.dataClass === "restricted"
-                ? item.dataClass
-                : undefined
-            return {
-              id: item.id,
-              title: item.title,
-              content: item.content,
-              date: typeof item.date === "string" ? item.date : undefined,
-              relativePath: typeof item.relativePath === "string" ? item.relativePath : undefined,
-              dataClass: dc,
-              tags: Array.isArray(item.tags) ? item.tags.filter((x): x is string => typeof x === "string") : undefined,
-              people: Array.isArray(item.people) ? item.people.filter((x): x is string => typeof x === "string") : undefined,
-              projects: Array.isArray(item.projects) ? item.projects.filter((x): x is string => typeof x === "string") : undefined,
-            }
-          })
+          const records = parseSourceRecords(p.records)
           if (dryRun) {
             previewedChanges += records.length
             return {
@@ -779,13 +703,7 @@ export class PluginRunner {
             importerId: summary.manifest.id,
             runId: run,
             records,
-            checkpoint: typeof p.checkpoint === "string" ? p.checkpoint : undefined,
-            listingMode: p.listingMode === "full" ? "full" : "cursor",
-            completeListing: p.completeListing === true,
-            deletedIds: Array.isArray(p.deletedIds)
-              ? p.deletedIds.filter((x): x is string => typeof x === "string")
-              : undefined,
-            confirmLargeDelete: p.confirmLargeDelete === true,
+            ...parseSourceBatchOptions(p),
           })
         })
 

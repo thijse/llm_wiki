@@ -176,6 +176,8 @@ export async function submitSourceBatch(options: {
   projectPath: string
   projectId?: string
   importerId: string
+  /** Who writes the files; defaults to `plugin:<importerId>`. */
+  author?: string
   runId?: string
   records: readonly SourceSubmissionRecord[]
   checkpoint?: string
@@ -186,6 +188,7 @@ export async function submitSourceBatch(options: {
 }): Promise<SourceBatchResult> {
   const pp = normalizePath(options.projectPath)
   const projectId = options.projectId ?? (await ensureProjectId(pp))
+  const author = options.author ?? `plugin:${options.importerId}`
   const state = await loadImporterState(pp, options.importerId)
   const receipts: SourceReceipt[] = []
   const warnings: string[] = []
@@ -262,7 +265,7 @@ export async function submitSourceBatch(options: {
     await createDirectory(parentDir)
     await withWriteAuthor(
       {
-        author: `plugin:${options.importerId}`,
+        author,
         reason: `Imported source "${rec.title}" (${id})`,
         run: options.runId,
       },
@@ -322,7 +325,7 @@ export async function submitSourceBatch(options: {
       if (fullPathsToRemove.length > 0) {
         await withWriteAuthor(
           {
-            author: `plugin:${options.importerId}`,
+            author,
             reason: `Removed ${fullPathsToRemove.length} deleted source(s) from upstream`,
             run: options.runId,
           },
@@ -365,6 +368,9 @@ export async function getSourceSubmissionStatus(options: {
   }
   if (!relPath.startsWith("raw/")) {
     relPath = `raw/sources/${relPath}`
+  }
+  if (relPath.split("/").some((p) => p === ".." || p === "" || p === ".llm-wiki")) {
+    throw new Error(`Unsafe source path "${options.pathOrId}"`)
   }
 
   const fullSourcePath = `${pp}/${relPath}`

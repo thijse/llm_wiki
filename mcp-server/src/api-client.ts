@@ -402,6 +402,79 @@ export class LlmWikiApiClient {
     }
   }
 
+  async runs(projectId = "current"): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/runs`)
+  }
+
+  async runLibrarians(projectId = "current", id = "all"): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/librarians/run`, {
+      method: "POST",
+      body: { id, trigger: "mcp" },
+    })
+  }
+
+  async runPlugin(
+    projectId = "current",
+    pluginId: string,
+    options: { command?: string; dryRun?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/plugins/run`, {
+      method: "POST",
+      body: { pluginId, trigger: "mcp", dryRun: options.dryRun === true, command: options.command },
+    })
+  }
+
+  async resolveReviews(projectId = "current", ids: string[], action?: string): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/reviews/resolve`, {
+      method: "POST",
+      body: action ? { ids, action } : { ids },
+    })
+  }
+
+  async dismissReview(projectId = "current", reviewId: string): Promise<Record<string, unknown>> {
+    return this.request(
+      `/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(reviewId)}`,
+      { method: "DELETE" },
+    )
+  }
+
+  async pageLinks(projectId = "current", path: string): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams({ path })
+    return this.request(`/projects/${encodeURIComponent(projectId)}/pages/links?${params}`)
+  }
+
+  async pageChanges(projectId = "current", path: string, limit?: number): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams({ path })
+    if (limit !== undefined) params.set("limit", String(limit))
+    return this.request(`/projects/${encodeURIComponent(projectId)}/pages/changes?${params}`)
+  }
+
+  async readiness(projectId = "current", paths: string[]): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/pages/readiness`, {
+      method: "POST",
+      body: { paths },
+    })
+  }
+
+  async submitChanges(
+    projectId = "current",
+    body: { client: string; changes: unknown[]; defaultMode?: string; dryRun?: boolean },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/changes`, { method: "POST", body })
+  }
+
+  async submitSources(
+    projectId = "current",
+    body: { client: string; records: unknown[]; [key: string]: unknown },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/sources/submit`, { method: "POST", body })
+  }
+
+  async sourceStatus(projectId = "current", client: string, path: string): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams({ client, path })
+    return this.request(`/projects/${encodeURIComponent(projectId)}/sources/status?${params}`)
+  }
+
   async ingestStatus(projectId = "current"): Promise<ApiIngestStatusResponse> {
     const json = await this.request(`/projects/${encodeURIComponent(projectId)}/ingest/status`)
     const result = requireObject(json.result, "ingest status result")
@@ -426,7 +499,7 @@ export class LlmWikiApiClient {
     }
   }
 
-  private async request(path: string, options: { method?: "GET" | "POST"; body?: unknown; auth?: boolean } = {}): Promise<Record<string, unknown>> {
+  private async request(path: string, options: { method?: "GET" | "POST" | "DELETE"; body?: unknown; auth?: boolean } = {}): Promise<Record<string, unknown>> {
     const url = `${this.baseUrl}${apiPath(path)}`
     const headers: Record<string, string> = { Accept: "application/json" }
     if (options.auth !== false && this.token?.trim()) {

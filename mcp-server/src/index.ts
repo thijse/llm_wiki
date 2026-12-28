@@ -28,6 +28,11 @@ import { VERSION } from "./version.js"
 import { McpProjectBinding, withActiveProject } from "./project-binding.js"
 
 const DEFAULT_PROJECT_ID = "current"
+const PROJECT_ID_PROPERTY = { type: "string", description: "Project UUID, project path, or 'current'. Defaults to current." }
+const CLIENT_PROPERTY = {
+  type: "string",
+  description: "Short name of your tool (letters, digits, - _ .). The app records your changes as api:<client>. Defaults to mcp.",
+}
 const MAX_TEXT_BYTES = 120_000
 const MAX_WRITE_PAGE_BYTES = 2 * 1024 * 1024
 
@@ -214,6 +219,191 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: "llm_wiki_page_links",
+      description: "The link neighbourhood of one wiki page: pages it links to, pages that link to it, and links to pages that do not exist.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          path: { type: "string", description: "Project-relative Markdown page path under wiki/." },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_page_changes",
+      description: "Who changed one wiki page, when, and why (newest first). Read this before editing a page so you don't undo another author's recent work.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          path: { type: "string", description: "Project-relative Markdown page path under wiki/." },
+          limit: { type: "number", description: "Maximum records. Defaults to 20, at most 200." },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_readiness",
+      description: "Whether pages are written, linked, and searchable yet.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          paths: { type: "array", items: { type: "string" }, description: "Project-relative page paths." },
+        },
+        required: ["paths"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_submit_changes",
+      description: "Change wiki pages through the app's write gate, or propose a change or open a discussion for the user to decide in the Review tab. Every change needs a reason. Owned sections, protected pages, and re-reverts become discussion items automatically.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          client: CLIENT_PROPERTY,
+          default_mode: { type: "string", enum: ["apply", "propose", "discussion"], description: "Mode for changes without their own mode. Defaults to apply." },
+          dry_run: { type: "boolean", description: "Only report what would happen." },
+          changes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                path: { type: "string", description: "Page path under wiki/." },
+                action: { type: "string", enum: ["write", "delete"] },
+                mode: { type: "string", enum: ["apply", "propose", "discussion"] },
+                content: { type: "string", description: "The full new page content for a write." },
+                base_version: { type: "string", description: "The version you read (from llm_wiki_read_file); the change is refused if the page changed since." },
+                section: { type: "string", description: "Optional owned section the change is about." },
+                reason: { type: "string", description: "Why this change is needed. Required." },
+                evidence: { type: "array", items: { type: "string" }, description: "Paths of sources or pages that support the change." },
+              },
+              required: ["path", "reason"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["changes"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_submit_sources",
+      description: "Add or update source documents (for example mails or notes) in raw/sources/. New and changed sources are queued for ingest; unchanged ones are skipped. Each client keeps its own source ids and checkpoint.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          client: CLIENT_PROPERTY,
+          records: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", description: "Stable id of the source in your system." },
+                title: { type: "string" },
+                content: { type: "string", description: "Markdown text of the source." },
+                date: { type: "string", description: "YYYY-MM-DD." },
+                relative_path: { type: "string", description: "Optional path inside raw/sources/." },
+                data_class: { type: "string", enum: ["public", "internal", "restricted"] },
+                tags: { type: "array", items: { type: "string" } },
+                people: { type: "array", items: { type: "string" } },
+                projects: { type: "array", items: { type: "string" } },
+              },
+              required: ["id", "title", "content"],
+              additionalProperties: false,
+            },
+          },
+          checkpoint: { type: "string", description: "Your sync position, saved after the records are stored." },
+          deleted_ids: { type: "array", items: { type: "string" }, description: "Ids removed upstream since the last call." },
+          dry_run: { type: "boolean" },
+        },
+        required: ["records"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_source_status",
+      description: "Whether a submitted source was accepted, where it is in the ingest queue, and whether it is processed and searchable.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          client: CLIENT_PROPERTY,
+          path: { type: "string", description: "Source id you submitted, or a path under raw/sources/." },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_runs",
+      description: "Recent runs (ingest, librarians, plugins, lint) of a project with their status and log.",
+      inputSchema: {
+        type: "object",
+        properties: { project_id: PROJECT_ID_PROPERTY },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_run_librarians",
+      description: "Run the built-in librarians (wiki maintenance tasks) now. Waits until they finish.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          id: { type: "string", description: "Librarian id, or 'all'. Defaults to all." },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_run_plugin",
+      description: "Run an installed plugin now. Waits until it finishes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          plugin_id: { type: "string" },
+          command: { type: "string", description: "Optional plugin command." },
+          dry_run: { type: "boolean", description: "Only report what the plugin would change." },
+        },
+        required: ["plugin_id"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_resolve_reviews",
+      description: "Mark Review tab items as resolved.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          ids: { type: "array", items: { type: "string" }, description: "Review item ids." },
+          action: { type: "string", description: "Optional label of the chosen option, for example accept." },
+        },
+        required: ["ids"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_dismiss_review",
+      description: "Dismiss one Review tab item without acting on it.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          id: { type: "string", description: "Review item id." },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+    {
       name: "llm_wiki_ingest_status",
       description: `Ingest queue of the project open in the desktop app: counts, paused state, and up to ${MAX_LISTED_INGEST_TASKS} unfinished tasks.`,
       inputSchema: PROJECT_ONLY_SCHEMA,
@@ -351,6 +541,85 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         )
         return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
       }
+      case "llm_wiki_page_links": {
+        await assertMcpEnabled()
+        const path = stringArg(args.path, "path")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.pageLinks(scope.id, path), scope)
+      }
+      case "llm_wiki_page_changes": {
+        await assertMcpEnabled()
+        const path = stringArg(args.path, "path")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.pageChanges(scope.id, path, numberArg(args.limit)), scope)
+      }
+      case "llm_wiki_readiness": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.readiness(scope.id, stringArrayArg(args.paths) ?? []), scope)
+      }
+      case "llm_wiki_submit_changes": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const result = await client.submitChanges(scope.id, {
+          client: clientArg(args.client),
+          changes: objectArrayArg(args.changes, "changes").map(toCamelCaseKeys),
+          defaultMode: optionalStringArg(args.default_mode),
+          dryRun: boolArg(args.dry_run, false),
+        })
+        return jsonResult(result, scope)
+      }
+      case "llm_wiki_submit_sources": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const result = await client.submitSources(scope.id, {
+          client: clientArg(args.client),
+          records: objectArrayArg(args.records, "records").map(toCamelCaseKeys),
+          checkpoint: optionalStringArg(args.checkpoint),
+          deletedIds: stringArrayArg(args.deleted_ids),
+          dryRun: boolArg(args.dry_run, false),
+        })
+        return jsonResult(result, scope)
+      }
+      case "llm_wiki_source_status": {
+        await assertMcpEnabled()
+        const path = stringArg(args.path, "path")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.sourceStatus(scope.id, clientArg(args.client), path), scope)
+      }
+      case "llm_wiki_runs": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.runs(scope.id), scope)
+      }
+      case "llm_wiki_run_librarians": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.runLibrarians(scope.id, optionalStringArg(args.id) ?? "all"), scope)
+      }
+      case "llm_wiki_run_plugin": {
+        await assertMcpEnabled()
+        const pluginId = stringArg(args.plugin_id, "plugin_id")
+        const scope = await resolveProjectScope(args)
+        const result = await client.runPlugin(scope.id, pluginId, {
+          command: optionalStringArg(args.command),
+          dryRun: boolArg(args.dry_run, false),
+        })
+        return jsonResult(result, scope)
+      }
+      case "llm_wiki_resolve_reviews": {
+        await assertMcpEnabled()
+        const ids = stringArrayArg(args.ids) ?? []
+        if (ids.length === 0) throw new McpError(ErrorCode.InvalidParams, "ids must be a non-empty array")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.resolveReviews(scope.id, ids, optionalStringArg(args.action)), scope)
+      }
+      case "llm_wiki_dismiss_review": {
+        await assertMcpEnabled()
+        const id = stringArg(args.id, "id")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.dismissReview(scope.id, id), scope)
+      }
       case "llm_wiki_ingest_status": {
         await assertMcpEnabled()
         const scope = await resolveProjectScope(args)
@@ -394,6 +663,30 @@ function textResult(text: string) {
   return {
     content: [{ type: "text" as const, text }],
   }
+}
+
+function jsonResult(value: unknown, scope: { id: string; project: ApiProject | null }) {
+  const text = truncateText(JSON.stringify(value, null, 2), MAX_TEXT_BYTES)
+  return textResult(withActiveProject(text, scope.project, scope.id))
+}
+
+/** The author name the app records for this client: `api:<client>`. */
+function clientArg(value: unknown): string {
+  return optionalStringArg(value)?.trim() || "mcp"
+}
+
+function objectArrayArg(value: unknown, name: string): Record<string, unknown>[] {
+  if (!Array.isArray(value) || value.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+    throw new McpError(ErrorCode.InvalidParams, `${name} must be an array of objects`)
+  }
+  return value as Record<string, unknown>[]
+}
+
+/** MCP tool arguments use snake_case; the HTTP API uses camelCase. */
+function toCamelCaseKeys(item: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(item).map(([key, value]) => [key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), value]),
+  )
 }
 
 function asObject(value: unknown): Record<string, unknown> {

@@ -64,6 +64,14 @@ When API unauthenticated mode is enabled, omit `LLM_WIKI_API_TOKEN`. If MCP acce
 - `llm_wiki_rescan_sources`: trigger a Source Watch rescan using the user's configured rules.
 - `llm_wiki_embed_page`: create or replace the vector index for one Markdown page under `wiki/`.
 - `llm_wiki_write_page`: create or explicitly overwrite one Markdown page under `wiki/` through the write gate with persistence verification.
+- `llm_wiki_page_links`: the pages one page links to, the pages that link to it, and links to pages that do not exist.
+- `llm_wiki_page_changes`: who changed a page, when and why, newest first. Read this before editing so you don't undo someone else's recent work.
+- `llm_wiki_readiness`: whether pages are written, linked and searchable yet.
+- `llm_wiki_submit_changes`: change pages through the write gate, or propose a change or open a discussion for the Review tab. Every change needs a reason. Pass `client` (a short name of your tool); the app records the change as `api:<client>`.
+- `llm_wiki_submit_sources` / `llm_wiki_source_status`: add or update source documents in `raw/sources/` and follow them through ingest. Each `client` keeps its own source ids and checkpoint.
+- `llm_wiki_runs`: recent runs with status and log.
+- `llm_wiki_run_librarians` / `llm_wiki_run_plugin`: start the built-in librarians or an installed plugin and wait for the result.
+- `llm_wiki_resolve_reviews` / `llm_wiki_dismiss_review`: resolve or dismiss Review tab items.
 - `llm_wiki_ingest_status`: ingest queue counts, paused state, and up to 100 unfinished tasks (the rest are counted).
 - `llm_wiki_ingest_pause` / `llm_wiki_ingest_resume`: pause or resume ingest. Pausing aborts the running task, which goes back to pending; the pause does not survive an app restart.
 - `llm_wiki_ingest_retry_failed`: move all failed ingest tasks back to pending.

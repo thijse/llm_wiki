@@ -470,3 +470,53 @@ test("ingest calls surface the app's project mismatch error", async () => {
     /LLM Wiki API 409: Ingest only runs for the project open in the desktop app/,
   )
 })
+
+test("content and run routes use the right method, path and body", async () => {
+  const calls: Array<{ url: string; method?: string; body?: unknown }> = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method,
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    })
+    return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 })
+  }
+  const client = new LlmWikiApiClient({ fetchImpl })
+  const base = "http://127.0.0.1:19828/api/v1/projects/p"
+
+  await client.pageLinks("p", "wiki/a b.md")
+  await client.pageChanges("p", "wiki/a.md", 5)
+  await client.readiness("p", ["wiki/a.md"])
+  await client.submitChanges("p", { client: "agent", changes: [{ path: "wiki/a.md", reason: "r" }], defaultMode: "propose" })
+  await client.submitSources("p", { client: "agent", records: [{ id: "1", title: "T", content: "C" }] })
+  await client.sourceStatus("p", "agent", "1")
+  await client.runs("p")
+  await client.runLibrarians("p")
+  await client.runPlugin("p", "tag-index", { dryRun: true })
+  await client.resolveReviews("p", ["r1"], "accept")
+  await client.dismissReview("p", "r/2")
+
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url.replace(base, "")}`),
+    [
+      "GET /pages/links?path=wiki%2Fa+b.md",
+      "GET /pages/changes?path=wiki%2Fa.md&limit=5",
+      "POST /pages/readiness",
+      "POST /changes",
+      "POST /sources/submit",
+      "GET /sources/status?client=agent&path=1",
+      "GET /runs",
+      "POST /librarians/run",
+      "POST /plugins/run",
+      "POST /reviews/resolve",
+      "DELETE /reviews/r%2F2",
+    ],
+  )
+  assert.deepEqual(calls[3]?.body, {
+    client: "agent",
+    changes: [{ path: "wiki/a.md", reason: "r" }],
+    defaultMode: "propose",
+  })
+  assert.deepEqual(calls[8]?.body, { pluginId: "tag-index", trigger: "mcp", dryRun: true })
+  assert.deepEqual(calls[9]?.body, { ids: ["r1"], action: "accept" })
+})
