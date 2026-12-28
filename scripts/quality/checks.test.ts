@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cargoJobs, changedArgs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, matchesAny, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
+import { cargoJobs, changedArgs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, limitsReached, matchesAny, parseCheckArgs, planSteps, scheduleAdvice, skipDecision, validateChecks, verifyFullPass } from "./checks.mjs"
 import type { Checks } from "./checks.mjs"
 
 const checks: Checks = {
@@ -20,7 +20,8 @@ const checks: Checks = {
 
 describe("parseCheckArgs", () => {
   it("defaults to the first level and rejects unknown levels and flags", () => {
-    expect(parseCheckArgs([], checks)).toEqual({ options: { level: "quick", plan: false, keepGoing: false, since: null, help: false, verifyFull: false } })
+    expect(parseCheckArgs([], checks)).toEqual({ options: { level: "quick", plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false } })
+    expect(parseCheckArgs(["--level=full", "--force"], checks)).toMatchObject({ options: { level: "full", force: true } })
     expect(parseCheckArgs(["--verify-full"], checks)).toMatchObject({ options: { verifyFull: true } })
     expect(parseCheckArgs(["--level=standard", "--plan", "--since=HEAD~2"], checks)).toMatchObject({ options: { level: "standard", plan: true, since: "HEAD~2" } })
     expect(parseCheckArgs(["--level=nightly"], checks)).toEqual({ error: 'unknown level "nightly" (known: quick, standard, full)' })
@@ -241,6 +242,85 @@ describe("formatCheckReport", () => {
     const text = formatCheckReport({ level: "full", results: [], advice: [{ path: "src-tauri/Cargo.lock", why: "x" }], base: "HEAD", checks, cli, plan: false })
     expect(text).not.toContain("full advised")
     expect(text).toContain("next: none")
+  })
+})
+
+describe("planSteps with required programs", () => {
+  it("skips a step whose program is missing and says which one", () => {
+    const withTool: Checks = { levels: ["deep"], steps: [{ name: "cycles", levels: ["deep"], requires: ["code-ranker"], command: ["code-ranker", "check"] }] }
+    expect(planSteps(withTool, "deep", null, () => false)[0]).toMatchObject({ run: false, why: "code-ranker not installed" })
+    expect(planSteps(withTool, "deep", null, () => true)[0]).toMatchObject({ run: true })
+  })
+})
+
+describe("schedule", () => {
+  const scheduled: Checks = {
+    ...checks,
+    levels: ["quick", "standard", "full", "deep"],
+    schedule: {
+      full: { advise: { commits: 10, lines: 3000 }, skipBelow: { files: 3, lines: 100 }, why: "Release build." },
+      deep: { advise: { days: 30 }, skipBelow: { files: 20 } },
+    },
+  }
+  const little = { commits: 1, files: 2, lines: 40, days: 1 }
+  const lots = { commits: 12, files: 60, lines: 5000, days: 9 }
+
+  it("names each limit the work reached", () => {
+    expect(limitsReached(lots, { commits: 10, lines: 3000, days: 30 })).toEqual(["12 commits (advice from 10)", "5000 lines changed (advice from 3000)"])
+    expect(limitsReached(little, undefined)).toEqual([])
+  })
+
+  it("advises a heavier level when much work piled up since it last passed, or when it never passed", () => {
+    const advice = scheduleAdvice(scheduled, "quick", {
+      full: { since: "abc12345", work: lots },
+      deep: { since: "never", work: null },
+    })
+    expect(advice).toEqual([
+      { level: "full", since: "abc12345", reasons: ["12 commits (advice from 10)", "5000 lines changed (advice from 3000)"] },
+      { level: "deep", since: "never", reasons: ["it never passed here"] },
+    ])
+    expect(scheduleAdvice(scheduled, "quick", { full: { since: "abc12345", work: little } })).toEqual([])
+  })
+
+  it("never advises the level that just ran or a lighter one", () => {
+    const state = { full: { since: "a", work: lots }, deep: { since: "b", work: { ...lots, days: 40 } } }
+    expect(scheduleAdvice(scheduled, "full", state).map((a) => a.level)).toEqual(["deep"])
+    expect(scheduleAdvice(scheduled, "deep", state)).toEqual([])
+  })
+
+  it("skips a heavy level when hardly anything changed, unless forced or never passed", () => {
+    const skip = skipDecision(scheduled, "full", { since: "abc12345", work: little }, false)
+    expect(skip).toEqual({
+      skip: true,
+      message: "full last passed on abc12345; since then only 1 commits, 2 code files and 40 lines changed in 1 days. That is below every limit (3 code files changed, 100 lines changed), so this run would mostly repeat the last one",
+    })
+    expect(skipDecision(scheduled, "full", { since: "abc12345", work: little }, true)).toEqual({ skip: false })
+    expect(skipDecision(scheduled, "full", { since: "never", work: null }, false)).toEqual({ skip: false })
+    expect(skipDecision(scheduled, "full", { since: "abc12345", work: { ...little, lines: 100 } }, false)).toEqual({ skip: false })
+    expect(skipDecision(scheduled, "standard", { since: "abc12345", work: little }, false)).toEqual({ skip: false })
+  })
+
+  it("rejects unknown levels and bad limits", () => {
+    expect(validateChecks(scheduled)).toEqual([])
+    expect(validateChecks({ ...scheduled, schedule: { nightly: { advise: { days: 1 } } } })).toEqual(['schedule: unknown level "nightly"'])
+    expect(validateChecks({ ...scheduled, schedule: { full: { advise: { weeks: 2 } } } })).toEqual(["schedule.full.advise: use whole numbers above 0 for commits, files, lines or days"])
+  })
+
+  it("prints the advice with its reason and points next to the first advised level", () => {
+    const text = formatCheckReport({
+      level: "quick",
+      results: [{ name: "typecheck", status: "ok", minutes: 0.1 }],
+      advice: [],
+      base: "HEAD",
+      checks: scheduled,
+      cli: "check",
+      plan: false,
+      levelAdvice: [{ level: "full", since: "abc12345", reasons: ["12 commits (advice from 10)"] }],
+    })
+    expect(text.split("\n").slice(-2)).toEqual([
+      "full advised: since its last pass (abc12345): 12 commits (advice from 10). Release build.",
+      "next: when there is time, run: check --level=full",
+    ])
   })
 })
 

@@ -38,13 +38,14 @@ The first line gives the result and the counts. Each finding starts with the fil
 
 ## Check levels: what to run when
 
-`check.mjs` runs tests, linters and builds in three levels. The levels are set up in the `checks` section of `quality/config.json`. The script stops at the first step that fails. It writes the output of each step to `.git/quality-logs/<step>.log` and shows only the last lines of a step that failed.
+`check.mjs` runs tests, linters and builds in four levels. The levels are set up in the `checks` section of `quality/config.json`. The script stops at the first step that fails. It writes the output of each step to `.git/quality-logs/<step>.log` and shows only the last lines of a step that failed.
 
 | Level | Command | When | What runs |
 |---|---|---|---|
 | quick | `npm run check` | After each edit | The type check, plus the linter, tests and Clippy for the changed files only |
 | standard | `npm run quality` | Before each commit | The type check, the full linter and all mock tests. The MCP server checks, Clippy and the Rust tests (with the fast profile) only when their folder changed |
 | full | `npm run quality:full` | Before pushing, before deploying a release, or when the tool advises it | Everything, with no path filters. The Rust tests and the app build use the release profile, with LTO |
+| deep | `npm run quality:deep` | Every few weeks, or when the tool advises it, before a cleanup round | Reports on what to clean up: refactoring targets, copied code, files that keep changing together, and Rust import cycles. It changes nothing and never fails because of a finding |
 
 The tool **advises** a full run (with a `full advised:` line, and in the `next:` line) when a file from the `fullWhen` list changed since the last full run that passed. Those files are the dependency lists, the build profiles, the build script, the Windows manifest, the Tauri settings and the permissions (`capabilities`). For those changes, the release build can behave differently from the fast build: LTO decides which code ends up in the program, and a manifest or permission change only shows in the real app. When a full run passes and there are no unsaved changes, the script stores the commit in `.git/quality-last-full`. Until that file exists, it compares with the point where the branch left `fullSince` (here `origin/main`).
 
@@ -63,7 +64,54 @@ full advised: src-tauri/Cargo.lock changed (dependency versions changed)
 next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
 ```
 
-Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. Exit codes: 0 means passed, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. `--force` runs a heavy level even when the tool thinks it is not needed (see below). Exit codes: 0 means passed or skipped, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+
+### Advice based on how much changed
+
+The heavy levels take long, so it is easy to put them off, and also easy to run them when nothing changed. The `schedule` section of the settings helps with both. For each heavy level it lists two kinds of limits. Each limit counts the work since that level last passed: the number of commits, the number of code files changed, the number of lines changed, or the number of days. Test files, lockfiles and documents are not counted.
+
+- **Advice.** When the work since the last pass of a heavier level reaches one of its `advise` limits, a lighter level says so, with the reason. For example, after a quick check:
+
+  ```text
+  full advised: since its last pass (77876f7a): 7967 lines changed (advice from 4000). Release tests and the release build catch what the fast profile misses
+  deep advised: since its last pass (never): it never passed here. Refactoring reports: what to clean up before more features pile on
+  next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
+  ```
+
+  A level that never passed is advised as soon as it has a schedule.
+- **Skip.** When a heavy level is asked for, but the work since its last pass stays below *every* `skipBelow` limit, it does not run. It says why, and how to run it anyway:
+
+  ```text
+  check deep: SKIPPED deep last passed on bb025ba1; since then only 0 commits, 2 code files and 168 lines changed in 0 days. That is below every limit (20 code files changed, 2000 lines changed), so this run would mostly repeat the last one.
+  next: this level was not run. To run it anyway: node scripts/quality/check.mjs --level=deep --force
+  ```
+
+  A skipped run ends with exit code 0, because nothing failed. The deploy gate `--verify-full` is not affected: it still needs a real full pass on the current commit.
+
+The last pass of each scheduled level is kept in `.git/quality-last-<level>` (for the full level still `.git/quality-last-full`). Only a pass with no unsaved changes counts.
+
+The limits here:
+
+| Level | Advised from | Skipped below |
+|---|---|---|
+| full | 15 commits, 4,000 lines or 14 days | 3 files and 100 lines |
+| deep | 40 commits, 15,000 lines or 30 days | 20 files and 2,000 lines |
+
+### The deep level: what to clean up
+
+The deep level runs tools that look at the whole program at once. Their output is not a list of errors but a list of suggestions, to read before a cleanup round. Each report is saved in `quality/reports/<step>.txt` (not part of git), and the run shows where.
+
+| Step | What it shows | Tool |
+|---|---|---|
+| `refactor-targets` | The TypeScript files most worth cleaning up, ranked by complexity, size, how many files depend on them, and unused code. Each comes with an estimate of the effort | `fallow health --targets` |
+| `duplicates` | Blocks of code that appear in more than one place | `fallow dupes` |
+| `change-coupling` | Pairs of files that nearly always change in the same commit, also across TypeScript and Rust. Such a pair often repeats a rule or a data shape that should live in one place | `scripts/quality/change-coupling.mjs` |
+| `rust-cycles` | Rust files that import each other in a circle, also over three or more files | `code-ranker check` (only when installed) |
+| `rust-structure` | Korsai's analysis across Rust functions | `korsai` (only when installed) |
+
+A step whose program is not installed is skipped and says so (`requires` in the settings). To install the optional tools: `cargo binstall code-ranker`, and Korsai from its release page. Code Ranker needs `cargo metadata` to have run once with a network connection.
+
+Read these reports with care. They point at places to look, not at mistakes. Fallow, for example, lists the source files of the example plugins as unused, because the app loads them in a way Fallow cannot see. Before acting on a suggestion, write a test that pins down the current behaviour first. When an agent splits a large function, the new parts should each make sense on their own; many small helpers that each take half of the old function's variables are not an improvement.
 
 ### Steps side by side
 
@@ -305,6 +353,8 @@ The second command took about 3 minutes for 60 changes. Do not add it to a check
 ## For coding agents
 
 - Run `npm run check` (the quick level) after editing, and `npm run quality` (the standard level) before committing. When the output says `full advised`, tell the user, and run `npm run quality:full` before pushing or deploying. It takes much longer.
+- When the output says `deep advised`, tell the user. The deep level only writes reports; run it when the user wants to plan a cleanup.
+- When a level says `SKIPPED`, nothing was checked. Tell the user why it was skipped. Use `--force` only when the user asks for the run anyway.
 - Run `node scripts/quality/run.mjs --changed` after editing; it only reports on what you touched. Run it without `--changed` before you finish.
 - Read the first line (the result and the counts) and the `next:` line. Use `--json` when you need to process the findings in a program.
 - Exit code 3 means a tool did not work. Do not conclude that the code is clean.
@@ -320,6 +370,7 @@ The second command took about 3 minutes for 60 changes. Do not add it to a check
 | `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
 | `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
 | `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
+| `change-coupling.mjs`, `coupling.mjs` | The change-coupling report of the deep level: pairs of files that keep changing in the same commits. |
 | `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |
 | `checks.mjs` | Logic only for the check levels: options, checking the settings, choosing steps (`when`, `changedArgs`), advising a full run, the text output. |
 | `report.mjs` | Writes `quality/report.html` and adds runs to the run log. `run.mjs` and `check.mjs` use it. |

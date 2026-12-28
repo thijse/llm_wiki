@@ -30,6 +30,7 @@
     "check": "node scripts/quality/check.mjs",
     "quality": "node scripts/quality/check.mjs --level=standard",
     "quality:full": "node scripts/quality/check.mjs --level=full",
+    "quality:deep": "node scripts/quality/check.mjs --level=deep",
     "hooks:install": "git config core.hooksPath .githooks",
     "tauri": "tauri"
   },

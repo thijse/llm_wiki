@@ -70,10 +70,22 @@
     ]
   },
   "checks": {
-    "levels": ["quick", "standard", "full"],
+    "levels": ["quick", "standard", "full", "deep"],
     "fullLevel": "full",
     "fullSince": "origin/main",
     "cargoJobs": "auto",
+    "schedule": {
+      "full": {
+        "advise": { "commits": 15, "lines": 4000, "days": 14 },
+        "skipBelow": { "files": 3, "lines": 100 },
+        "why": "Release tests and the release build catch what the fast profile misses"
+      },
+      "deep": {
+        "advise": { "commits": 40, "lines": 15000, "days": 30 },
+        "skipBelow": { "files": 20, "lines": 2000 },
+        "why": "Refactoring reports: what to clean up before more features pile on"
+      }
+    },
     "fullWhen": [
       { "path": "src-tauri/Cargo.toml", "why": "dependencies or build profiles changed; LTO can change what links" },
       { "path": "src-tauri/Cargo.lock", "why": "dependency versions changed" },
@@ -98,7 +110,12 @@
       { "name": "clippy", "lane": "rust", "levels": ["standard", "full"], "when": ["src-tauri/"], "command": ["npm", "run", "lint:rust"] },
       { "name": "rust-tests", "lane": "rust", "levels": ["standard"], "when": ["src-tauri/"], "command": ["npm", "run", "test:rust"] },
       { "name": "rust-tests-release", "lane": "rust", "levels": ["full"], "command": ["npm", "run", "test:rust:release"] },
-      { "name": "release-build", "lane": "rust", "levels": ["full"], "command": ["npm", "run", "build:release"] }
+      { "name": "release-build", "lane": "rust", "levels": ["full"], "command": ["npm", "run", "build:release"] },
+      { "name": "refactor-targets", "lane": "ts", "levels": ["deep"], "report": true, "description": "TypeScript files ranked by complexity, size and dependents", "command": ["npx", "--no-install", "fallow", "health", "--targets", "--top", "20", "--quiet"] },
+      { "name": "duplicates", "lane": "ts", "levels": ["deep"], "report": true, "command": ["npx", "--no-install", "fallow", "dupes", "--quiet"] },
+      { "name": "change-coupling", "lane": "ts", "levels": ["deep"], "report": true, "description": "files that keep changing together, from the git history", "command": ["node", "scripts/quality/change-coupling.mjs"] },
+      { "name": "rust-cycles", "lane": "rust", "levels": ["deep"], "report": true, "requires": ["code-ranker"], "okExitCodes": [0, 1], "description": "import cycles between Rust files", "command": ["code-ranker", "check", "src-tauri", "--plugins", "rust"] },
+      { "name": "rust-structure", "lane": "rust", "levels": ["deep"], "report": true, "requires": ["korsai"], "command": ["node", "scripts/quality/run.mjs", "--tools=korsai"] }
     ]
   }
 }

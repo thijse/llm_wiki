@@ -68,3 +68,4 @@ pnpm-debug.log*
 .claude/
 
 experiments
+quality/reports/
