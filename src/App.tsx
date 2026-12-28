@@ -145,14 +145,10 @@ function App() {
     }
   }
 
-  // Set up auto-save and clip watcher once on mount
+  // Set up auto-save and clip pickup once on mount
   useEffect(() => {
     setupAutoSave()
     startClipWatcher().catch((err) => console.error("Failed to start clip pickup:", err))
-    // Lets the local API / MCP server read and control the ingest queue.
-    import("@/lib/ingest-api-bridge")
-      .then(({ startIngestApiBridge }) => startIngestApiBridge())
-      .catch((err) => console.error("Failed to start ingest API bridge:", err))
   }, [])
 
   // Register global keyboard shortcuts
@@ -544,7 +540,7 @@ function App() {
         useWikiStore.getState().setSourceWatchConfig(config)
         useWikiStore.getState().setSourceWatchAllProjects(allProjects)
         if (config.enabled) {
-          startProjectFileSync(proj, config).catch((err) =>
+          startProjectFileSync(proj).catch((err) =>
             console.error("Failed to start project file sync:", err)
           )
         } else {

@@ -256,7 +256,7 @@ export function SourcesView() {
     if (!project || refreshing) return
     setRefreshing(true)
     try {
-      await rescanProjectFileSync(project, useWikiStore.getState().sourceWatchConfig)
+      await rescanProjectFileSync(project)
       setRefreshError(null)
     } catch (err) {
       console.warn("[sources] failed to rescan project files:", err)

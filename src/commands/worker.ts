@@ -1,9 +1,8 @@
 import { invoke, listen, type Unlisten } from "./host"
 
-export type WorkerState = "disabled" | "starting" | "ready" | "restarting" | "failed" | "stopped"
+export type WorkerState = "starting" | "ready" | "restarting" | "failed" | "stopped"
 
 export interface WorkerStatus {
-  enabled: boolean
   state: WorkerState
   /** Increases each time a worker process becomes ready. */
   generation: number

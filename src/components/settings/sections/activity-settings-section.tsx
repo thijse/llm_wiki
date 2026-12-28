@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { pickFolderDialog } from "@/commands/dialog"
 import { ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityId } from "@/lib/activities"
-import { queueMode } from "@/lib/ingest-queue-client"
 import { stringifyCommentedJson } from "@/lib/commented-json"
 import {
   DEDUP_WHITELIST_FILE_HEADER,
@@ -873,15 +872,7 @@ export function ActivitySettingsSection({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const workerActive = queueMode() === "worker"
-
   const refresh = useCallback(async () => {
-    if (!workerActive) {
-      setPlugins([])
-      setTriggers({})
-      setRuntimeStates({})
-      return
-    }
     const [list, trig, states] = await Promise.all([
       listInstalledPlugins(),
       getAutomationTriggers().catch(() => ({})),
@@ -890,7 +881,7 @@ export function ActivitySettingsSection({
     setPlugins(list)
     setTriggers(trig)
     setRuntimeStates(states)
-  }, [workerActive, project?.path])
+  }, [project?.path])
 
   useEffect(() => {
     refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
@@ -1017,7 +1008,6 @@ export function ActivitySettingsSection({
         trigger: triggers[`plugin:${p.manifest.id}`],
       })),
     ],
-    workerActive,
   )
 
   return (
@@ -1226,22 +1216,16 @@ export function ActivitySettingsSection({
               {subsection === "people-name-resolver" && (
                 <PeopleResolverConfigCard projectPath={project?.path} />
               )}
-              {workerActive ? (
-                <AutomationTriggersCard
-                  targetId={subsection}
-                  candidates={candidates}
-                  initialTrigger={triggers[subsection]}
-                  runtimeState={runtimeStates[subsection]}
-                  builtInAfterIngest={
-                    subsection === "list-builder" || subsection === "source-list-linker"
-                  }
-                  onSaved={setTriggers}
-                />
-              ) : (
-                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-                  {t("settings.sections.plugins.workerRequired")}
-                </div>
-              )}
+              <AutomationTriggersCard
+                targetId={subsection}
+                candidates={candidates}
+                initialTrigger={triggers[subsection]}
+                runtimeState={runtimeStates[subsection]}
+                builtInAfterIngest={
+                  subsection === "list-builder" || subsection === "source-list-linker"
+                }
+                onSaved={setTriggers}
+              />
             </div>
           )}
 
@@ -1276,15 +1260,13 @@ export function ActivitySettingsSection({
                     .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                 }}
               />
-              {workerActive && (
-                <AutomationTriggersCard
-                  targetId={`plugin:${selectedPlugin.manifest.id}`}
-                  candidates={candidates}
-                  initialTrigger={triggers[`plugin:${selectedPlugin.manifest.id}`]}
-                  runtimeState={runtimeStates[`plugin:${selectedPlugin.manifest.id}`]}
-                  onSaved={setTriggers}
-                />
-              )}
+              <AutomationTriggersCard
+                targetId={`plugin:${selectedPlugin.manifest.id}`}
+                candidates={candidates}
+                initialTrigger={triggers[`plugin:${selectedPlugin.manifest.id}`]}
+                runtimeState={runtimeStates[`plugin:${selectedPlugin.manifest.id}`]}
+                onSaved={setTriggers}
+              />
             </div>
           )}
 
@@ -1297,35 +1279,33 @@ export function ActivitySettingsSection({
                 </p>
               </div>
               <BackgroundWorkerCard />
-              {workerActive && (
-                <div className="space-y-3 rounded-lg border p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      value={folderInput}
-                      onChange={(e) => setFolderInput(e.target.value)}
-                      placeholder={t("settings.sections.plugins.folderPathPlaceholder")}
-                      className="min-w-[14rem] flex-1"
-                    />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || !folderInput.trim()}
-                      onClick={() => installDir(folderInput)}
-                    >
-                      {t("settings.sections.plugins.installPath")}
-                    </Button>
-                    <Button size="sm" disabled={busy} onClick={handlePickAndInstall}>
-                      <FolderPlus className="mr-1.5 h-4 w-4" />
-                      {t("settings.sections.plugins.installFromFolder")}
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={handleReload}>
-                      <RefreshCw className="mr-1.5 h-4 w-4" />
-                      {t("settings.sections.plugins.reload")}
-                    </Button>
-                  </div>
-                  {error && <p className="text-xs text-destructive">{error}</p>}
+              <div className="space-y-3 rounded-lg border p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={folderInput}
+                    onChange={(e) => setFolderInput(e.target.value)}
+                    placeholder={t("settings.sections.plugins.folderPathPlaceholder")}
+                    className="min-w-[14rem] flex-1"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !folderInput.trim()}
+                    onClick={() => installDir(folderInput)}
+                  >
+                    {t("settings.sections.plugins.installPath")}
+                  </Button>
+                  <Button size="sm" disabled={busy} onClick={handlePickAndInstall}>
+                    <FolderPlus className="mr-1.5 h-4 w-4" />
+                    {t("settings.sections.plugins.installFromFolder")}
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={handleReload}>
+                    <RefreshCw className="mr-1.5 h-4 w-4" />
+                    {t("settings.sections.plugins.reload")}
+                  </Button>
                 </div>
-              )}
+                {error && <p className="text-xs text-destructive">{error}</p>}
+              </div>
             </div>
           )}
         </div>

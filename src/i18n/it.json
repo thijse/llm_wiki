@@ -631,7 +631,6 @@
         "neverTriggeredReasons": {
           "disabled-globally": "Disattivato in tutti i progetti",
           "disabled-project": "Disattivato per questo progetto",
-          "worker-off": "Worker in background disattivato",
           "manual-only": "Solo manuale",
           "no-trigger": "Nessun avvio configurato"
         },
@@ -650,7 +649,6 @@
       "plugins": {
         "title": "Plugin",
         "description": "Installa cartelle plugin locali, modifica impostazioni e prompt e salva le password in Gestione credenziali di Windows.",
-        "workerRequired": "Attiva il programma in background per installare, configurare o avviare plugin esterni.",
         "folderPathPlaceholder": "Percorso di una cartella plugin...",
         "installPath": "Installa percorso",
         "installFromFolder": "Installa da cartella",
@@ -1162,13 +1160,10 @@
       "maintenance": {
         "worker": {
           "title": "Processo in background",
-          "enabled": "Esegui l'ingest nel processo in background (sperimentale)",
-          "enabledHint": "Elabora le fonti in un processo separato, così l'ingest continua quando questa finestra si ricarica. Ha effetto dopo il riavvio dell'app.",
-          "restartNeeded": "Riavvia l'app per applicare questa modifica.",
+          "description": "L'app svolge il lavoro in background, come aggiungere fonti al wiki, in un programma separato. Il lavoro continua quando questa finestra si ricarica o è nascosta.",
           "nextTry": "riprova alle {{time}}",
           "restart": "Riavvia il processo",
           "state": {
-            "disabled": "Spento",
             "starting": "In avvio",
             "ready": "In esecuzione",
             "restarting": "Riavvio in corso",

@@ -27,8 +27,7 @@ import {
   folderContextForSourcePath,
   isIngestableSourcePath,
 } from "@/lib/source-lifecycle"
-import { discardTasksForSources, enqueueInactiveProjectBatch } from "@/lib/ingest-queue-client"
-import { activity, runs, settings, workspace, type RunsPort } from "@/ports"
+import { activity, ingestQueue, runs, settings, workspace, type RunsPort } from "@/ports"
 
 interface ImportStat {
   size: number
@@ -385,7 +384,7 @@ async function cleanupRemovedScheduledImports(
     key,
     path: scheduledImportDestinationForSourceKey(project.path, importRoot, key),
   }))
-  await discardTasksForSources(destinations.map((entry) => entry.path))
+  await ingestQueue().discardTasksForSources(destinations.map((entry) => entry.path))
 
   let changed = false
   for (const destination of destinations) {
@@ -674,7 +673,7 @@ async function scanAndImportAsAuthor(
               destPaths,
               settings().llmConfig,
             )
-          : await enqueueInactiveProjectBatch(
+          : await ingestQueue().enqueueInactiveProjectBatch(
               project.id,
               project.path,
               destPaths.map((sourcePath) => ({

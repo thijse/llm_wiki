@@ -322,7 +322,6 @@ describe("Expanded, combinable, and persistent Activity triggers", () => {
           trigger: { afterIngest: { enabled: true, minNewItems: 1 } },
         },
       ],
-      true,
     )
 
     expect(findings).toEqual([
@@ -330,23 +329,6 @@ describe("Expanded, combinable, and persistent Activity triggers", () => {
       { id: "plugin:tag-index", name: "Tag Index Builder", kind: "plugin", reason: "disabled-project" },
       { id: "plugin:git-repo-importer", name: "Git Repositories Connector", kind: "plugin", reason: "disabled-globally" },
       { id: "people-name-resolver", name: "People Name Resolver", kind: "builtin", reason: "no-trigger" },
-    ])
-
-    const workerOffFindings = findNeverTriggeredActivities(
-      [
-        {
-          id: "list-builder",
-          name: "List Builder",
-          kind: "builtin",
-          enabledGlobally: true,
-          enabledForProject: true,
-          trigger: { afterIngest: { enabled: true, minNewItems: 1 } },
-        },
-      ],
-      false,
-    )
-    expect(workerOffFindings).toEqual([
-      { id: "list-builder", name: "List Builder", kind: "builtin", reason: "worker-off" },
     ])
   })
 })

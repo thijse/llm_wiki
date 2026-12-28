@@ -24,13 +24,9 @@ import {
   isIngestableSourcePath,
   migrateSourcePath,
 } from "@/lib/source-lifecycle"
-import {
-  discardInactiveProjectTasksForSources,
-  enqueueInactiveProjectBatch,
-} from "@/lib/ingest-queue-client"
 import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { getRecentProjects, loadSourceWatchConfig } from "@/lib/project-store"
-import { runs, settings, workspace, type FileSyncState } from "@/ports"
+import { ingestQueue, runs, settings, workspace, type FileSyncState } from "@/ports"
 
 /** The open project's id; undefined before the worker has the settings. */
 function currentProjectId(): string | undefined {
@@ -297,7 +293,7 @@ async function processFileChangeBatch(
     const deletedSources = tasks
       .filter((task) => task.kind === "deleted" && isRawSourcePathForCascade(task.path))
       .map((task) => task.path)
-    await discardInactiveProjectTasksForSources(project.id, project.path, deletedSources)
+    await ingestQueue().discardInactiveProjectTasksForSources(project.id, project.path, deletedSources)
   }
   const movedTaskIds = await migrateUnchangedSourceMoves(project, tasks)
   const remainingTasks = tasks.filter((task) => !movedTaskIds.has(task.id))
@@ -381,7 +377,7 @@ async function enqueueRawSourceChanges(
         parsingConcurrency: config.parsingConcurrency,
       })
     } else {
-      await enqueueInactiveProjectBatch(
+      await ingestQueue().enqueueInactiveProjectBatch(
         project.id,
         project.path,
         paths.map((sourcePath) => ({

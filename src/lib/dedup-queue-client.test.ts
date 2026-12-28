@@ -1,10 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const workerCall = vi.hoisted(() => vi.fn())
 vi.mock("@/commands/worker", () => ({ workerCall, workerNotify: vi.fn(async () => {}) }))
 
 import { enqueueMerge, getQueue, getQueueSummary, pauseQueue } from "@/lib/dedup-queue-client"
-import { setQueueMode } from "@/lib/ingest-queue-client"
 import { applyWorkerEvent } from "@/lib/worker-events"
 
 const group = { slugs: ["cat", "cats"], reason: "plural", confidence: "high" as const }
@@ -13,14 +12,9 @@ const summary = { pending: 1, processing: 0, failed: 0, total: 1, restoredBacklo
 
 beforeEach(() => {
   workerCall.mockReset()
-  setQueueMode("worker")
 })
 
-afterEach(() => {
-  setQueueMode("local")
-})
-
-describe("duplicate merge queue with the background worker on", () => {
+describe("duplicate merge queue in the background worker", () => {
   it("sends a merge to the worker and shows the worker's queue", async () => {
     workerCall.mockImplementation(async (method: string) =>
       method === "dedupQueue.snapshot" ? { tasks: [task], summary } : "t1",

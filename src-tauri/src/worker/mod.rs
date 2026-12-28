@@ -38,7 +38,6 @@ const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkerState {
-    Disabled,
     Starting,
     Ready,
     Restarting,
@@ -49,7 +48,6 @@ pub enum WorkerState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerStatus {
-    pub enabled: bool,
     pub state: WorkerState,
     /// Increases each time a worker process becomes ready; the window re-sends its state when it changes.
     pub generation: u64,
@@ -82,6 +80,12 @@ pub struct WorkerSupervisor {
     inner: Arc<Mutex<Inner>>,
 }
 
+impl Default for WorkerSupervisor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 enum RunEnd {
     /// The process exited or could not start; try again after a delay.
     Retry(String),
@@ -90,16 +94,11 @@ enum RunEnd {
 }
 
 impl WorkerSupervisor {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 status: WorkerStatus {
-                    enabled,
-                    state: if enabled {
-                        WorkerState::Starting
-                    } else {
-                        WorkerState::Disabled
-                    },
+                    state: WorkerState::Starting,
                     generation: 0,
                     last_error: None,
                     worker_version: None,
@@ -138,11 +137,8 @@ impl WorkerSupervisor {
         self.lock().events.since(after)
     }
 
-    /// Starts the supervision loop if the worker is enabled.
+    /// Starts the supervision loop.
     pub fn start<R: Runtime>(&self, app: AppHandle<R>) {
-        if !self.lock().status.enabled {
-            return;
-        }
         let me = self.clone();
         tauri::async_runtime::spawn(async move { me.supervise(app).await });
     }
@@ -605,7 +601,6 @@ fn now_ms() -> u64 {
 
 fn not_ready_message(status: &WorkerStatus) -> String {
     match status.state {
-        WorkerState::Disabled => "The background worker is turned off".to_string(),
         WorkerState::Failed => format!(
             "The background worker failed: {}",
             status.last_error.as_deref().unwrap_or("unknown error")
@@ -659,18 +654,6 @@ fn append_log(path: &std::path::Path, line: &str) {
     {
         writeln!(file, "{line}").ok();
     }
-}
-
-/// Whether to run the worker: `LLM_WIKI_WORKER_ENABLED=1|0`, else `backgroundWorker.enabled` in app-state.json.
-pub fn enabled_from_settings(app_state_path: &std::path::Path) -> bool {
-    if let Ok(value) = std::env::var("LLM_WIKI_WORKER_ENABLED") {
-        return value == "1" || value.eq_ignore_ascii_case("true");
-    }
-    std::fs::read_to_string(app_state_path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|state| state.get("backgroundWorker")?.get("enabled")?.as_bool())
-        .unwrap_or(false)
 }
 
 // ── Tauri commands for the app window ──────────────────────────────────────
@@ -764,21 +747,21 @@ mod tests {
     }
 
     #[test]
-    fn requests_fail_clearly_when_the_worker_is_off() {
-        let supervisor = WorkerSupervisor::new(false);
+    fn requests_fail_clearly_before_the_worker_runs() {
+        let supervisor = WorkerSupervisor::new();
         let err = tauri::async_runtime::block_on(supervisor.request(
             "ingest.getQueue",
             Value::Null,
             DEFAULT_TIMEOUT,
         ))
         .unwrap_err();
-        assert_eq!(err, "The background worker is turned off");
-        assert_eq!(supervisor.status().state, WorkerState::Disabled);
+        assert_eq!(err, "The background worker is not ready yet");
+        assert_eq!(supervisor.status().state, WorkerState::Starting);
     }
 
     #[test]
     fn keeps_the_settings_snapshot_for_restarts() {
-        let supervisor = WorkerSupervisor::new(true);
+        let supervisor = WorkerSupervisor::new();
         supervisor.notify(
             "settings.update",
             json!({ "settings": { "outputLanguage": "Dutch" } }),
@@ -787,20 +770,6 @@ mod tests {
             supervisor.lock().settings,
             Some(json!({ "settings": { "outputLanguage": "Dutch" } }))
         );
-    }
-
-    #[test]
-    fn reads_the_enabled_flag_from_app_state() {
-        let dir =
-            std::env::temp_dir().join(format!("llmwiki-worker-flag-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("app-state.json");
-        assert!(!enabled_from_settings(&path) || std::env::var("LLM_WIKI_WORKER_ENABLED").is_ok());
-        std::fs::write(&path, r#"{"backgroundWorker":{"enabled":true}}"#).unwrap();
-        if std::env::var("LLM_WIKI_WORKER_ENABLED").is_err() {
-            assert!(enabled_from_settings(&path));
-        }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

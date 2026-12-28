@@ -98,7 +98,7 @@ export interface WorkerWarning {
  * waits until it is back.
  */
 export function workerWarning(status: WorkerStatus | null, downSince: number | null, now = Date.now()): WorkerWarning | null {
-  if (!status?.enabled || status.state === "ready" || status.state === "disabled") return null
+  if (!status || status.state === "ready") return null
   const startingTooLong = downSince !== null && now - downSince >= WORKER_START_GRACE_MS
   if (status.state === "starting" && !startingTooLong) return null
   return { state: status.state, lastError: status.lastError, nextRetryAtMs: status.nextRetryAtMs ?? null }

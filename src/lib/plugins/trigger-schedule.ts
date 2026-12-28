@@ -599,7 +599,6 @@ export function hasActiveTrigger(config: ActivityTriggerConfig | undefined): boo
 export type NeverTriggeredReason =
   | "disabled-globally"
   | "disabled-project"
-  | "worker-off"
   | "manual-only"
   | "no-trigger"
 
@@ -625,7 +624,6 @@ export interface NeverTriggeredActivity {
 
 export function findNeverTriggeredActivities(
   items: readonly ActivityTriggerAuditInput[],
-  workerActive: boolean,
 ): NeverTriggeredActivity[] {
   const out: NeverTriggeredActivity[] = []
   for (const item of items) {
@@ -645,10 +643,6 @@ export function findNeverTriggeredActivities(
       if (!item.hasBuiltInAutoTrigger) {
         out.push({ id: item.id, name: item.name, kind: item.kind, reason: "no-trigger" })
       }
-      continue
-    }
-    if (!workerActive) {
-      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "worker-off" })
       continue
     }
     if (!hasActiveTrigger(item.trigger)) {

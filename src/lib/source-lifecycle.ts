@@ -12,7 +12,6 @@ import {
 import { currentWriteAuthor, withWriteAuthor } from "@/commands/write-context"
 import type { WikiProject, FileNode } from "@/types/wiki"
 import type { LlmConfig } from "@/stores/wiki-store"
-import { enqueueBatch } from "@/lib/ingest-queue-client"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { getFileName, getFileStem, getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -40,7 +39,7 @@ import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/so
 import { isSensitiveConfigSourceFile } from "@/lib/source-filter"
 import { naturalCompare } from "@/lib/natural-sort"
 import type { SourceWatchConfig } from "@/stores/wiki-store"
-import { settings } from "@/ports"
+import { ingestQueue, settings } from "@/ports"
 import { preprocessSourceFiles } from "@/lib/source-preprocess"
 import { moveParsedMarkdown, removeParsedMarkdown } from "@/lib/parsed-source-output"
 
@@ -288,7 +287,7 @@ export async function enqueueSourceIngest(
   const parsingConcurrency = options.parsingConcurrency
     ?? normalizeSourceWatchConfig(settings().sourceWatchConfig).parsingConcurrency
   await preprocessSourceFiles(files.map((file) => file.sourcePath), parsingConcurrency)
-  return enqueueBatch(project.id, files)
+  return ingestQueue().enqueueBatch(project.id, files)
 }
 
 export type SourceImportSkipReason =

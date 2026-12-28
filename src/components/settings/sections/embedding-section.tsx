@@ -7,13 +7,11 @@ import { useWikiStore } from "@/stores/wiki-store"
 import type { EmbeddingConfig } from "@/stores/wiki-store"
 import {
   dropLegacyVectorTable,
-  embedAllPages,
   getEmbeddingCount,
   getLastEmbeddingError,
-  getEmbeddingReindexState,
   legacyVectorRowCount,
-  subscribeEmbeddingReindexState,
 } from "@/lib/embedding"
+import { getReindexState, reindexAllPages, subscribeReindexState } from "@/lib/embedding-reindex-client"
 import { testEmbeddingConnection, testEmbeddingFunction, type ProviderTestResult } from "@/lib/connection-tests"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
 import { MAX_USER_CONCURRENCY, clampUserConcurrency } from "@/lib/concurrency-limits"
@@ -81,15 +79,11 @@ function parseHeadersText(text: string): Record<string, string> {
 export function EmbeddingSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
-  const embeddingConfig = useWikiStore((s) => s.embeddingConfig)
 
   const [chunkCount, setChunkCount] = useState<number | null>(null)
   const [legacyCount, setLegacyCount] = useState<number>(0)
   const [lastError, setLastError] = useState<string | null>(null)
-  const sharedReindex = useSyncExternalStore(
-    subscribeEmbeddingReindexState,
-    getEmbeddingReindexState,
-  )
+  const sharedReindex = useSyncExternalStore(subscribeReindexState, getReindexState)
   const reindex = "projectPath" in sharedReindex
     && project
     && sharedReindex.projectPath === project.path.replace(/\\/g, "/")
@@ -121,17 +115,13 @@ export function EmbeddingSection({ draft, setDraft }: Props) {
   const handleReindex = useCallback(async () => {
     if (!project) return
     try {
-      await embedAllPages(
-        project.path,
-        embeddingConfig,
-        undefined,
-        { clearExisting: true },
-      )
-      await refreshStats()
+      await reindexAllPages(project.path)
     } catch (err) {
-      await refreshStats()
+      // The worker also reports the failure as an "error" reindex state, which the section shows.
+      console.warn("[Embedding] Re-index failed:", err)
     }
-  }, [project, embeddingConfig, refreshStats])
+    await refreshStats()
+  }, [project, refreshStats])
 
   const handleDropLegacy = useCallback(async () => {
     if (!project) return

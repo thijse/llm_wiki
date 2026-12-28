@@ -19,7 +19,6 @@ import {
   hasActiveRun,
   pauseProcessing,
   restoreQueue,
-  setQueueMode,
   subscribeIngestQueue,
   type IngestTask,
   type QueueSnapshot,
@@ -51,17 +50,15 @@ const snapshot: QueueSnapshot = {
 beforeEach(() => {
   workerCall.mockReset()
   workerCall.mockResolvedValue(undefined)
-  setQueueMode("worker")
 })
 
 afterEach(() => {
-  setQueueMode("local")
   useActivityStore.setState({ items: [] })
   useReviewStore.setState({ items: [] })
   useWikiStore.setState({ project: null })
 })
 
-describe("ingest queue client in worker mode", () => {
+describe("ingest queue client", () => {
   it("answers synchronous questions from the mirror and notifies subscribers", () => {
     const seen: number[] = []
     const unsubscribe = subscribeIngestQueue((tasks) => seen.push(tasks.length))

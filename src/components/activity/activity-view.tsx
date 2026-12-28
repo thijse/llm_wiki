@@ -326,7 +326,7 @@ export function ActivityView() {
   useEffect(() => subscribeIngestQueue(() => setQueue(getQueueSummary())), [])
 
   useEffect(() => {
-    if (!workerStatus?.enabled || workerStatus.state !== "ready") {
+    if (workerStatus?.state !== "ready") {
       setPlugins([])
       setTriggers({})
       setRuntimeStates({})
@@ -347,7 +347,7 @@ export function ActivityView() {
     }
     refresh()
     return subscribePluginChanges(refresh)
-  }, [workerStatus?.enabled, workerStatus?.state, workerStatus?.generation, project?.path, runs.length])
+  }, [workerStatus?.state, workerStatus?.generation, project?.path, runs.length])
 
   if (!project) return <ActivityPageContent runs={runs} />
 
@@ -404,7 +404,7 @@ export function ActivityView() {
   }
   const scanDuplicates = () => {
     import("@/lib/dedup-scan")
-      .then(({ startDuplicateScan }) => startDuplicateScan(project.path, llmConfig))
+      .then(({ startDuplicateScan }) => startDuplicateScan(project.path))
       .catch((err: unknown) => console.error("[Activity] Duplicate scan failed:", err))
   }
   const setWatchedFolderTimer = (enabled: boolean) => () => {

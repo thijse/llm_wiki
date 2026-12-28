@@ -17,7 +17,6 @@ import {
   setPluginCredential,
   type CredentialStatus,
 } from "@/commands/plugins"
-import { queueMode } from "@/lib/ingest-queue-client"
 import {
   checkPluginHealth,
   getPluginSettings,
@@ -766,20 +765,14 @@ export function PluginsSection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const workerActive = queueMode() === "worker"
-
   const refresh = useCallback(async () => {
-    if (!workerActive) {
-      setPlugins([])
-      return
-    }
     const list = await listInstalledPlugins()
     setPlugins(list)
     setSelectedId((prev) => {
       if (prev && list.some((p) => p.manifest.id === prev)) return prev
       return list[0]?.manifest.id ?? null
     })
-  }, [workerActive])
+  }, [])
 
   useEffect(() => {
     refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
@@ -832,14 +825,7 @@ export function PluginsSection() {
         </p>
       </div>
 
-      {!workerActive && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          {t("settings.sections.plugins.workerRequired")}
-        </div>
-      )}
-
-      {workerActive && (
-        <>
+      <>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               value={folderInput}
@@ -921,8 +907,7 @@ export function PluginsSection() {
               )}
             </div>
           )}
-        </>
-      )}
+      </>
     </div>
   )
 }

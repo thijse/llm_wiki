@@ -15,6 +15,9 @@ const WORKER_ENTRIES = ["src/worker/main.ts"]
 
 const FORBIDDEN_PACKAGES = [/^react($|\/)/, /^react-dom($|\/)/, /^react-i18next$/, /^i18next$/, /^zustand($|\/)/, /^@tauri-apps\//]
 const FORBIDDEN_FOLDERS = ["src/stores/", "src/i18n/", "src/components/", "src/hooks/"]
+// The window's way to the worker; loaded in the worker, they would send calls to the worker itself.
+const WINDOW_CLIENT =
+  /^src\/lib\/(ingest-queue|clip-watcher|dedup-queue|deep-research|review-scorer|librarian|plugin|project-file-sync|scheduled-import|embedding-reindex)-client\.ts$|^src\/lib\/(worker-events|worker-settings|window-runs|lint-run|dedup-scan)\.ts$/
 // Pure logic that still lives under src/components; to be moved to src/lib.
 const ALLOWED_FILES = new Set(["src/components/settings/llm-presets.ts", "src/components/settings/preset-resolver.ts"])
 
@@ -77,7 +80,8 @@ function findViolations(entries: string[]): string[] {
         continue
       }
       const rel = path.relative(ROOT, resolved).replace(/\\/g, "/")
-      const forbidden = rel.endsWith(".tsx") || FORBIDDEN_FOLDERS.some((folder) => rel.startsWith(folder))
+      const forbidden =
+        rel.endsWith(".tsx") || FORBIDDEN_FOLDERS.some((folder) => rel.startsWith(folder)) || WINDOW_CLIENT.test(rel)
       if (forbidden && !ALLOWED_FILES.has(rel)) {
         violations.push(`${chain(file)} -> ${rel}`)
         continue
@@ -130,6 +134,16 @@ describe("worker boundary", () => {
 
   it("keeps deep research ready to run in the worker", () => {
     expect(findViolations(["src/lib/deep-research.ts"])).toEqual([])
+  })
+
+  it("keeps the embedding re-index ready to run in the worker", () => {
+    expect(findViolations(["src/worker/embedding-service.ts"])).toEqual([])
+  })
+
+  it("detects a window client import with the chain that leads to it", () => {
+    expect(findViolations(["src/lib/reset-project-state.ts"])).toContain(
+      "src/lib/reset-project-state.ts -> src/lib/deep-research-client.ts",
+    )
   })
 
   it("detects a screen import with the chain that leads to it", () => {

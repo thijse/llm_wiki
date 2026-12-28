@@ -616,12 +616,11 @@ function SaveToWikiButton({ content, visible }: { content: string; visible: bool
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
 
-      // Full auto-ingest: extract entities, concepts, cross-references from saved content
-      const llmConfig = getTaskLlmConfig("ingest")
-      if (hasUsableLlm(llmConfig)) {
-        const { autoIngest } = await import("@/lib/ingest")
-        autoIngest(pp, filePath, llmConfig).catch((err) =>
-          console.error("Failed to auto-ingest saved query:", err)
+      // The background worker extracts entities, concepts and links from the saved page.
+      if (hasUsableLlm(getTaskLlmConfig("ingest"))) {
+        const { enqueueIngest } = await import("@/lib/ingest-queue-client")
+        enqueueIngest(project.id, `wiki/queries/${fileName}`).catch((err) =>
+          console.error("Failed to queue the saved query for ingest:", err)
         )
       }
     } catch (err) {

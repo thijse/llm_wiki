@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import type { WorkerStatus } from "@/commands/worker"
 
-const status = (state: WorkerStatus["state"], enabled = true): WorkerStatus => ({
-  enabled,
+const status = (state: WorkerStatus["state"]): WorkerStatus => ({
   state,
   generation: 1,
   lastError: null,
@@ -23,7 +22,7 @@ describe("worker status store", () => {
     expect(useWorkerStatusStore.getState().downSince).toBe(100)
     store.setStatus(status("ready"), 300)
     expect(useWorkerStatusStore.getState().downSince).toBeNull()
-    store.setStatus(status("disabled", false), 400)
-    expect(useWorkerStatusStore.getState().downSince).toBeNull()
+    store.setStatus(status("failed"), 400)
+    expect(useWorkerStatusStore.getState().downSince).toBe(400)
   })
 })

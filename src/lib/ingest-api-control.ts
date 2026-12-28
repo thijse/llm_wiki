@@ -1,4 +1,4 @@
-import { invoke, listen, type Unlisten as UnlistenFn } from "@/commands/host"
+/** Answers the local API's and the MCP server's ingest control requests, in the background worker. */
 import {
   getQueue,
   getQueueProjectId,
@@ -9,21 +9,10 @@ import {
   retryAllFailedTasks,
 } from "@/lib/ingest-queue"
 
-interface IngestApiRequest {
-  requestId: string
-  action: string
-  projectId: string
-}
-
 /** Status lists at most this many unfinished tasks; the rest are only counted. */
 export const MAX_STATUS_TASKS = 100
 
-let listening: Promise<UnlistenFn> | null = null
-
-/**
- * Answers one ingest control request from the local API / MCP server.
- * `{ error, status }` is turned into an HTTP error by the Rust side.
- */
+/** One ingest control request. `{ error, status }` is turned into an HTTP error by the Rust side. */
 export async function handleIngestApiRequest(
   action: string,
   projectId: string,
@@ -63,23 +52,4 @@ export async function handleIngestApiRequest(
     default:
       return { error: `Unknown ingest action: ${action}`, status: 400 }
   }
-}
-
-/** Starts answering `ingest-api://request` events. Repeated calls reuse one listener. */
-export function startIngestApiBridge(): Promise<UnlistenFn> {
-  listening ??= listen<IngestApiRequest>("ingest-api://request", async ({ payload }) => {
-    let result: Record<string, unknown>
-    try {
-      result = await handleIngestApiRequest(payload.action, payload.projectId)
-    } catch (err) {
-      result = { error: err instanceof Error ? err.message : String(err) }
-    }
-    await invoke("ingest_api_response", { requestId: payload.requestId, result }).catch((err) =>
-      console.error("[Ingest API Bridge] Failed to send response:", err),
-    )
-  }).catch((err) => {
-    listening = null
-    throw err
-  })
-  return listening
 }

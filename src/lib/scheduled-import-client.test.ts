@@ -1,22 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   workerCall: vi.fn(),
   saveScheduledImportConfig: vi.fn(),
-  start: vi.fn(),
-  stop: vi.fn(),
-  scan: vi.fn(),
 }))
 
 vi.mock("@/commands/worker", () => ({ workerCall: mocks.workerCall }))
 vi.mock("@/lib/project-store", () => ({ saveScheduledImportConfig: mocks.saveScheduledImportConfig }))
-vi.mock("@/lib/scheduled-import", () => ({
-  startScheduledImport: mocks.start,
-  stopScheduledImport: mocks.stop,
-  scanAndImport: mocks.scan,
-}))
 
-import { setQueueMode } from "@/lib/ingest-queue-client"
 import {
   scanAndImport,
   setScheduledImportEnabled,
@@ -31,28 +22,12 @@ const config = { enabled: true, path: "D:/Inbox", interval: 30, lastScan: 5 }
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.workerCall.mockResolvedValue({ heldRemovals: 2 })
-  mocks.scan.mockResolvedValue({ heldRemovals: 1 })
   mocks.saveScheduledImportConfig.mockResolvedValue(undefined)
   useWikiStore.setState({ project, scheduledImportConfig: config })
 })
 
-afterEach(() => {
-  setQueueMode("local")
-})
-
 describe("scheduled-import-client", () => {
-  it("runs the watched folder in the window while the background worker is off", async () => {
-    await startScheduledImport(project, config)
-    await stopScheduledImport()
-    await expect(scanAndImport(project, "D:/Inbox", { confirmRemovals: true })).resolves.toEqual({ heldRemovals: 1 })
-    expect(mocks.start).toHaveBeenCalledWith(project, config)
-    expect(mocks.stop).toHaveBeenCalled()
-    expect(mocks.scan).toHaveBeenCalledWith(project, "D:/Inbox", { confirmRemovals: true })
-    expect(mocks.workerCall).not.toHaveBeenCalled()
-  })
-
-  it("hands the timer and the scans to the background worker while it is on", async () => {
-    setQueueMode("worker")
+  it("hands the timer and the scans to the background worker", async () => {
     await startScheduledImport({ ...project, extra: "not sent" } as typeof project, config)
     await stopScheduledImport()
     await expect(scanAndImport(project, "D:/Inbox")).resolves.toEqual({ heldRemovals: 2 })
@@ -63,12 +38,9 @@ describe("scheduled-import-client", () => {
       { project, importPath: "D:/Inbox", confirmRemovals: false },
       expect.any(Number),
     )
-    expect(mocks.start).not.toHaveBeenCalled()
-    expect(mocks.scan).not.toHaveBeenCalled()
   })
 
   it("saves the timer switch in the window (only the window writes settings) and restarts the timer", async () => {
-    setQueueMode("worker")
     await expect(setScheduledImportEnabled(project, false)).resolves.toEqual({ ...config, enabled: false })
     expect(mocks.saveScheduledImportConfig).toHaveBeenCalledWith(project.path, { ...config, enabled: false })
     expect(useWikiStore.getState().scheduledImportConfig.enabled).toBe(false)

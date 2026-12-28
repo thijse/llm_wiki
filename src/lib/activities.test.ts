@@ -53,12 +53,11 @@ describe("attentionCount", () => {
 })
 
 describe("workerWarning", () => {
-  const base = { enabled: true, generation: 1, lastError: null, workerVersion: null, nodeVersion: null }
+  const base = { generation: 1, lastError: null, workerVersion: null, nodeVersion: null }
 
-  it("stays quiet while the worker runs, is off, or is still starting", () => {
+  it("stays quiet while the worker runs or is still starting", () => {
     expect(workerWarning(null, null)).toBeNull()
     expect(workerWarning({ ...base, state: "ready" }, null)).toBeNull()
-    expect(workerWarning({ ...base, enabled: false, state: "disabled" }, null)).toBeNull()
     expect(workerWarning({ ...base, state: "starting" }, 1_000, 1_000 + WORKER_START_GRACE_MS - 1)).toBeNull()
   })
 

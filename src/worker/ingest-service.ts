@@ -30,7 +30,7 @@ import {
   setIngestWorkerLimit,
   subscribeIngestQueue,
 } from "@/lib/ingest-queue"
-import { handleIngestApiRequest } from "@/lib/ingest-api-bridge"
+import { handleIngestApiRequest } from "@/lib/ingest-api-control"
 import type { RpcPeer } from "@/rpc/peer"
 import { argsParam, stringParam } from "@/rpc/params"
 import type { Publish } from "./ports"

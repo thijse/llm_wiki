@@ -69,15 +69,6 @@ fn api_server_reload_config() -> String {
     .unwrap_or_else(|e| format!("error: {e}"))
 }
 
-/// Frontend → backend response channel for ingest API control requests.
-/// The HTTP API handler emits an `ingest-api://request` event and blocks
-/// until the frontend calls this command with the result. See
-/// `handle_ingest_control` in api_server.rs.
-#[tauri::command]
-fn ingest_api_response(request_id: String, result: serde_json::Value) -> bool {
-    api_server::complete_ingest_api_request(&request_id, result)
-}
-
 #[tauri::command]
 async fn agent_start_turn<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -633,7 +624,6 @@ macro_rules! app_invoke_handler {
             write_gate::get_change_records,
             api_server_status,
             api_server_reload_config,
-            ingest_api_response,
             agent_start_turn,
             agent_start_turn_stream,
             agent_cancel_turn,
@@ -741,12 +731,7 @@ pub fn run() {
             app.manage(plugins::PluginRuntimeState::default());
             app.manage(CloseBehaviorState(Mutex::new("minimize".to_string())));
             app.manage(TrayAvailabilityState(Mutex::new(false)));
-            let worker_enabled = app
-                .path()
-                .app_data_dir()
-                .map(|dir| worker::enabled_from_settings(&dir.join("app-state.json")))
-                .unwrap_or(false);
-            let supervisor = worker::WorkerSupervisor::new(worker_enabled);
+            let supervisor = worker::WorkerSupervisor::new();
             app.manage(supervisor.clone());
             supervisor.start(app.handle().clone());
             // Start the API before optional desktop integrations so the

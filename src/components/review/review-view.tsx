@@ -108,14 +108,11 @@ export function ReviewView() {
         return
       }
       if (item) {
-        const llmConfig = useWikiStore.getState().llmConfig
         // Use pre-generated search queries if available, otherwise fall back to title
         const topic = item.title.replace(/^(Save to Wiki|Create|Research)[:\s]*/i, "").trim() || item.description.split("\n")[0]
         queueResearch(
           pp,
           topic,
-          llmConfig,
-          searchConfig,
           reviewResearchQueries(item, topic),
           id,
         )
@@ -225,13 +222,10 @@ export function ReviewView() {
         return
       }
       if (item) {
-        const llmConfig = useWikiStore.getState().llmConfig
         const topic = action.replace(/^research\s*/i, "").trim() || item.description.split("\n")[0]
         queueResearch(
           pp,
           topic,
-          llmConfig,
-          searchConfig,
           reviewResearchQueries({ ...item, searchQueries: undefined }, topic),
           id,
         )
@@ -398,8 +392,6 @@ export function ReviewView() {
         searchQueries: reviewResearchQueries(item),
         sourceReviewId: item.id,
       })),
-      state.llmConfig,
-      state.searchApiConfig,
     )
     const queuedIds = new Set(eligibleItems.map((item) => item.id))
     setSelectedReviewIds((current) => new Set([...current].filter((id) => !queuedIds.has(id))))

@@ -869,8 +869,6 @@ export function GraphView() {
     queueResearch(
       normalizePath(store.project.path),
       researchDialog.topic,
-      store.llmConfig,
-      store.searchApiConfig,
       researchDialog.queries,
     )
     if (researchDialog.dismissKey) {

@@ -92,6 +92,18 @@ export interface RunsPort {
   finish(id: string, finish: Omit<RunFinish, "at">): void
 }
 
+/** The ingest queue calls that shared workflow code makes. */
+export interface IngestQueuePort {
+  enqueueBatch(projectId: string, files: Array<{ sourcePath: string; folderContext: string }>): Promise<string[]>
+  enqueueInactiveProjectBatch(
+    projectId: string,
+    projectPath: string,
+    files: Array<{ sourcePath: string; folderContext: string }>,
+  ): Promise<string[]>
+  discardTasksForSources(sourcePaths: readonly string[]): Promise<number>
+  discardInactiveProjectTasksForSources(projectId: string, projectPath: string, sourcePaths: readonly string[]): Promise<number>
+}
+
 /** The deep research tasks the research panel shows. */
 export interface ResearchPort {
   /** A current snapshot; call it again instead of keeping the result. */
@@ -109,6 +121,8 @@ export interface WorkflowPorts {
   research: ResearchPort
   /** A current snapshot of the chat; absent outside the screen. */
   chat?: () => ChatPort
+  /** The ingest queue: the worker's own, or in the window a client that asks the worker. */
+  ingestQueue: IngestQueuePort
 }
 
 // One set per process: kept on globalThis so a fresh copy of this module (vi.resetModules) sees it too.
@@ -150,6 +164,10 @@ export function workspace(): WorkspacePort {
 
 export function research(): ResearchPort {
   return ports().research
+}
+
+export function ingestQueue(): IngestQueuePort {
+  return ports().ingestQueue
 }
 
 export function chat(): ChatPort {

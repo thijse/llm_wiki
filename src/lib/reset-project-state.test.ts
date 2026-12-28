@@ -4,18 +4,10 @@ import { useChatStore } from "@/stores/chat-store"
 import { useReviewStore } from "@/stores/review-store"
 import { useActivityStore } from "@/stores/activity-store"
 import { useResearchStore } from "@/stores/research-store"
-import { getQueue, pauseQueue } from "./ingest-queue"
 
-// Dynamic-import mocks: resetProjectState uses `import("@/lib/ingest-queue")`
-// and `import("@/lib/graph-relevance")` at runtime. vi.mock hoists these
-// so the promise resolves to our stub immediately.
-vi.mock("./ingest-queue", async () => {
-  const actual = await vi.importActual<typeof import("./ingest-queue")>("./ingest-queue")
-  return {
-    ...actual,
-    pauseQueue: vi.fn(async () => {}),
-  }
-})
+// The background worker owns the queues; resetProjectState asks it to pause them.
+const workerCall = vi.hoisted(() => vi.fn(async (_method: string, _params?: unknown, _timeout?: number) => undefined as unknown))
+vi.mock("@/commands/worker", () => ({ workerCall, workerNotify: vi.fn(async () => {}) }))
 
 vi.mock("./graph-relevance", () => ({
   clearGraphCache: vi.fn(),
@@ -23,12 +15,12 @@ vi.mock("./graph-relevance", () => ({
 
 import { clearGraphCache } from "./graph-relevance"
 
-const mockPauseQueue = vi.mocked(pauseQueue)
 const mockClearGraphCache = vi.mocked(clearGraphCache)
+const pauseCalls = () => workerCall.mock.calls.filter(([method]) => method === "ingest.pauseQueue")
 
 beforeEach(() => {
-  mockPauseQueue.mockReset()
-  mockPauseQueue.mockImplementation(async () => {})
+  workerCall.mockReset()
+  workerCall.mockImplementation(async () => undefined)
   mockClearGraphCache.mockReset()
 })
 
@@ -118,9 +110,9 @@ describe("resetProjectState — Zustand stores", () => {
 })
 
 describe("resetProjectState — module-level caches are awaited", () => {
-  it("calls pauseQueue before the returned promise resolves", async () => {
+  it("asks the worker to pause the ingest queue before the returned promise resolves", async () => {
     await resetProjectState()
-    expect(mockPauseQueue).toHaveBeenCalledOnce()
+    expect(pauseCalls()).toHaveLength(1)
   })
 
   it("calls clearGraphCache before the returned promise resolves", async () => {
@@ -132,13 +124,14 @@ describe("resetProjectState — module-level caches are awaited", () => {
     // This is the regression guard against fire-and-forget resets.
     // By the time the outer await returns, BOTH clears must be done.
     await resetProjectState()
-    expect(mockPauseQueue).toHaveBeenCalledOnce()
+    expect(pauseCalls()).toHaveLength(1)
     expect(mockClearGraphCache).toHaveBeenCalledOnce()
   })
 
-  it("does not throw when pauseQueue itself throws — logs and continues", async () => {
-    mockPauseQueue.mockImplementationOnce(async () => {
-      throw new Error("boom")
+  it("does not throw when pausing the queue fails — logs and continues", async () => {
+    workerCall.mockImplementation(async (method: string) => {
+      if (method === "ingest.pauseQueue") throw new Error("boom")
+      return undefined
     })
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
@@ -167,6 +160,3 @@ describe("resetProjectState — leaves unrelated store keys alone", () => {
     expect(useChatStore.getState().maxHistoryMessages).toBe(42)
   })
 })
-
-// Silence the "unused import" warning on getQueue (kept for potential future tests).
-void getQueue

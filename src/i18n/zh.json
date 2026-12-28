@@ -631,7 +631,6 @@
         "neverTriggeredReasons": {
           "disabled-globally": "已在所有项目中停用",
           "disabled-project": "已在当前项目中停用",
-          "worker-off": "后台服务未开启",
           "manual-only": "仅限手动运行",
           "no-trigger": "未设置触发器"
         },
@@ -650,7 +649,6 @@
       "plugins": {
         "title": "插件",
         "description": "从本地文件夹安装插件，编辑设置和提示词，并将密码安全保存在 Windows 凭据管理器中。",
-        "workerRequired": "请先开启后台程序，才能安装、配置或运行外部插件。",
         "folderPathPlaceholder": "插件文件夹路径...",
         "installPath": "按路径安装",
         "installFromFolder": "从文件夹安装",
@@ -1162,13 +1160,10 @@
       "maintenance": {
         "worker": {
           "title": "后台进程",
-          "enabled": "在后台进程中运行摄入（实验性）",
-          "enabledHint": "在单独的后台进程中处理来源，因此刷新此窗口时摄入会继续进行。重启应用后生效。",
-          "restartNeeded": "重启应用以应用此更改。",
+          "description": "应用在单独的程序中执行后台工作，例如将来源添加到 wiki。刷新或隐藏此窗口时，工作会继续进行。",
           "nextTry": "将于 {{time}} 重试",
           "restart": "重启后台进程",
           "state": {
-            "disabled": "已关闭",
             "starting": "正在启动",
             "ready": "运行中",
             "restarting": "正在重启",

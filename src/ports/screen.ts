@@ -9,6 +9,19 @@ import { normalizePath } from "@/lib/path-utils"
 import { applyReviewOps } from "@/lib/review-items"
 import { runsPortFrom } from "@/lib/runs"
 import { applyRunOpInWindow, windowRunStops } from "@/lib/window-runs"
+import type { IngestQueuePort } from "@/ports"
+
+// Imported at call time: tests mock the worker commands that the client uses.
+const queueClient = () => import("@/lib/ingest-queue-client")
+
+/** The background worker owns the queue; the window asks it. */
+const workerQueue: IngestQueuePort = {
+  enqueueBatch: async (...args) => (await queueClient()).enqueueBatch(...args),
+  enqueueInactiveProjectBatch: async (...args) => (await queueClient()).enqueueInactiveProjectBatch(...args),
+  discardTasksForSources: async (...args) => (await queueClient()).discardTasksForSources(...args),
+  discardInactiveProjectTasksForSources: async (...args) =>
+    (await queueClient()).discardInactiveProjectTasksForSources(...args),
+}
 
 function pathKey(path: string): string {
   const normalized = normalizePath(path)
@@ -104,6 +117,7 @@ export function installScreenPorts(): void {
       },
     },
     chat: () => useChatStore.getState(),
+    ingestQueue: workerQueue,
     research: {
       tasks: () => useResearchStore.getState().tasks,
       update: (taskId, patch) => useResearchStore.getState().updateTask(taskId, patch),

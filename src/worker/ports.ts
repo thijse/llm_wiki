@@ -5,6 +5,7 @@ import type { ReviewOp } from "@/lib/review-items"
 import { runsPortFrom, type RunOp, type RunStops } from "@/lib/runs"
 import type { ReviewItem } from "@/lib/review-items"
 import { sweepResolvedReviews } from "@/lib/sweep-reviews"
+import * as queue from "@/lib/ingest-queue"
 
 export type Publish = (topic: string, payload: unknown) => void
 export interface WorkerReviews {
@@ -72,6 +73,7 @@ export function createWorkerPorts(publish: Publish, reviews: WorkerReviews, appl
       list: (projectPath) => reviews.list(projectPath),
     },
     runs: runsPortFrom(applyRun, runStops),
+    ingestQueue: queue,
     research: {
       tasks: () => researchTasks,
       update(taskId, patch) {

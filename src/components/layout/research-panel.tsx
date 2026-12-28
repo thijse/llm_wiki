@@ -29,7 +29,6 @@ export function ResearchPanel() {
   const removeTask = useResearchStore((s) => s.removeTask)
   const setPanelOpen = useResearchStore((s) => s.setPanelOpen)
   const project = useWikiStore((s) => s.project)
-  const llmConfig = useWikiStore((s) => s.llmConfig)
   const searchApiConfig = useWikiStore((s) => s.searchApiConfig)
   const [inputValue, setInputValue] = useState("")
 
@@ -45,7 +44,7 @@ export function ResearchPanel() {
       await appDialog.alert({ message: configurationMessage })
       return
     }
-    queueResearch(normalizePath(project.path), topic, llmConfig, searchApiConfig)
+    queueResearch(normalizePath(project.path), topic)
     setInputValue("")
   }
 
@@ -65,8 +64,6 @@ export function ResearchPanel() {
         sourceReviewId: task.sourceReviewId,
         rerunOfTaskId: task.id,
       }],
-      llmConfig,
-      searchApiConfig,
     )
   }
 

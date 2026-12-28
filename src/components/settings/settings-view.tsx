@@ -521,7 +521,7 @@ export function SettingsView() {
           stopProjectFileSync,
         } = await import("@/lib/project-file-sync-client")
         if (newSourceWatch.enabled) {
-          await startProjectFileSync(project, newSourceWatch).catch((err) =>
+          await startProjectFileSync(project).catch((err) =>
             console.error("Failed to start project file sync:", err)
           )
         } else {

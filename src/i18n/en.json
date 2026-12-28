@@ -631,7 +631,6 @@
         "neverTriggeredReasons": {
           "disabled-globally": "Disabled in all projects",
           "disabled-project": "Disabled for this project",
-          "worker-off": "Background worker is off",
           "manual-only": "Manual only",
           "no-trigger": "No trigger set"
         },
@@ -650,7 +649,6 @@
       "plugins": {
         "title": "Plugins",
         "description": "Install local plugin folders, edit their settings and prompts, and store passwords safely in Windows Credential Manager.",
-        "workerRequired": "Turn on the background program to install, configure, or run external plugins.",
         "folderPathPlaceholder": "Path to a plugin folder...",
         "installPath": "Install path",
         "installFromFolder": "Install from folder",
@@ -1162,13 +1160,10 @@
       "maintenance": {
         "worker": {
           "title": "Background processing",
-          "enabled": "Process sources in the background (test version)",
-          "enabledHint": "The app adds sources to the wiki in a separate background program, so the work keeps going when this window reloads. The change takes effect after you restart the app.",
-          "restartNeeded": "Restart the app to use this change.",
+          "description": "The app does its background work, such as adding sources to the wiki, in a separate program. The work keeps going when this window reloads or is hidden.",
           "nextTry": "tries again at {{time}}",
           "restart": "Restart the background program",
           "state": {
-            "disabled": "Off",
             "starting": "Starting",
             "ready": "Running",
             "restarting": "Restarting",

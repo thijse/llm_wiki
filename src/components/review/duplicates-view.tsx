@@ -80,8 +80,8 @@ export function DuplicatesView() {
 
   const handleScan = useCallback(async () => {
     if (!project) return
-    await startDuplicateScan(project.path, llmConfig)
-  }, [project, llmConfig])
+    await startDuplicateScan(project.path)
+  }, [project])
 
   const handleCanonicalChange = useCallback(
     (idx: number, slug: string) => {

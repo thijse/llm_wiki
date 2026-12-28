@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -45,8 +45,8 @@ const SSE_QUEUE_CAPACITY: usize = 64;
 const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 const GRAPH_CACHE_TTL: Duration = Duration::from_secs(5);
 const GRAPH_CACHE_MAX_PROJECTS: usize = 8;
-/// Covers a queue save plus the processNext kickoff in the desktop UI.
-const INGEST_API_TIMEOUT: Duration = Duration::from_secs(15);
+/// Covers a queue save plus the processNext kickoff in the background worker.
+const WORKER_CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// API status: 0=starting, 1=running, 2=port_conflict, 3=error
 static API_STATUS: AtomicU8 = AtomicU8::new(0);
@@ -56,8 +56,6 @@ static IN_FLIGHT_PAGE_EMBEDS: AtomicUsize = AtomicUsize::new(0);
 static APP_STATE_CACHE: OnceLock<Mutex<Option<CachedAppState>>> = OnceLock::new();
 static RATE_LIMIT: OnceLock<Mutex<VecDeque<Instant>>> = OnceLock::new();
 static GRAPH_CACHE: OnceLock<Mutex<HashMap<String, Arc<CachedGraph>>>> = OnceLock::new();
-/// Ingest control requests waiting for the desktop UI to answer, keyed by request id.
-static INGEST_API_PENDING: OnceLock<Mutex<HashMap<String, mpsc::Sender<Value>>>> = OnceLock::new();
 
 #[derive(Clone)]
 struct CachedAppState {
@@ -1306,11 +1304,6 @@ fn stable_review_id(item: &Value) -> Option<String> {
     Some(review_id_for_parts(item_type, title))
 }
 
-fn review_id_matches(item: &Value, requested_id: &str) -> bool {
-    item.get("id").and_then(Value::as_str) == Some(requested_id)
-        || stable_review_id(item).as_deref() == Some(requested_id)
-}
-
 fn load_review_items(project_path: &str, query: &ReviewQuery) -> Result<Vec<Value>, String> {
     let path = Path::new(project_path).join(".llm-wiki/review.json");
     let raw = match fs::read_to_string(&path) {
@@ -1626,20 +1619,15 @@ fn handle_patch_review(
     if let (true, Some(action)) = (resolved, req.action.as_deref()) {
         op["action"] = json!(action);
     }
-    let found = match apply_reviews_in_worker(app, &project.path, op) {
-        Some(Ok(not_found)) => Ok(not_found.is_empty()),
-        Some(Err(response)) => return response,
-        None => patch_review_item(&project.path, review_id, resolved, req.action.as_deref()),
-    };
-    match found {
-        Ok(true) => ok(json!({
+    match apply_reviews_in_worker(app, &project.path, op) {
+        Ok(not_found) if not_found.is_empty() => ok(json!({
             "ok": true,
             "projectId": project.id,
             "reviewId": review_id,
             "resolved": resolved,
         })),
-        Ok(false) => err(404, format!("Review item '{review_id}' not found")),
-        Err(e) => err(500, e),
+        Ok(_) => err(404, format!("Review item '{review_id}' not found")),
+        Err(response) => response,
     }
 }
 
@@ -1659,39 +1647,16 @@ fn handle_delete_review(app: &AppHandle, project_id: &str, review_id: &str) -> A
         Err(e) => return err(404, e),
     };
     let op = json!({ "kind": "dismiss", "ids": [review_id] });
-    let deleted = match apply_reviews_in_worker(app, &project.path, op) {
-        Some(Ok(not_found)) => Ok(not_found.is_empty()),
-        Some(Err(response)) => return response,
-        None => delete_review_item(&project.path, review_id),
-    };
-    match deleted {
-        Ok(true) => ok(json!({
+    match apply_reviews_in_worker(app, &project.path, op) {
+        Ok(not_found) if not_found.is_empty() => ok(json!({
             "ok": true,
             "projectId": project.id,
             "reviewId": review_id,
             "deleted": true,
         })),
-        Ok(false) => err(404, format!("Review item '{review_id}' not found")),
-        Err(e) => err(500, e),
+        Ok(_) => err(404, format!("Review item '{review_id}' not found")),
+        Err(response) => response,
     }
-}
-
-fn delete_review_item(project_path: &str, review_id: &str) -> Result<bool, String> {
-    let path = Path::new(project_path).join(".llm-wiki/review.json");
-    let mut parsed = match read_raw_review_array(&path)? {
-        Some(parsed) => parsed,
-        None => return Ok(false),
-    };
-    let items = parsed
-        .as_array_mut()
-        .ok_or_else(|| "Invalid review state JSON: expected an array".to_string())?;
-    let original_len = items.len();
-    items.retain(|item| !review_id_matches(item, review_id));
-    if items.len() == original_len {
-        return Ok(false);
-    }
-    write_raw_review_array(&path, &parsed)?;
-    Ok(true)
 }
 
 /// `POST /projects/{id}/reviews/resolve` — bulk-resolve many review
@@ -1715,155 +1680,19 @@ fn handle_bulk_resolve_reviews(app: &AppHandle, project_id: &str, body: &str) ->
     if let Some(action) = req.action.as_deref() {
         op["action"] = json!(action);
     }
-    let outcome = match apply_reviews_in_worker(app, &project.path, op) {
-        Some(Ok(not_found)) => Ok(split_by_not_found(&req.ids, &not_found)),
-        Some(Err(response)) => return response,
-        None => resolve_review_items(&project.path, &req.ids, req.action.as_deref()),
-    };
-    match outcome {
-        Ok((resolved, not_found)) => ok(json!({
-            "ok": true,
-            "projectId": project.id,
-            "resolved": resolved,
-            "notFound": not_found,
-            "count": resolved.len(),
-        })),
-        Err(e) => err(500, e),
-    }
-}
-
-/// Set one review item's resolved state in `.llm-wiki/review.json`.
-///
-/// Operates on the RAW parsed array (not `load_review_items`, which
-/// sanitizes — reusing it would strip fields like `internalSecret` and
-/// silently corrupt the file on write-back). Sets `resolved` and, when
-/// provided, `resolvedAction`. Returns Ok(false) if no item with the
-/// given id exists (caller maps to 404).
-fn patch_review_item(
-    project_path: &str,
-    review_id: &str,
-    resolved: bool,
-    action: Option<&str>,
-) -> Result<bool, String> {
-    let path = Path::new(project_path).join(".llm-wiki/review.json");
-    let mut parsed = match read_raw_review_array(&path)? {
-        Some(parsed) => parsed,
-        None => return Ok(false),
-    };
-    let items = parsed
-        .as_array_mut()
-        .ok_or_else(|| "Invalid review state JSON: expected an array".to_string())?;
-
-    let mut found = false;
-    for item in items.iter_mut() {
-        if !review_id_matches(item, review_id) {
-            continue;
+    match apply_reviews_in_worker(app, &project.path, op) {
+        Ok(not_found) => {
+            let (resolved, not_found) = split_by_not_found(&req.ids, &not_found);
+            ok(json!({
+                "ok": true,
+                "projectId": project.id,
+                "resolved": resolved,
+                "notFound": not_found,
+                "count": resolved.len(),
+            }))
         }
-        apply_resolution(item, resolved, action);
-        if let Some(stable_id) = stable_review_id(item) {
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert("id".to_string(), Value::String(stable_id));
-            }
-        }
-        found = true;
+        Err(response) => response,
     }
-
-    if !found {
-        return Ok(false);
-    }
-    write_raw_review_array(&path, &parsed)?;
-    Ok(true)
-}
-
-/// Bulk version of `patch_review_item`: reads `review.json` ONCE,
-/// resolves every matching id in the raw array, writes ONCE. Looping
-/// the single-item helper would be N read-parse-write cycles with a
-/// race window per write. Returns `(resolved_ids, not_found_ids)`,
-/// both in the caller's input order.
-fn resolve_review_items(
-    project_path: &str,
-    ids: &[String],
-    action: Option<&str>,
-) -> Result<(Vec<String>, Vec<String>), String> {
-    let path = Path::new(project_path).join(".llm-wiki/review.json");
-    let mut parsed = match read_raw_review_array(&path)? {
-        Some(parsed) => parsed,
-        // No review file → nothing exists, so every id is "not found".
-        None => return Ok((Vec::new(), ids.to_vec())),
-    };
-    let items = parsed
-        .as_array_mut()
-        .ok_or_else(|| "Invalid review state JSON: expected an array".to_string())?;
-
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    for item in items.iter_mut() {
-        let raw_id = item.get("id").and_then(Value::as_str);
-        let stable_id = stable_review_id(item);
-        let matched_request = ids
-            .iter()
-            .find(|id| raw_id == Some(id.as_str()) || stable_id.as_deref() == Some(id.as_str()));
-        let Some(requested_id) = matched_request else {
-            continue;
-        };
-        apply_resolution(item, true, action);
-        if let Some(stable_id) = stable_id {
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert("id".to_string(), Value::String(stable_id));
-            }
-        }
-        found.insert(requested_id.clone());
-    }
-
-    if !found.is_empty() {
-        write_raw_review_array(&path, &parsed)?;
-    }
-
-    // Preserve the caller's input order; dedupe is implicit via `found`.
-    let resolved: Vec<String> = ids
-        .iter()
-        .filter(|id| found.contains(*id))
-        .cloned()
-        .collect();
-    let not_found: Vec<String> = ids
-        .iter()
-        .filter(|id| !found.contains(*id))
-        .cloned()
-        .collect();
-    Ok((resolved, not_found))
-}
-
-/// Set `resolved` / `resolvedAction` on a raw review item value.
-fn apply_resolution(item: &mut Value, resolved: bool, action: Option<&str>) {
-    if let Some(obj) = item.as_object_mut() {
-        obj.insert("resolved".to_string(), Value::Bool(resolved));
-        if !resolved {
-            obj.remove("resolvedAction");
-        } else if let Some(action) = action {
-            obj.insert(
-                "resolvedAction".to_string(),
-                Value::String(action.to_string()),
-            );
-        }
-    }
-}
-
-/// Read `.llm-wiki/review.json` as a raw JSON value. Returns Ok(None)
-/// when the file doesn't exist (callers treat that as "no items").
-fn read_raw_review_array(path: &Path) -> Result<Option<Value>, String> {
-    let raw = match fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(format!("Failed to read review state: {err}")),
-    };
-    let parsed: Value =
-        serde_json::from_str(&raw).map_err(|err| format!("Invalid review state JSON: {err}"))?;
-    Ok(Some(parsed))
-}
-
-fn write_raw_review_array(path: &Path, parsed: &Value) -> Result<(), String> {
-    let serialized = serde_json::to_string_pretty(parsed)
-        .map_err(|err| format!("Failed to serialize review state: {err}"))?;
-    fs::write(path, serialized).map_err(|err| format!("Failed to write review state: {err}"))
 }
 
 #[derive(Deserialize)]
@@ -3207,21 +3036,7 @@ fn invalidate_graph_cache(project_path: &str) {
     }
 }
 
-fn ingest_api_pending() -> &'static Mutex<HashMap<String, mpsc::Sender<Value>>> {
-    INGEST_API_PENDING.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn take_ingest_api_request(request_id: &str) -> Option<mpsc::Sender<Value>> {
-    ingest_api_pending().lock().ok()?.remove(request_id)
-}
-
-/// Delivers the desktop UI's answer to the waiting HTTP handler.
-/// Returns false when the request is unknown or already timed out.
-pub fn complete_ingest_api_request(request_id: &str, result: Value) -> bool {
-    take_ingest_api_request(request_id).is_some_and(|sender| sender.send(result).is_ok())
-}
-
-/// Maps an `{ "error", "status" }` answer from the desktop UI to an HTTP error.
+/// Maps an `{ "error", "status" }` answer from the background worker to an HTTP error.
 fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
     let message = result.get("error")?.as_str()?;
     let status = result
@@ -3233,9 +3048,8 @@ fn ingest_api_error(result: &Value) -> Option<ApiResponse> {
     Some(err(status, message))
 }
 
-/// With the background worker turned on, asks it and returns its answer; `None` when it is off.
-fn call_worker(app: &AppHandle, method: &str, params: Value) -> Option<Result<Value, ApiResponse>> {
-    call_worker_with_timeout(app, method, params, INGEST_API_TIMEOUT)
+fn call_worker(app: &AppHandle, method: &str, params: Value) -> Result<Value, ApiResponse> {
+    call_worker_with_timeout(app, method, params, WORKER_CALL_TIMEOUT)
 }
 
 fn call_worker_with_timeout(
@@ -3243,19 +3057,18 @@ fn call_worker_with_timeout(
     method: &str,
     params: Value,
     timeout: Duration,
-) -> Option<Result<Value, ApiResponse>> {
-    let supervisor = app.try_state::<crate::worker::WorkerSupervisor>()?;
-    if !supervisor.status().enabled {
-        return None;
-    }
+) -> Result<Value, ApiResponse> {
+    let Some(supervisor) = app.try_state::<crate::worker::WorkerSupervisor>() else {
+        return Err(err(503, "The background worker is not available"));
+    };
     if !supervisor.is_ready() {
-        return Some(Err(err(
+        return Err(err(
             503,
             "The background worker is not ready; try again shortly",
-        )));
+        ));
     }
     let call = supervisor.request(method, params, timeout);
-    Some(tauri::async_runtime::block_on(call).map_err(|message| err(504, message)))
+    tauri::async_runtime::block_on(call).map_err(|message| err(504, message))
 }
 
 fn handle_project_runs(app: &AppHandle, project_id: &str) -> ApiResponse {
@@ -3264,9 +3077,8 @@ fn handle_project_runs(app: &AppHandle, project_id: &str) -> ApiResponse {
         Err(e) => return err(404, e),
     };
     match call_worker(app, "runs.list", json!({ "projectPath": project.path })) {
-        Some(Ok(runs)) => ok(json!({ "ok": true, "projectId": project.id, "runs": runs })),
-        Some(Err(response)) => response,
-        None => err(503, "Background worker is disabled"),
+        Ok(runs) => ok(json!({ "ok": true, "projectId": project.id, "runs": runs })),
+        Err(response) => response,
     }
 }
 
@@ -3294,12 +3106,11 @@ fn handle_run_librarians(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
         "trigger": trigger,
     });
     match call_worker_with_timeout(app, "librarians.run", params, Duration::from_secs(600)) {
-        Some(Ok(result)) => {
+        Ok(result) => {
             invalidate_graph_cache(&project.path);
             ok(json!({ "ok": true, "projectId": project.id, "result": result }))
         }
-        Some(Err(response)) => response,
-        None => err(503, "Background worker is disabled"),
+        Err(response) => response,
     }
 }
 
@@ -3336,25 +3147,23 @@ fn handle_run_plugin(app: &AppHandle, project_id: &str, body: &str) -> ApiRespon
         "command": command,
     });
     match call_worker_with_timeout(app, "plugins.run", params, Duration::from_secs(600)) {
-        Some(Ok(result)) => {
+        Ok(result) => {
             invalidate_graph_cache(&project.path);
             ok(json!({ "ok": true, "projectId": project.id, "result": result }))
         }
-        Some(Err(response)) => response,
-        None => err(503, "Background worker is disabled"),
+        Err(response) => response,
     }
 }
 
-/// With the worker on, it is the only writer of `review.json`: the change goes to it.
-/// Returns the requested ids it did not find; `None` when the worker is off.
+/// The worker is the only writer of `review.json`: the change goes to it.
+/// Returns the requested ids it did not find.
 fn apply_reviews_in_worker(
     app: &AppHandle,
     project_path: &str,
     op: Value,
-) -> Option<Result<Vec<String>, ApiResponse>> {
+) -> Result<Vec<String>, ApiResponse> {
     let params = json!({ "projectPath": project_path, "ops": [op] });
-    call_worker(app, "reviews.apply", params)
-        .map(|answer| answer.map(|result| not_found_ids(&result)))
+    call_worker(app, "reviews.apply", params).map(|result| not_found_ids(&result))
 }
 
 fn not_found_ids(result: &Value) -> Vec<String> {
@@ -3369,68 +3178,27 @@ fn not_found_ids(result: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `(resolved, not_found)` in the caller's order, like `resolve_review_items`.
+/// `(resolved, not_found)` in the caller's order.
 fn split_by_not_found(ids: &[String], not_found: &[String]) -> (Vec<String>, Vec<String>) {
     ids.iter().cloned().partition(|id| !not_found.contains(id))
 }
 
-/// With the background worker turned on, the worker owns the ingest queue and answers directly.
-/// Otherwise the queue lives in the desktop UI, so the request is forwarded as a Tauri event and
-/// answered through the `ingest_api_response` command.
+/// The background worker owns the ingest queue and answers directly.
 fn handle_ingest_control(app: &AppHandle, project_id: &str, action: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
     let params = json!({ "action": action, "projectId": project.id });
-    if let Some(answer) = call_worker(app, "ingest.control", params) {
-        return match answer {
-            Ok(result) => match ingest_api_error(&result) {
-                Some(error) => error,
-                None => ok(
-                    json!({ "ok": true, "action": action, "projectId": project.id, "result": result }),
-                ),
-            },
-            Err(response) => response,
-        };
+    match call_worker(app, "ingest.control", params) {
+        Ok(result) => match ingest_api_error(&result) {
+            Some(error) => error,
+            None => ok(
+                json!({ "ok": true, "action": action, "projectId": project.id, "result": result }),
+            ),
+        },
+        Err(response) => response,
     }
-    handle_ingest_control_in_ui(app, &project, action)
-}
-
-fn handle_ingest_control_in_ui(
-    app: &AppHandle,
-    project: &ProjectEntry,
-    action: &str,
-) -> ApiResponse {
-    let request_id = Uuid::new_v4().to_string();
-    let (tx, rx) = mpsc::channel::<Value>();
-    match ingest_api_pending().lock() {
-        Ok(mut pending) => {
-            pending.insert(request_id.clone(), tx);
-        }
-        Err(_) => return err(500, "Failed to register ingest API request"),
-    }
-
-    let payload = json!({ "requestId": request_id, "action": action, "projectId": project.id });
-    if app.emit("ingest-api://request", payload).is_err() {
-        take_ingest_api_request(&request_id);
-        return err(
-            503,
-            "Failed to dispatch ingest control request to the desktop UI",
-        );
-    }
-
-    let Ok(result) = rx.recv_timeout(INGEST_API_TIMEOUT) else {
-        take_ingest_api_request(&request_id);
-        return err(
-            504,
-            "Ingest control request timed out; the desktop UI did not answer",
-        );
-    };
-    if let Some(error) = ingest_api_error(&result) {
-        return error;
-    }
-    ok(json!({ "ok": true, "action": action, "projectId": project.id, "result": result }))
 }
 
 fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {
@@ -3488,38 +3256,6 @@ fn load_source_watch_config(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn ingest_api_answer_reaches_the_waiting_request_once() {
-        let request_id = Uuid::new_v4().to_string();
-        let (tx, rx) = mpsc::channel::<Value>();
-        ingest_api_pending()
-            .lock()
-            .unwrap()
-            .insert(request_id.clone(), tx);
-
-        assert!(complete_ingest_api_request(
-            &request_id,
-            json!({ "paused": true })
-        ));
-        assert_eq!(rx.recv().unwrap(), json!({ "paused": true }));
-        assert!(!complete_ingest_api_request(&request_id, json!({})));
-        assert!(!complete_ingest_api_request("unknown", json!({})));
-    }
-
-    #[test]
-    fn ingest_api_answer_after_timeout_is_rejected() {
-        let request_id = Uuid::new_v4().to_string();
-        let (tx, rx) = mpsc::channel::<Value>();
-        ingest_api_pending()
-            .lock()
-            .unwrap()
-            .insert(request_id.clone(), tx);
-        drop(rx);
-
-        assert!(!complete_ingest_api_request(&request_id, json!({})));
-        assert!(take_ingest_api_request(&request_id).is_none());
-    }
 
     #[test]
     fn ingest_api_errors_keep_a_valid_status_only() {
@@ -4042,133 +3778,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    fn write_reviews(root: &Path, value: Value) {
-        let state_dir = root.join(".llm-wiki");
-        fs::create_dir_all(&state_dir).unwrap();
-        fs::write(state_dir.join("review.json"), value.to_string()).unwrap();
-    }
-
-    fn read_reviews(root: &Path) -> Value {
-        let raw = fs::read_to_string(root.join(".llm-wiki/review.json")).unwrap();
-        serde_json::from_str(&raw).unwrap()
-    }
-
-    #[test]
-    fn patch_review_item_marks_resolved_and_preserves_unsanitized_fields() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([
-                {
-                    "id": "r1",
-                    "type": "missing-page",
-                    "resolved": false,
-                    "createdAt": 1,
-                    "internalSecret": "keep-me"
-                },
-                { "id": "r2", "type": "duplicate", "resolved": false, "createdAt": 2 }
-            ]),
-        );
-
-        let found = patch_review_item(root.to_str().unwrap(), "r1", true, Some("Skip")).unwrap();
-        assert!(found);
-
-        // Re-read the RAW file: r1 must be resolved with the action label,
-        // its non-sanitized `internalSecret` preserved (the write path must
-        // not go through the sanitizing reader), and r2 left untouched.
-        let parsed = read_reviews(&root);
-        let items = parsed.as_array().unwrap();
-        let r1 = items
-            .iter()
-            .find(|i| i.get("id").and_then(Value::as_str) == Some("r1"))
-            .unwrap();
-        assert_eq!(r1.get("resolved").and_then(Value::as_bool), Some(true));
-        assert_eq!(
-            r1.get("resolvedAction").and_then(Value::as_str),
-            Some("Skip")
-        );
-        assert_eq!(
-            r1.get("internalSecret").and_then(Value::as_str),
-            Some("keep-me")
-        );
-        let r2 = items
-            .iter()
-            .find(|i| i.get("id").and_then(Value::as_str) == Some("r2"))
-            .unwrap();
-        assert_eq!(r2.get("resolved").and_then(Value::as_bool), Some(false));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn patch_review_item_accepts_stable_id_for_legacy_counter_item() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([
-                {
-                    "id": "review-1",
-                    "type": "missing-page",
-                    "title": "Missing page: Attention",
-                    "resolved": false
-                }
-            ]),
-        );
-
-        let stable_id = review_id_for_parts("missing-page", "Attention");
-        let found =
-            patch_review_item(root.to_str().unwrap(), &stable_id, true, Some("API")).unwrap();
-        assert!(found);
-
-        let parsed = read_reviews(&root);
-        let item = &parsed.as_array().unwrap()[0];
-        assert_eq!(
-            item.get("id").and_then(Value::as_str),
-            Some(stable_id.as_str())
-        );
-        assert_eq!(item.get("resolved").and_then(Value::as_bool), Some(true));
-        assert_eq!(
-            item.get("resolvedAction").and_then(Value::as_str),
-            Some("API")
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn patch_review_item_can_reopen_with_resolved_false() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([{ "id": "r1", "resolved": true, "resolvedAction": "Skip" }]),
-        );
-
-        let found = patch_review_item(root.to_str().unwrap(), "r1", false, None).unwrap();
-        assert!(found);
-
-        let parsed = read_reviews(&root);
-        let r1 = &parsed.as_array().unwrap()[0];
-        assert_eq!(r1.get("resolved").and_then(Value::as_bool), Some(false));
-        assert!(r1.get("resolvedAction").is_none());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn patch_review_item_returns_false_for_unknown_id() {
-        let root = test_project_dir();
-        write_reviews(&root, json!([{ "id": "r1", "resolved": false }]));
-
-        let found = patch_review_item(root.to_str().unwrap(), "nope", true, None).unwrap();
-        assert!(!found);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn patch_review_item_missing_file_returns_false() {
-        let root = test_project_dir();
-        let found = patch_review_item(root.to_str().unwrap(), "r1", true, None).unwrap();
-        assert!(!found);
-        let _ = fs::remove_dir_all(root);
-    }
-
     #[test]
     fn worker_review_answer_splits_ids_in_the_callers_order() {
         let answer = json!({ "items": [], "notFound": ["b", 7] });
@@ -4182,30 +3791,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_review_item_removes_match_and_preserves_other_fields() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([
-                { "id": "r1", "resolved": false, "internalSecret": "remove" },
-                { "id": "r2", "resolved": false, "internalSecret": "keep" }
-            ]),
-        );
-
-        assert!(delete_review_item(root.to_str().unwrap(), "r1").unwrap());
-        let parsed = read_reviews(&root);
-        let items = parsed.as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].get("id").and_then(Value::as_str), Some("r2"));
-        assert_eq!(
-            items[0].get("internalSecret").and_then(Value::as_str),
-            Some("keep")
-        );
-        assert!(!delete_review_item(root.to_str().unwrap(), "missing").unwrap());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn bulk_resolve_request_accepts_documented_review_ids_alias() {
         let request: BulkResolveRequest = serde_json::from_value(json!({
             "reviewIds": ["r1", "r2"],
@@ -4214,118 +3799,6 @@ mod tests {
         .unwrap();
         assert_eq!(request.ids, vec!["r1", "r2"]);
         assert_eq!(request.action.as_deref(), Some("API"));
-    }
-
-    #[test]
-    fn resolve_review_items_bulk_resolves_matching_and_reports_not_found() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([
-                { "id": "r1", "resolved": false, "internalSecret": "a" },
-                { "id": "r2", "resolved": false },
-                { "id": "r3", "resolved": false }
-            ]),
-        );
-
-        let ids = vec!["r1".to_string(), "r3".to_string(), "missing".to_string()];
-        let (resolved, not_found) =
-            resolve_review_items(root.to_str().unwrap(), &ids, Some("Bulk")).unwrap();
-
-        // Input order preserved; missing id reported, not 404'd.
-        assert_eq!(resolved, vec!["r1".to_string(), "r3".to_string()]);
-        assert_eq!(not_found, vec!["missing".to_string()]);
-
-        let parsed = read_reviews(&root);
-        let items = parsed.as_array().unwrap();
-        let by_id = |id: &str| {
-            items
-                .iter()
-                .find(|i| i.get("id").and_then(Value::as_str) == Some(id))
-                .unwrap()
-        };
-        assert_eq!(
-            by_id("r1").get("resolved").and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            by_id("r1").get("resolvedAction").and_then(Value::as_str),
-            Some("Bulk")
-        );
-        // Unsanitized field survives the bulk write-back too.
-        assert_eq!(
-            by_id("r1").get("internalSecret").and_then(Value::as_str),
-            Some("a")
-        );
-        assert_eq!(
-            by_id("r3").get("resolved").and_then(Value::as_bool),
-            Some(true)
-        );
-        // r2 was not in the request — untouched.
-        assert_eq!(
-            by_id("r2").get("resolved").and_then(Value::as_bool),
-            Some(false)
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn resolve_review_items_accepts_stable_ids_for_legacy_counter_items() {
-        let root = test_project_dir();
-        write_reviews(
-            &root,
-            json!([
-                {
-                    "id": "review-1",
-                    "type": "missing-page",
-                    "title": "Missing page: Attention",
-                    "resolved": false
-                },
-                {
-                    "id": "review-2",
-                    "type": "duplicate",
-                    "title": "Duplicate page: Transformer",
-                    "resolved": false
-                }
-            ]),
-        );
-
-        let ids = vec![
-            review_id_for_parts("missing-page", "Attention"),
-            "missing".to_string(),
-        ];
-        let (resolved, not_found) =
-            resolve_review_items(root.to_str().unwrap(), &ids, Some("Bulk")).unwrap();
-
-        assert_eq!(resolved, vec![ids[0].clone()]);
-        assert_eq!(not_found, vec!["missing".to_string()]);
-        let parsed = read_reviews(&root);
-        let items = parsed.as_array().unwrap();
-        assert_eq!(
-            items[0].get("id").and_then(Value::as_str),
-            Some(ids[0].as_str())
-        );
-        assert_eq!(
-            items[0].get("resolved").and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(items[1].get("id").and_then(Value::as_str), Some("review-2"));
-        assert_eq!(
-            items[1].get("resolved").and_then(Value::as_bool),
-            Some(false)
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn resolve_review_items_missing_file_reports_all_not_found() {
-        let root = test_project_dir();
-        let ids = vec!["r1".to_string(), "r2".to_string()];
-        let (resolved, not_found) =
-            resolve_review_items(root.to_str().unwrap(), &ids, None).unwrap();
-        assert!(resolved.is_empty());
-        assert_eq!(not_found, ids);
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

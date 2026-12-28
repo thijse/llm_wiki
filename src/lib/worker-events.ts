@@ -1,6 +1,6 @@
 /**
- * The app window's side of the background worker: chooses who drives the ingest queue, keeps the
- * worker's settings in step, and applies the worker's events through the screen's own ports.
+ * The app window's side of the background worker: keeps the worker's settings in step, forwards the
+ * window's run and review changes to it, and applies the worker's events to the screen's stores.
  */
 import {
   onWorkerEvent,
@@ -15,8 +15,8 @@ import {
   applyQueueSnapshot,
   refreshQueueMirror,
   restoreQueue,
+  setBeforeRestore,
   setIngestWorkerLimit,
-  setQueueMode,
   type QueueSnapshot,
 } from "@/lib/ingest-queue-client"
 import { pushSettingsToWorker, startSettingsSync } from "@/lib/worker-settings"
@@ -36,6 +36,8 @@ import { useDedupScanStore } from "@/stores/dedup-scan-store"
 import type { DuplicateDetectionProgress } from "@/lib/dedup-runner"
 import { applyDedupQueueSnapshot, type DedupQueueSnapshot } from "@/lib/dedup-queue-client"
 import { useResearchStore, type ResearchTask } from "@/stores/research-store"
+import { applyReindexState } from "@/lib/embedding-reindex-client"
+import type { EmbeddingReindexState } from "@/lib/embedding"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
@@ -117,6 +119,12 @@ export function applyWorkerEvent(event: WorkerEvent): void {
     case "ingest.drained":
       // The worker cleans up the review list itself; nothing to do here.
       break
+    case "embedding.reindex":
+      if (typeof payload.kind === "string") {
+        // Trusted: the state comes from the worker's own embedding module.
+        applyReindexState(payload as unknown as EmbeddingReindexState)
+      }
+      break
     default:
       console.warn(`[Worker] Unknown event topic: ${event.topic}`)
   }
@@ -140,27 +148,14 @@ async function reopenProjectInWorker(): Promise<void> {
   const { startScheduledImport } = await import("@/lib/scheduled-import-client")
   await startScheduledImport(project, scheduledImportConfig)
   const fileSync = await import("@/lib/project-file-sync-client")
-  if (sourceWatchConfig.enabled) await fileSync.startProjectFileSync(project, sourceWatchConfig)
+  if (sourceWatchConfig.enabled) await fileSync.startProjectFileSync(project)
   if (sourceWatchAllProjects) await fileSync.startAllProjectFileSync(project)
 }
 
-/**
- * Called once before the app renders. Without a running Tauri backend (or with the worker turned
- * off) the queue stays in the window, as before.
- */
+/** Called once before the app renders. All background work runs in the worker. */
 export async function initBackgroundWorker(): Promise<void> {
-  let status: WorkerStatus
-  try {
-    status = await workerStatus()
-  } catch {
-    setQueueMode("local")
-    return
-  }
-  if (!status.enabled) {
-    setQueueMode("local")
-    return
-  }
-  setQueueMode("worker", { beforeRestore: pushSettingsToWorker })
+  setBeforeRestore(pushSettingsToWorker)
+  const status: WorkerStatus = await workerStatus()
   useWorkerStatusStore.getState().setStatus(status)
   // The worker is the only writer of runs and reviews; while it is down their changes wait here.
   const runOutbox = createOutbox(async (ops: RunOp[]) => {
