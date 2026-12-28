@@ -2407,11 +2407,6 @@ function isRecord$1(value) {
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
-/**
-* TypeScript SDK for LLM Wiki Node plugins (`@llm-wiki/plugin-sdk`).
-* Each Node plugin bundles its own copy of this SDK so plugins never share runtime dependencies.
-* Pure text helpers run locally; shared state and wiki reads/writes go over JSON-RPC 2.0 to the host.
-*/
 function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody, newPageFrontmatterAndHeading) {
 	const startMarker = `<!-- ${pluginId}:${sectionName}:start -->`;
 	const endMarker = `<!-- ${pluginId}:${sectionName}:end -->`;
@@ -2603,6 +2598,32 @@ function startPluginWorker(definition) {
 			sources: {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
 				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
+			},
+			files: {
+				read: async (id) => {
+					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.read reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						exists: res.exists === true,
+						text: res.text,
+						data: res.data
+					};
+				},
+				write: async (id, data) => {
+					const res = await peer.request("files.write", {
+						id,
+						data
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.write reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						text: res.text,
+						data: res.data
+					};
+				}
 			},
 			state: {
 				read: async () => {

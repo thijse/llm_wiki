@@ -4,8 +4,9 @@ import * as path from "node:path"
 import { promisify } from "node:util"
 import {
   definePlugin,
+  discoverFoldersMatching,
   readCommonConnectorConfig,
-  requireConfiguredFolder,
+  requireConfiguredFolders,
   slugify,
   startPluginWorker,
   submitConnectorBatch,
@@ -20,18 +21,6 @@ async function isGitRepo(dir: string): Promise<boolean> {
   return Boolean(gitStat)
 }
 
-async function discoverRepos(root: string): Promise<string[]> {
-  if (await isGitRepo(root)) return [root]
-  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
-  const out: string[] = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-    const sub = path.join(root, entry.name)
-    if (await isGitRepo(sub)) out.push(sub)
-  }
-  return out.sort()
-}
-
 async function runGit(repoDir: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", repoDir, ...args], {
     windowsHide: true,
@@ -41,11 +30,15 @@ async function runGit(repoDir: string, args: string[]): Promise<string> {
 }
 
 async function syncGitRepos(ctx: PluginRunContext) {
-  const reposRoot = requireConfiguredFolder(ctx, "Git Repositories Connector", ["reposRoot", "sourceFolder"])
-  const common = readCommonConnectorConfig(ctx, ["reposRoot", "sourceFolder"])
+  const folders = requireConfiguredFolders(ctx, "Git Repositories Connector", [
+    "reposFolders",
+    "reposRoot",
+    "sourceFolder",
+  ])
+  const common = readCommonConnectorConfig(ctx, ["reposFolders", "reposRoot", "sourceFolder"])
   const authorFilter = typeof ctx.config.authorFilter === "string" ? ctx.config.authorFilter.trim() : ""
 
-  const repos = await discoverRepos(reposRoot)
+  const repos = await discoverFoldersMatching(folders, isGitRepo)
   if (ctx.dryRun) {
     return {
       summary: `Preview: discovered ${repos.length} Git repositor${repos.length === 1 ? "y" : "ies"}`,

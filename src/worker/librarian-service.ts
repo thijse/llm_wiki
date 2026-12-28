@@ -6,6 +6,16 @@ import {
   savePeopleResolverConfig,
   type PeopleReviewDecision,
 } from "@/lib/people-name-resolver"
+import {
+  PEOPLE_CONFIG_FILE_HEADER,
+  PEOPLE_RULES_FILE_HEADER,
+  DEFAULT_PEOPLE_RESOLVER_CONFIG,
+  readPeopleResolverConfigFileText,
+  readPeopleRulesFileText,
+  savePeopleResolverConfigFileText,
+  savePeopleRulesFileText,
+} from "@/lib/people-rules"
+import { stringifyCommentedJson } from "@/lib/commented-json"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -87,5 +97,41 @@ export function registerLibrarianService(peer: RpcPeer): void {
       stringParam(params, "projectPath"),
       p.decision as unknown as PeopleReviewDecision,
     )
+  })
+  peer.handle("librarians.readPeopleFile", async (params) => {
+    const projectPath = stringParam(params, "projectPath")
+    const fileId = stringParam(params, "fileId")
+    if (fileId === "people-rules") {
+      return {
+        text: await readPeopleRulesFileText(projectPath),
+        defaultText: stringifyCommentedJson(
+          { version: 1, rules: [] },
+          { defaultHeader: PEOPLE_RULES_FILE_HEADER },
+        ),
+      }
+    }
+    if (fileId === "people-resolver-config") {
+      return {
+        text: await readPeopleResolverConfigFileText(projectPath),
+        defaultText: stringifyCommentedJson(DEFAULT_PEOPLE_RESOLVER_CONFIG, {
+          defaultHeader: PEOPLE_CONFIG_FILE_HEADER,
+        }),
+      }
+    }
+    throw new Error(`Unknown people file "${fileId}"`)
+  })
+  peer.handle("librarians.savePeopleFile", async (params) => {
+    const projectPath = stringParam(params, "projectPath")
+    const fileId = stringParam(params, "fileId")
+    const text = stringParam(params, "text")
+    if (fileId === "people-rules") {
+      const saved = await savePeopleRulesFileText(projectPath, text)
+      return { text: saved.text }
+    }
+    if (fileId === "people-resolver-config") {
+      const saved = await savePeopleResolverConfigFileText(projectPath, text)
+      return { text: saved.text }
+    }
+    throw new Error(`Unknown people file "${fileId}"`)
   })
 }

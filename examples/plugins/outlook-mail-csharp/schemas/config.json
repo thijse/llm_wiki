@@ -4,19 +4,22 @@
     "folders": {
       "type": "string",
       "title": "Outlook folders",
-      "description": "Comma-separated folder names to scan, such as Inbox, Sent Items.",
+      "description": "Comma-separated mail folder names to read from Classic Outlook.",
+      "help": "Lists which folders in your open Classic Outlook desktop app are scanned for emails, separated by commas. By default it reads 'Inbox, Sent Items' so both incoming mail and your own replies are included in each monthly email thread inside raw/sources/mail/.",
       "default": "Inbox, Sent Items"
     },
     "skipSenderPatterns": {
       "type": "string",
       "title": "Skipped sender patterns",
-      "description": "Comma-separated sender substrings to ignore.",
+      "description": "Comma-separated sender words or email parts to ignore completely.",
+      "help": "Any email whose sender name or address contains one of these comma-separated pieces is skipped before importing. Default is 'noreply@, no-reply@, notifications@' to keep automated system emails out of your wiki. Clear this box if you want automated emails imported too.",
       "default": "noreply@, no-reply@, notifications@"
     },
     "digestSubjectPatterns": {
       "type": "string",
       "title": "Weekly digest subject patterns",
-      "description": "Comma-separated subject substrings grouped into one weekly digest file.",
+      "description": "Comma-separated subject words grouped together into one weekly digest file.",
+      "help": "Emails whose subject line contains one of these words are bundled into a single weekly summary file instead of creating a separate source file for every newsletter or alert. Default is 'newsletter, digest, notification'. Clear this box if you want those emails treated like regular threads.",
       "default": "newsletter, digest, notification"
     }
   },

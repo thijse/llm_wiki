@@ -7,14 +7,25 @@ import { Label } from "@/components/ui/label"
 import { pickFolderDialog } from "@/commands/dialog"
 import { ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityId } from "@/lib/activities"
 import { queueMode } from "@/lib/ingest-queue-client"
+import { stringifyCommentedJson } from "@/lib/commented-json"
+import {
+  DEDUP_WHITELIST_FILE_HEADER,
+  readNotDuplicatesFileText,
+  saveNotDuplicatesFileText,
+} from "@/lib/dedup-storage"
 import {
   DEFAULT_LINT_CONFIG,
+  LINT_CONFIG_FILE_HEADER,
   loadLintConfig,
+  readLintConfigFileText,
   saveLintConfig,
+  saveLintConfigFileText,
   type LintConfig,
 } from "@/lib/lint-config"
 import {
   fetchPeopleResolverSnapshot,
+  readPeopleManagedFile,
+  savePeopleManagedFile,
   updatePeopleResolverConfig,
   type PeopleResolverConfig,
 } from "@/lib/librarian-client"
@@ -32,8 +43,13 @@ import {
   type ActivityTriggerConfig,
   type ActivityTriggerRuntimeState,
 } from "@/lib/plugin-client"
-import { inferPluginTags, type InstalledPluginSummary } from "@/lib/plugins/manifest"
 import {
+  inferPluginTags,
+  isPluginEnabledForProject,
+  type InstalledPluginSummary,
+} from "@/lib/plugins/manifest"
+import {
+  findNeverTriggeredActivities,
   normalizeClockTime,
   type CalendarRecurrence,
   type IntervalUnit,
@@ -41,6 +57,7 @@ import {
 import { useWikiStore } from "@/stores/wiki-store"
 import type { DraftSetter, SettingsDraft } from "../settings-types"
 import { BackgroundWorkerCard } from "./background-worker-card"
+import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
 import { ScheduledImportSection } from "./scheduled-import-section"
 import { SourceWatchSection } from "./source-watch-section"
@@ -654,6 +671,27 @@ function LintActivitySubsection({ projectPath }: { projectPath?: string }) {
           </Button>
         </div>
       </div>
+
+      {projectPath && (
+        <CommentedJsonFileEditor
+          title={t("settings.sections.plugins.lintConfigEditorTitle")}
+          filePathLabel=".llm-wiki/lint-config.json"
+          description={t("settings.sections.plugins.lintConfigEditorDesc")}
+          hoverHelp={t("settings.sections.plugins.lintConfigEditorHover")}
+          loadFile={async () => ({
+            text: await readLintConfigFileText(projectPath),
+            defaultText: stringifyCommentedJson(DEFAULT_LINT_CONFIG, {
+              defaultHeader: LINT_CONFIG_FILE_HEADER,
+            }),
+          })}
+          saveFile={async (nextText) => {
+            const saved = await saveLintConfigFileText(projectPath, nextText)
+            setLintConfig(saved.config)
+            setIgnoredPagesDraft(saved.config.ignorePages.join("\n"))
+            return { text: saved.text }
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -664,6 +702,13 @@ function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
   const [saving, setSaving] = useState(false)
   const [savedTick, setSavedTick] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const refreshConfig = useCallback(() => {
+    if (!projectPath) return
+    fetchPeopleResolverSnapshot(projectPath)
+      .then((snap) => setCfg(snap.config))
+      .catch(() => undefined)
+  }, [projectPath])
 
   useEffect(() => {
     let active = true
@@ -696,6 +741,7 @@ function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
   }
 
   return (
+    <div className="space-y-4">
     <div className="space-y-4 rounded-lg border border-border/60 bg-muted/20 p-4">
       <h4 className="text-sm font-semibold">
         {t("settings.sections.activity.peopleResolverHeading")}
@@ -775,6 +821,31 @@ function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
           {t("settings.save")}
         </Button>
       </div>
+    </div>
+
+    {projectPath && (
+      <div className="space-y-3">
+        <CommentedJsonFileEditor
+          title={t("settings.sections.plugins.peopleRulesEditorTitle")}
+          filePathLabel=".llm-wiki/people-rules.json"
+          description={t("settings.sections.plugins.peopleRulesEditorDesc")}
+          hoverHelp={t("settings.sections.plugins.peopleRulesEditorHover")}
+          loadFile={() => readPeopleManagedFile(projectPath, "people-rules")}
+          saveFile={(nextText) => savePeopleManagedFile(projectPath, "people-rules", nextText)}
+        />
+        <CommentedJsonFileEditor
+          title={t("settings.sections.plugins.peopleConfigEditorTitle")}
+          filePathLabel=".llm-wiki/people-resolver-config.json"
+          description={t("settings.sections.plugins.peopleConfigEditorDesc")}
+          hoverHelp={t("settings.sections.plugins.peopleConfigEditorHover")}
+          loadFile={() => readPeopleManagedFile(projectPath, "people-resolver-config")}
+          saveFile={(nextText) =>
+            savePeopleManagedFile(projectPath, "people-resolver-config", nextText)
+          }
+          onSaved={refreshConfig}
+        />
+      </div>
+    )}
     </div>
   )
 }
@@ -875,6 +946,80 @@ export function ActivitySettingsSection({
     ? plugins.find((p) => `plugin:${p.manifest.id}` === subsection) ?? null
     : null
 
+  const neverTriggered = findNeverTriggeredActivities(
+    [
+      {
+        id: "ingest",
+        name: t("activityPage.activities.ingest.name"),
+        kind: "builtin",
+        hasBuiltInAutoTrigger: Boolean(draft.sourceWatchConfig?.enabled),
+        enabledGlobally: true,
+        enabledForProject: true,
+      },
+      {
+        id: "scheduled-import",
+        name: t("activityPage.activities.scheduled-import.name"),
+        kind: "builtin",
+        hasBuiltInAutoTrigger: Boolean(
+          draft.scheduledImportEnabled &&
+            draft.scheduledImportPath.trim() &&
+            draft.scheduledImportInterval > 0,
+        ),
+        enabledGlobally: true,
+        enabledForProject: true,
+      },
+      {
+        id: "lint",
+        name: t("activityPage.activities.lint.name"),
+        kind: "builtin",
+        manualOnly: true,
+        enabledGlobally: true,
+        enabledForProject: true,
+      },
+      {
+        id: "duplicate-scan",
+        name: t("activityPage.activities.duplicate-scan.name"),
+        kind: "builtin",
+        manualOnly: true,
+        enabledGlobally: true,
+        enabledForProject: true,
+      },
+      {
+        id: "list-builder",
+        name: t("activityPage.activities.list-builder.name"),
+        kind: "builtin",
+        enabledGlobally: true,
+        enabledForProject: true,
+        trigger: triggers["list-builder"] ?? { afterIngest: { enabled: true, minNewItems: 1 } },
+      },
+      {
+        id: "source-list-linker",
+        name: t("activityPage.activities.source-list-linker.name"),
+        kind: "builtin",
+        enabledGlobally: true,
+        enabledForProject: true,
+        trigger: triggers["source-list-linker"] ?? { afterIngest: { enabled: true, minNewItems: 1 } },
+      },
+      {
+        id: "people-name-resolver",
+        name: t("activityPage.activities.people-name-resolver.name"),
+        kind: "builtin",
+        enabledGlobally: true,
+        enabledForProject: true,
+        trigger: triggers["people-name-resolver"],
+      },
+      ...plugins.map((p) => ({
+        id: `plugin:${p.manifest.id}`,
+        name: p.manifest.name,
+        kind: "plugin" as const,
+        enabledGlobally: p.enabled,
+        enabledForProject: isPluginEnabledForProject(p, project?.path),
+        trigger: triggers[`plugin:${p.manifest.id}`],
+      })),
+    ],
+    workerActive,
+  )
+
   return (
     <div className="space-y-6">
       <div>
@@ -882,6 +1027,35 @@ export function ActivitySettingsSection({
         <p className="mt-1 text-sm text-muted-foreground">
           {t("settings.sections.activity.description")}
         </p>
+      </div>
+
+      <div className="rounded-lg border border-border/60 bg-muted/15 p-3">
+        {neverTriggered.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            {t("settings.sections.activity.neverTriggeredNone")}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-foreground">
+              {t("settings.sections.activity.neverTriggeredHeading", { count: neverTriggered.length })}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {neverTriggered.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSubsectionChange(item.id as ActivitySettingsSubsection)}
+                  className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs hover:bg-muted"
+                >
+                  <span className="font-medium">{item.name}</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {t(`settings.sections.activity.neverTriggeredReasons.${item.reason}`)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
@@ -927,6 +1101,12 @@ export function ActivitySettingsSection({
                   const key: ActivitySettingsSubsection = `plugin:${p.manifest.id}`
                   const active = subsection === key
                   const firstTag = inferPluginTags(p.manifest)[0]
+                  const enabledHere = isPluginEnabledForProject(p, project?.path)
+                  const badgeSuffix = !p.enabled
+                    ? ` (${t("settings.sections.plugins.disabledBadge")})`
+                    : !enabledHere
+                      ? ` (${t("settings.sections.plugins.disabledProjectBadge")})`
+                      : ""
                   return (
                     <button
                       key={key}
@@ -940,7 +1120,7 @@ export function ActivitySettingsSection({
                     >
                       <span className="truncate">
                         {p.manifest.name}
-                        {!p.enabled ? ` (${t("settings.sections.plugins.disabledBadge")})` : ""}
+                        {badgeSuffix}
                       </span>
                       {firstTag && (
                         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px]">
@@ -1002,6 +1182,24 @@ export function ActivitySettingsSection({
               <div className="rounded-lg border border-border/60 bg-muted/20 p-4 text-sm text-muted-foreground">
                 {t("settings.sections.activity.duplicateScanInfo")}
               </div>
+              {project?.path && (
+                <CommentedJsonFileEditor
+                  title={t("settings.sections.plugins.dedupFileEditorTitle")}
+                  filePathLabel=".llm-wiki/dedup-not-duplicates.json"
+                  description={t("settings.sections.plugins.dedupFileEditorDesc")}
+                  hoverHelp={t("settings.sections.plugins.dedupFileEditorHover")}
+                  loadFile={async () => ({
+                    text: await readNotDuplicatesFileText(project.path),
+                    defaultText: stringifyCommentedJson([], {
+                      defaultHeader: DEDUP_WHITELIST_FILE_HEADER,
+                    }),
+                  })}
+                  saveFile={async (nextText) => {
+                    const saved = await saveNotDuplicatesFileText(project.path, nextText)
+                    return { text: saved.text }
+                  }}
+                />
+              )}
             </div>
           )}
 
@@ -1057,6 +1255,18 @@ export function ActivitySettingsSection({
                     .then(() => refresh())
                     .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                 }}
+                onToggleProjectEnabled={
+                  project?.path
+                    ? (enabled) => {
+                        setPluginEnabled(selectedPlugin.manifest.id, enabled, {
+                          scope: "project",
+                          projectPath: project.path,
+                        })
+                          .then(() => refresh())
+                          .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                      }
+                    : undefined
+                }
                 onUninstall={() => {
                   uninstallPlugin(selectedPlugin.manifest.id)
                     .then(async () => {

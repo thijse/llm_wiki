@@ -1,17 +1,19 @@
 {
   "type": "object",
   "properties": {
-    "reposRoot": {
-      "type": "string",
-      "format": "path",
-      "title": "Repositories folder",
-      "description": "Parent folder containing one or more local Git repositories, or a single Git repository path.",
-      "default": ""
+    "reposFolders": {
+      "type": "array",
+      "format": "folder-list",
+      "title": "Repositories folders",
+      "description": "Folders on your computer containing one or more local Git code repositories.",
+      "help": "Add one or more folders that hold your Git repositories. For each folder, check 'Also include repos in subdirs' if repositories are nested deeper than one level down. Leave unchecked to scan only that folder and its immediate subfolders. If the list is empty (the default), the connector cannot scan any code history and will ask you to add a folder first. Each repository's commit summary is saved inside your wiki at raw/sources/code/.",
+      "default": []
     },
     "authorFilter": {
       "type": "string",
       "title": "Author filter (optional)",
-      "description": "Only summarize commits matching this author name or email substring.",
+      "description": "Only summarize commits whose author name or email contains this text.",
+      "help": "Narrows commit history to one person (for example your own name or email), and skips repositories where that person made no recent commits. By default this is empty, so recent commits from all contributors are included and every discovered repository is summarized.",
       "default": ""
     }
   }

@@ -11,6 +11,8 @@ import {
   computeIntervalDue,
   describeTriggerParts,
   emptyTriggerRuntimeState,
+  findNeverTriggeredActivities,
+  hasActiveTrigger,
   intervalDurationMs,
   latestCalendarSlotAtOrBefore,
   nextCalendarSlotAfter,
@@ -270,6 +272,81 @@ describe("Expanded, combinable, and persistent Activity triggers", () => {
       "Sync window",
       "AI filtering",
       "Privacy and safety",
+    ])
+  })
+
+  it("identifies activities that will never trigger automatically and explains why", () => {
+    expect(hasActiveTrigger(undefined)).toBe(false)
+    expect(hasActiveTrigger({ interval: { enabled: true, every: 15, unit: "minutes" } })).toBe(true)
+
+    const findings = findNeverTriggeredActivities(
+      [
+        {
+          id: "lint",
+          name: "Wiki Lint",
+          kind: "builtin",
+          manualOnly: true,
+          enabledGlobally: true,
+          enabledForProject: true,
+        },
+        {
+          id: "plugin:tag-index",
+          name: "Tag Index Builder",
+          kind: "plugin",
+          enabledGlobally: true,
+          enabledForProject: false,
+          trigger: { onPagesChanged: { enabled: true, minChangedPages: 1 } },
+        },
+        {
+          id: "plugin:git-repo-importer",
+          name: "Git Repositories Connector",
+          kind: "plugin",
+          enabledGlobally: false,
+          enabledForProject: false,
+          trigger: { interval: { enabled: true, every: 60, unit: "minutes" } },
+        },
+        {
+          id: "people-name-resolver",
+          name: "People Name Resolver",
+          kind: "builtin",
+          enabledGlobally: true,
+          enabledForProject: true,
+          trigger: undefined,
+        },
+        {
+          id: "list-builder",
+          name: "List Builder",
+          kind: "builtin",
+          enabledGlobally: true,
+          enabledForProject: true,
+          trigger: { afterIngest: { enabled: true, minNewItems: 1 } },
+        },
+      ],
+      true,
+    )
+
+    expect(findings).toEqual([
+      { id: "lint", name: "Wiki Lint", kind: "builtin", reason: "manual-only" },
+      { id: "plugin:tag-index", name: "Tag Index Builder", kind: "plugin", reason: "disabled-project" },
+      { id: "plugin:git-repo-importer", name: "Git Repositories Connector", kind: "plugin", reason: "disabled-globally" },
+      { id: "people-name-resolver", name: "People Name Resolver", kind: "builtin", reason: "no-trigger" },
+    ])
+
+    const workerOffFindings = findNeverTriggeredActivities(
+      [
+        {
+          id: "list-builder",
+          name: "List Builder",
+          kind: "builtin",
+          enabledGlobally: true,
+          enabledForProject: true,
+          trigger: { afterIngest: { enabled: true, minNewItems: 1 } },
+        },
+      ],
+      false,
+    )
+    expect(workerOffFindings).toEqual([
+      { id: "list-builder", name: "List Builder", kind: "builtin", reason: "worker-off" },
     ])
   })
 })

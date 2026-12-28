@@ -25,5 +25,13 @@
       "header": "",
       "expected": "# Jan Jansen\n\nIntro.\n\n<!-- people-linker:aliases:start -->\nAlso known as: J. Jansen, Jan\n<!-- people-linker:aliases:end -->\n\nFooter.\n"
     }
+  ],
+  "commentedJson": [
+    {
+      "input": "// Top explanation\n{\n  // Keep URL slashes intact\n  \"url\": \"https://example.org/a//b/*c*/\",\n  \"items\": [\"one\", \"two\",]\n}\n",
+      "expectedUrl": "https://example.org/a//b/*c*/",
+      "expectedItemsCount": 2,
+      "expectedHeader": "// Top explanation"
+    }
   ]
 }

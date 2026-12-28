@@ -2443,6 +2443,32 @@ function startPluginWorker(definition) {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
 				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
 			},
+			files: {
+				read: async (id) => {
+					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.read reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						exists: res.exists === true,
+						text: res.text,
+						data: res.data
+					};
+				},
+				write: async (id, data) => {
+					const res = await peer.request("files.write", {
+						id,
+						data
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.write reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						text: res.text,
+						data: res.data
+					};
+				}
+			},
 			state: {
 				read: async () => {
 					const res = await peer.request("state.read", {}, { signal: cancelController.signal });

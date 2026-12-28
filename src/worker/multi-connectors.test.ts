@@ -507,4 +507,186 @@ rl.on("line", (line) => {
     expect(mcpChatsRes.state).toBe("done")
     expect(mcpChatsRes.stats?.sourcesAccepted).toBeGreaterThanOrEqual(1)
   }, 25_000)
+
+  it("provides a plain-English hover help explanation for every setting across all bundled plugins", async () => {
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const plugins = await registry.list()
+    expect(plugins.length).toBeGreaterThanOrEqual(11)
+
+    for (const plugin of plugins) {
+      const props = plugin.configSchema?.properties ?? {}
+      for (const [key, prop] of Object.entries(props)) {
+        const helpText = (prop.help ?? "").trim()
+        expect(
+          helpText,
+          `Plugin "${plugin.manifest.id}" setting "${key}" is missing a hover help explanation`,
+        ).toBeTruthy()
+        expect(helpText.length).toBeGreaterThan(40)
+      }
+
+      for (const mf of plugin.manifest.managedFiles ?? []) {
+        expect(mf.help?.trim(), `Plugin "${plugin.manifest.id}" managedFile "${mf.id}" missing help`).toBeTruthy()
+        expect(mf.defaultHeader.length).toBeGreaterThanOrEqual(3)
+      }
+    }
+  })
+
+  it("lets users edit commented managed JSON files via the plugin registry and applies people-rules.json aliases in teams-people", async () => {
+    const store = new AsyncLocalStorage<WriteAuthor>()
+    setWriteContextStore({ run: (who, fn) => store.run(who, fn), get: () => store.getStore() })
+    const publish = () => {}
+    const reviewSvc = createReviewService(publish)
+    const worker = createWorkerPorts(publish, reviewSvc, () => {}, createRunStops())
+    installWorkflowPorts(worker.ports)
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+
+    // Before creation, readManagedFile returns the explanatory // header + default JSON.
+    const initial = await registry.readManagedFile("teams-people", "people-rules", projectDir)
+    expect(initial.exists).toBe(false)
+    expect(initial.text.startsWith("// People Name and Directory Rules")).toBe(true)
+
+    // Save commented JSON with a custom user comment and trailing comma.
+    const commentedRules = [
+      "// Custom note: map directory nickname S. Lind to Sara Lind's page",
+      "{",
+      '  "version": 1,',
+      '  "rules": [',
+      "    // Alias rule for Teams directory entry",
+      "    {",
+      '      "id": "alias::s. lind::*",',
+      '      "kind": "alias",',
+      '      "mention": "S. Lind",',
+      '      "targetSlug": "sara-lind",',
+      '      "source": "user",',
+      "    },",
+      "  ],",
+      "}",
+    ].join("\n")
+
+    const saved = await registry.writeManagedFile({
+      pluginId: "teams-people",
+      fileId: "people-rules",
+      projectPath: projectDir,
+      text: commentedRules,
+    })
+    expect(saved.text).toContain("// Custom note: map directory nickname S. Lind")
+    expect(saved.text).toContain("// Alias rule for Teams directory entry")
+
+    // Run teams-people with a profile named "S. Lind" and verify it updates wiki/people/sara-lind.md!
+    const runRes = await runner.run({
+      pluginId: "teams-people",
+      projectPath: projectDir,
+      input: {
+        fixturePeople: [
+          {
+            id: "u1",
+            displayName: "S. Lind",
+            mail: "sara@example.org",
+            jobTitle: "Distinguished Engineer",
+          },
+        ],
+      },
+      trigger: "manual",
+    })
+    expect(runRes.state).toBe("done")
+    expect(runRes.stats?.pagesChanged).toBe(1)
+    const saraPage = await fs.readFile(path.join(projectDir, "wiki/people/sara-lind.md"), "utf8")
+    expect(saraPage).toContain("Distinguished Engineer")
+  })
+
+  it("discovers Git repositories across multiple reposFolders with per-folder includeSubdirs", async () => {
+    const portBundle = createWorkerPorts(() => {}, createReviewService(() => {}), () => {}, createRunStops())
+    installWorkflowPorts(portBundle.ports)
+
+    const flatRoot = path.join(tempRoot, "git-flat")
+    const nestedRoot = path.join(tempRoot, "git-nested")
+    await fs.mkdir(path.join(flatRoot, "repo-one", ".git"), { recursive: true })
+    await fs.mkdir(path.join(flatRoot, "ignored-deep", "nested-skip", ".git"), { recursive: true })
+    await fs.mkdir(path.join(nestedRoot, "team-a", "repo-two", ".git"), { recursive: true })
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+
+    await registry.saveSettings({
+      pluginId: "git-repo-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: {
+        reposFolders: [
+          { path: flatRoot, includeSubdirs: false },
+          { path: nestedRoot, includeSubdirs: true },
+        ],
+      },
+    })
+
+    const preview = await runner.run({
+      pluginId: "git-repo-importer",
+      command: "preview",
+      projectPath: projectDir,
+      dryRun: true,
+      trigger: "manual",
+    })
+    expect(preview.state).toBe("done")
+    expect(preview.stats?.repositories).toBe(2)
+    expect(preview.summary).toContain("2 Git repositories")
+  })
+
+  it("ships default trigger subscriptions on all bundled plugins and supports per-project and global disablement", async () => {
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const plugins = await registry.list()
+    for (const plugin of plugins) {
+      expect(
+        (plugin.manifest.subscriptions ?? []).some((s) => s.enabledByDefault),
+        `Plugin "${plugin.manifest.id}" should define a default trigger subscription`,
+      ).toBe(true)
+    }
+
+    const otherProject = path.join(tempRoot, "project-other")
+    await fs.mkdir(path.join(otherProject, ".llm-wiki"), { recursive: true })
+    await fs.writeFile(
+      path.join(otherProject, ".llm-wiki/project.json"),
+      JSON.stringify({ id: "proj-other", createdAt: 1 }),
+      "utf8",
+    )
+
+    // Disable tag-index for projectDir only; otherProject stays enabled.
+    await registry.setEnabled("tag-index", false, { scope: "project", projectPath: projectDir })
+    expect(registry.isEnabledForProject("tag-index", projectDir)).toBe(false)
+    expect(registry.isEnabledForProject("tag-index", otherProject)).toBe(true)
+
+    const runner = new PluginRunner(registry, noopBridge)
+    await expect(
+      runner.run({
+        pluginId: "tag-index",
+        command: "preview",
+        projectPath: projectDir,
+        dryRun: true,
+        trigger: "manual",
+      }),
+    ).rejects.toThrow(/disabled for this project/i)
+
+    const otherRes = await runner.run({
+      pluginId: "tag-index",
+      command: "preview",
+      projectPath: otherProject,
+      dryRun: true,
+      trigger: "manual",
+    })
+    expect(otherRes.state).toBe("done")
+
+    // Re-load from disk to verify disabledProjects persisted in registry.json, then disable globally.
+    const reloaded = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await reloaded.ensureLoaded()
+    expect(reloaded.isEnabledForProject("tag-index", projectDir)).toBe(false)
+    expect(reloaded.isEnabledForProject("tag-index", otherProject)).toBe(true)
+
+    await reloaded.setEnabled("tag-index", false, { scope: "global" })
+    expect(reloaded.isEnabledForProject("tag-index", otherProject)).toBe(false)
+  })
 })

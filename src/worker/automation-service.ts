@@ -134,10 +134,14 @@ export function createWorkerAutomation(options?: {
         engine.unregisterSubscriber(targetId)
         continue
       }
+      const disabledSet = new Set(
+        (item.disabledProjects ?? []).map((p) => normalizePath(p).toLowerCase()),
+      )
       engine.registerSubscriber({
         targetId,
         authorId: targetId,
         enabled: item.enabled,
+        isEnabledForProject: (pp) => !disabledSet.has(normalizePath(pp).toLowerCase()),
         subscriptions: subs,
         interval: effective.interval,
         calendar: effective.calendar,

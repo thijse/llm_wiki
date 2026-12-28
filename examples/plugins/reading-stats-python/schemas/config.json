@@ -4,7 +4,8 @@
     "wordsPerMinute": {
       "type": "integer",
       "title": "Words per minute",
-      "description": "Reading speed used to estimate reading time.",
+      "description": "Average reading speed used to estimate minutes per page.",
+      "help": "Sets how many words per minute the plugin assumes when calculating reading-time estimates on wiki/lists/reading-stats.md. Default is 200 words per minute (a comfortable pace for technical notes).",
       "default": 200,
       "minimum": 50,
       "maximum": 1000
@@ -12,7 +13,8 @@
     "topLongestCount": {
       "type": "integer",
       "title": "Longest pages to list",
-      "description": "How many of the longest wiki pages to list.",
+      "description": "How many of the longest wiki pages to highlight in the report.",
+      "help": "Controls the length of the 'Longest pages' ranking on wiki/lists/reading-stats.md. By default, the top 10 longest pages in your wiki are listed.",
       "default": 10,
       "minimum": 1,
       "maximum": 100

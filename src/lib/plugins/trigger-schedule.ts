@@ -579,3 +579,81 @@ export function describeTriggerParts(
 
   return parts
 }
+
+export function hasActiveTrigger(config: ActivityTriggerConfig | undefined): boolean {
+  if (!config) return false
+  if (config.onStartup) return true
+  const interval = config.interval ?? (config.everyMinutes && config.everyMinutes > 0
+    ? { enabled: true, every: config.everyMinutes, unit: "minutes" as const }
+    : undefined)
+  if (interval?.enabled && interval.every > 0) return true
+  if (config.calendar?.enabled) return true
+  if (config.afterIngest?.enabled) return true
+  if (config.onSourceAccepted) return true
+  if (config.onPagesChanged?.enabled) return true
+  if (config.onReviewResolved) return true
+  if (config.afterActivities && config.afterActivities.length > 0) return true
+  return false
+}
+
+export type NeverTriggeredReason =
+  | "disabled-globally"
+  | "disabled-project"
+  | "worker-off"
+  | "manual-only"
+  | "no-trigger"
+
+export interface ActivityTriggerAuditInput {
+  id: string
+  name: string
+  kind: "builtin" | "plugin"
+  /** Built-in activities that only ever run when clicked manually (for example lint, duplicate-scan). */
+  manualOnly?: boolean
+  /** Built-in activities with their own built-in watcher/timer outside AutomationEngine (for example ingest, scheduled-import). */
+  hasBuiltInAutoTrigger?: boolean
+  enabledGlobally: boolean
+  enabledForProject: boolean
+  trigger?: ActivityTriggerConfig
+}
+
+export interface NeverTriggeredActivity {
+  id: string
+  name: string
+  kind: "builtin" | "plugin"
+  reason: NeverTriggeredReason
+}
+
+export function findNeverTriggeredActivities(
+  items: readonly ActivityTriggerAuditInput[],
+  workerActive: boolean,
+): NeverTriggeredActivity[] {
+  const out: NeverTriggeredActivity[] = []
+  for (const item of items) {
+    if (!item.enabledGlobally) {
+      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "disabled-globally" })
+      continue
+    }
+    if (!item.enabledForProject) {
+      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "disabled-project" })
+      continue
+    }
+    if (item.manualOnly) {
+      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "manual-only" })
+      continue
+    }
+    if (item.hasBuiltInAutoTrigger !== undefined) {
+      if (!item.hasBuiltInAutoTrigger) {
+        out.push({ id: item.id, name: item.name, kind: item.kind, reason: "no-trigger" })
+      }
+      continue
+    }
+    if (!workerActive) {
+      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "worker-off" })
+      continue
+    }
+    if (!hasActiveTrigger(item.trigger)) {
+      out.push({ id: item.id, name: item.name, kind: item.kind, reason: "no-trigger" })
+    }
+  }
+  return out
+}

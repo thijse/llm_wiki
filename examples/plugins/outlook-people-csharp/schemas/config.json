@@ -4,20 +4,23 @@
     "photoFolder": {
       "type": "string",
       "format": "path",
-      "title": "Optional local photo folder",
-      "description": "Optional fallback folder containing downloaded person photos named by slug or email.",
+      "title": "Extra local photo folder (optional)",
+      "description": "Leave empty to read contact photos straight from Outlook. Only set if you keep extra photo files on disk.",
+      "help": "By default (empty), the plugin reads contact pictures directly from Classic Outlook and saves them into your wiki at wiki/media/people/. Only pick a folder here if some colleagues have no photo in Outlook and you have extra image files (such as jane-doe.jpg) on your computer to use as a backup.",
       "default": ""
     },
     "additionalPeople": {
       "type": "string",
-      "title": "Additional names or emails",
-      "description": "Optional comma-separated names or emails to look up in addition to existing wiki/people pages.",
+      "title": "Additional names or emails (optional)",
+      "description": "Extra comma-separated names or emails to look up besides existing wiki/people pages.",
+      "help": "By default (empty), the plugin automatically looks up everyone who already has a page in wiki/people/*.md. Add comma-separated names or email addresses here if you also want to include specific colleagues in raw/sources/outlook/outlook-people-directory.md before they have a person page.",
       "default": ""
     },
     "updatePersonPages": {
       "type": "boolean",
       "title": "Update person pages",
       "description": "Place a directory card and contact photo directly beneath the heading on matching wiki/people pages.",
+      "help": "When turned on (the default), the plugin places each person's photo, job title, department, manager, and direct reports right below the # Heading on their wiki/people/*.md page. Turn this off if you only want the directory summary source file updated without editing person pages.",
       "default": true
     }
   }

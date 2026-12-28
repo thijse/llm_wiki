@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  FileCode2,
   FileText,
   Loader2,
   Play,
@@ -16,9 +17,12 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { CommentedJsonFileEditor } from "@/components/settings/sections/commented-json-file-editor"
 import {
   fetchPeopleResolverSnapshot,
+  readPeopleManagedFile,
   runLibrarian,
+  savePeopleManagedFile,
   submitPeopleReviewDecision,
   type PeopleResolverSnapshot,
 } from "@/lib/librarian-client"
@@ -34,7 +38,7 @@ import { useReviewStore } from "@/stores/review-store"
 import { useRunStore } from "@/stores/run-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
-type PeopleSubTab = "decisions" | "directory"
+type PeopleSubTab = "decisions" | "directory" | "rules-file"
 
 export function PeopleReviewView() {
   const { t } = useTranslation()
@@ -214,6 +218,18 @@ export function PeopleReviewView() {
             <BookOpen className="h-3.5 w-3.5" />
             {t("peopleReview.directoryRulesTab", { people: peopleCount, rules: rulesCount })}
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("rules-file")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              subTab === "rules-file"
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted/60 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <FileCode2 className="h-3.5 w-3.5" />
+            {t("settings.sections.plugins.peopleRulesTab")}
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -366,6 +382,21 @@ export function PeopleReviewView() {
               )}
             </div>
           )}
+        </div>
+      ) : subTab === "rules-file" ? (
+        <div className="flex-1 overflow-y-auto p-4">
+          <CommentedJsonFileEditor
+            title={t("settings.sections.plugins.peopleRulesEditorTitle")}
+            filePathLabel=".llm-wiki/people-rules.json"
+            description={t("settings.sections.plugins.peopleRulesEditorDesc")}
+            hoverHelp={t("settings.sections.plugins.peopleRulesEditorHover")}
+            defaultOpen
+            loadFile={() => readPeopleManagedFile(project.path, "people-rules")}
+            saveFile={(nextText) => savePeopleManagedFile(project.path, "people-rules", nextText)}
+            onSaved={() => {
+              loadSnapshot().catch(() => undefined)
+            }}
+          />
         </div>
       ) : (
         <div className="flex-1 space-y-5 overflow-y-auto p-4">

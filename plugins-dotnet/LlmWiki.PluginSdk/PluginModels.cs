@@ -6,6 +6,10 @@ namespace LlmWiki.PluginSdk;
 
 public sealed class PluginConfigurationException(string message) : Exception(message);
 
+public sealed record PluginFolderEntryDto(
+    string Path,
+    bool IncludeSubdirs);
+
 public sealed record CommonConnectorConfigDto(
     string DataClass,
     int LookbackDays,
@@ -278,6 +282,19 @@ public sealed class PluginRunContext
                ?? throw new InvalidOperationException($"Invalid wiki.read reply for {path}");
     }
 
+    public async Task<JsonElement> ReadManagedFileAsync(string id, CancellationToken ct = default)
+    {
+        var reply = await _requestAsync("files.read", new { id }, ct).ConfigureAwait(false);
+        return reply.ValueKind == JsonValueKind.Object && reply.TryGetProperty("data", out var data)
+            ? data.Clone()
+            : JsonDocument.Parse("{}").RootElement.Clone();
+    }
+
+    public async Task WriteManagedFileAsync(string id, object data, CancellationToken ct = default)
+    {
+        await _requestAsync("files.write", new { id, data }, ct).ConfigureAwait(false);
+    }
+
     public CommonConnectorConfigDto GetCommonConnectorConfig(params string[] folderKeys)
     {
         var keys = folderKeys.Length > 0 ? folderKeys : new[] { "sourceFolder", "exportFolder", "reposRoot" };
@@ -314,6 +331,63 @@ public sealed class PluginRunContext
             SourceFolder: folder);
 
         static string modelRole_or_default(string r) => r;
+    }
+
+    public IReadOnlyList<PluginFolderEntryDto> GetConfiguredFolders(params string[] folderKeys)
+    {
+        var keys = folderKeys.Length > 0
+            ? folderKeys
+            : new[] { "folders", "reposFolders", "sourceFolders", "reposRoot", "exportFolder", "sourceFolder" };
+        var result = new List<PluginFolderEntryDto>();
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        void AddEntry(string? rawPath, bool includeSubdirs)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return;
+            var trimmed = rawPath.Trim();
+            var normKey = trimmed.Replace('\\', '/').TrimEnd('/');
+            if (seen.TryGetValue(normKey, out var idx))
+            {
+                if (includeSubdirs && !result[idx].IncludeSubdirs)
+                {
+                    result[idx] = result[idx] with { IncludeSubdirs = true };
+                }
+                return;
+            }
+            seen[normKey] = result.Count;
+            result.Add(new PluginFolderEntryDto(trimmed, includeSubdirs));
+        }
+
+        if (Configuration.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var key in keys)
+            {
+                if (!Configuration.TryGetProperty(key, out var prop)) continue;
+                if (prop.ValueKind == JsonValueKind.String)
+                {
+                    AddEntry(prop.GetString(), false);
+                }
+                else if (prop.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in prop.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            AddEntry(item.GetString(), false);
+                        }
+                        else if (item.ValueKind == JsonValueKind.Object &&
+                                 item.TryGetProperty("path", out var pProp) &&
+                                 pProp.ValueKind == JsonValueKind.String)
+                        {
+                            var sub = item.TryGetProperty("includeSubdirs", out var sProp) &&
+                                      sProp.ValueKind == JsonValueKind.True;
+                            AddEntry(pProp.GetString(), sub);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     public static IReadOnlyList<string> SplitCsvList(string raw) =>

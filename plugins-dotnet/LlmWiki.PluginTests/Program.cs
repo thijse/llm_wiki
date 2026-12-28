@@ -51,6 +51,22 @@ foreach (var item in casesDoc.RootElement.GetProperty("upsertOwnedSection").Enum
     var actual = WikiTextHelpers.UpsertOwnedSection(existing, pluginId, sectionName, body, header);
     AssertEqual(actual, expected, $"UpsertOwnedSection({pluginId}:{sectionName})");
 }
+
+foreach (var item in casesDoc.RootElement.GetProperty("commentedJson").EnumerateArray())
+{
+    var input = item.GetProperty("input").GetString()!;
+    var expectedUrl = item.GetProperty("expectedUrl").GetString()!;
+    var expectedCount = item.GetProperty("expectedItemsCount").GetInt32();
+    var expectedHeader = item.GetProperty("expectedHeader").GetString()!;
+    using var doc = CommentedJson.ParseDocument(input);
+    AssertEqual(doc.RootElement.GetProperty("url").GetString(), expectedUrl, "CommentedJson.url");
+    AssertEqual(doc.RootElement.GetProperty("items").GetArrayLength(), expectedCount, "CommentedJson.items");
+    var extracted = CommentedJson.ExtractComments(input);
+    AssertEqual(extracted.Header, expectedHeader, "CommentedJson.header");
+    var roundTrip = CommentedJson.Stringify(new { url = expectedUrl, items = new[] { "one", "two" } }, existingText: input);
+    AssertTrue(roundTrip.StartsWith(expectedHeader + "\n{", StringComparison.Ordinal), "CommentedJson.roundTripHeader");
+    AssertTrue(roundTrip.Contains("  // Keep URL slashes intact\n  \"url\":", StringComparison.Ordinal), "CommentedJson.roundTripPropComment");
+}
 Console.WriteLine("ok  shared cross-SDK JSON test cases");
 
 // 2. Verify MailCleaner strips reply chains and prefixes.
@@ -239,6 +255,26 @@ AssertTrue(updatedSara.Contains("![Photo of Sara Lind](../media/people/sara-lind
 AssertTrue(updatedSara.Contains("reports to [[people/elena-rostova|Elena Rostova]]", StringComparison.Ordinal), "Manager wiki link");
 AssertTrue(updatedSara.Contains("team: [[people/jan-jansen|Jan Jansen]]", StringComparison.Ordinal), "Direct report wiki link");
 AssertTrue(pFinish.GetProperty("summary").GetString()!.Contains("1 photo(s) saved", StringComparison.Ordinal), "Photo count in summary");
+
+// Verify OutlookPeoplePlugin reads commented people-rules.json aliases via files.read.
+var aliasPeople = new List<OutlookPersonRecord>
+{
+    new(
+        DisplayName: "S. Lind",
+        Email: "sara@example.org",
+        JobTitle: "Chief Architect",
+        Department: "Platform",
+        OfficeLocation: "Building A",
+        ManagerName: null,
+        DirectReports: Array.Empty<string>(),
+        PhotoBytes: null,
+        PhotoExt: ".jpg")
+};
+var aliasHost = new FakePluginHost();
+aliasHost.WikiPages["wiki/people/sara-lind.md"] = "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n";
+aliasHost.ManagedFiles["people-rules"] = "// Explanatory comment header\n{\n  \"version\": 1,\n  \"rules\": [\n    // Map S. Lind to sara-lind\n    { \"kind\": \"alias\", \"mention\": \"S. Lind\", \"targetSlug\": \"sara-lind\", }\n  ]\n}\n";
+await aliasHost.RunPluginOnceAsync(new OutlookPeoplePlugin(new FakePeopleReader(aliasPeople)), "outlook-people", "C:/Wiki/Demo", new { updatePersonPages = true });
+AssertTrue(aliasHost.WikiPages["wiki/people/sara-lind.md"].Contains("Chief Architect", StringComparison.Ordinal), "Commented people-rules alias matched Outlook contact to wiki/people/sara-lind.md");
 
 var unconfiguredHost = new FakePluginHost();
 var cfgFinish = await unconfiguredHost.RunPluginOnceAsync(new UnconfiguredMailPlugin(), "outlook-mail", "C:/Wiki/Demo", new { });

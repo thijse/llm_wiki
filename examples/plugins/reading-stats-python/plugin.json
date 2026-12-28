@@ -37,6 +37,17 @@
       "preview": true
     }
   ],
+  "subscriptions": [
+    {
+      "id": "after-pages-changed",
+      "events": ["pages.changed"],
+      "command": "run",
+      "pathPrefixes": ["wiki/"],
+      "minCumulativeCount": 5,
+      "debounceMs": 5000,
+      "enabledByDefault": true
+    }
+  ],
   "configuration": {
     "schema": "schemas/config.json",
     "defaults": {

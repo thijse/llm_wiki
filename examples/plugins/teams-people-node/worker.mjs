@@ -2468,6 +2468,32 @@ function startPluginWorker(definition) {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
 				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
 			},
+			files: {
+				read: async (id) => {
+					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.read reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						exists: res.exists === true,
+						text: res.text,
+						data: res.data
+					};
+				},
+				write: async (id, data) => {
+					const res = await peer.request("files.write", {
+						id,
+						data
+					}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.write reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						text: res.text,
+						data: res.data
+					};
+				}
+			},
 			state: {
 				read: async () => {
 					const res = await peer.request("state.read", {}, { signal: cancelController.signal });
@@ -2742,6 +2768,20 @@ async function syncDirectoryProfilesToWiki(ctx, pluginId, profiles, options) {
 		pagesChanged: 0,
 		photosWritten: 0
 	};
+	const aliasSlugByMention = /* @__PURE__ */ new Map();
+	const ignoredMentions = /* @__PURE__ */ new Set();
+	const rulesRes = await ctx.files.read("people-rules").catch(() => null);
+	const rawRules = rulesRes && isRecord(rulesRes.data) && Array.isArray(rulesRes.data.rules) ? rulesRes.data.rules : rulesRes && Array.isArray(rulesRes.data) ? rulesRes.data : [];
+	for (const r of rawRules) {
+		if (!isRecord(r) || typeof r.mention !== "string" || !r.mention.trim()) continue;
+		if (typeof r.scopePage === "string" && r.scopePage.trim()) continue;
+		const key = r.mention.trim().toLowerCase();
+		if (r.kind === "ignore") ignoredMentions.add(key);
+		else if (r.kind === "alias" || r.kind === void 0) {
+			const target = typeof r.targetSlug === "string" && r.targetSlug.trim() ? r.targetSlug.trim().replace(/\.md$/i, "").replace(/^wiki\//i, "").replace(/^people\//i, "") : typeof r.targetRelNoExt === "string" && r.targetRelNoExt.trim() ? r.targetRelNoExt.trim().replace(/\.md$/i, "").split("/").pop() ?? "" : "";
+			if (target) aliasSlugByMention.set(key, target.toLowerCase());
+		}
+	}
 	const allWiki = await ctx.wiki.list();
 	const existingMap = /* @__PURE__ */ new Map();
 	const knownPersonSlugs = /* @__PURE__ */ new Set();
@@ -2750,12 +2790,17 @@ async function syncDirectoryProfilesToWiki(ctx, pluginId, profiles, options) {
 		const m = /^wiki\/people\/([^/]+)\.md$/i.exec(p);
 		if (m) knownPersonSlugs.add(m[1].toLowerCase());
 	}
-	if (options.createMissingPages) for (const profile of profiles) knownPersonSlugs.add(personSlug(profile.displayName));
+	const effectiveSlugFor = (displayName) => aliasSlugByMention.get(displayName.trim().toLowerCase()) ?? personSlug(displayName);
+	if (options.createMissingPages) for (const profile of profiles) {
+		if (ignoredMentions.has(profile.displayName.trim().toLowerCase())) continue;
+		knownPersonSlugs.add(effectiveSlugFor(profile.displayName));
+	}
 	let photosWritten = 0;
 	const changes = [];
 	for (const profile of profiles) {
 		if (ctx.signal.aborted) break;
-		const slug = personSlug(profile.displayName);
+		if (ignoredMentions.has(profile.displayName.trim().toLowerCase())) continue;
+		const slug = effectiveSlugFor(profile.displayName);
 		const targetPath = `wiki/people/${slug}.md`;
 		const existingActual = existingMap.get(targetPath.toLowerCase());
 		if (!existingActual && !options.createMissingPages) continue;

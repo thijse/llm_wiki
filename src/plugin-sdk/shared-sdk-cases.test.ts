@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 import cases from "./shared-sdk-cases.json"
-import { contentVersionHex, slugify, upsertOwnedSection } from "./index"
+import {
+  contentVersionHex,
+  extractJsonComments,
+  parseCommentedJson,
+  slugify,
+  upsertOwnedSection,
+} from "./index"
 
 describe("shared cross-language plugin SDK test cases (TypeScript)", () => {
   it("matches slugify cases", () => {
@@ -20,6 +26,15 @@ describe("shared cross-language plugin SDK test cases (TypeScript)", () => {
       expect(
         upsertOwnedSection(c.existing, c.pluginId, c.sectionName, c.body, c.header),
       ).toBe(c.expected)
+    }
+  })
+
+  it("matches commentedJson cases", () => {
+    for (const c of cases.commentedJson) {
+      const parsed = parseCommentedJson<{ url: string; items: string[] }>(c.input)
+      expect(parsed.url).toBe(c.expectedUrl)
+      expect(parsed.items.length).toBe(c.expectedItemsCount)
+      expect(extractJsonComments(c.input).header).toBe(c.expectedHeader)
     }
   })
 })

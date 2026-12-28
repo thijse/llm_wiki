@@ -31,11 +31,20 @@
       "preview": true
     }
   ],
+  "subscriptions": [
+    {
+      "id": "periodic-git-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 3600,
+      "enabledByDefault": true
+    }
+  ],
   "configuration": {
     "presets": ["connector-common", "cursor-window", "full-sync-safety"],
     "schema": "schemas/config.json",
     "defaults": {
-      "reposRoot": "",
+      "reposFolders": [],
       "lookbackDays": 90,
       "authorFilter": "",
       "dataClass": "internal",

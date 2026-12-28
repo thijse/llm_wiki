@@ -30,8 +30,10 @@ src-tauri/gen/
 .env.local
 .env.*.local
 
-# Internal docs (not shipped)
-docs/
+# Internal docs (not shipped), except public plugin developer guides
+docs/*
+!docs/plugins/
+!docs/plugins/**
 plans/
 AGENTS.md
 

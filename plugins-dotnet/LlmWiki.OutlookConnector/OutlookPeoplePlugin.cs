@@ -27,6 +27,58 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
         var photoFolder = common.SourceFolder;
         var updatePersonPages = context.GetConfigBool("updatePersonPages", true);
 
+        var aliasSlugByMention = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var ignoredMentions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var rulesData = await context.ReadManagedFileAsync("people-rules", cancellationToken).ConfigureAwait(false);
+            var rulesArr = rulesData.ValueKind == JsonValueKind.Object &&
+                           rulesData.TryGetProperty("rules", out var ra) &&
+                           ra.ValueKind == JsonValueKind.Array
+                ? ra
+                : rulesData.ValueKind == JsonValueKind.Array
+                    ? rulesData
+                    : default;
+            if (rulesArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var rule in rulesArr.EnumerateArray())
+                {
+                    if (rule.ValueKind != JsonValueKind.Object) continue;
+                    if (rule.TryGetProperty("scopePage", out var sp) &&
+                        sp.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(sp.GetString()))
+                    {
+                        continue;
+                    }
+                    var mention = rule.TryGetProperty("mention", out var mp) && mp.ValueKind == JsonValueKind.String
+                        ? mp.GetString()?.Trim()
+                        : null;
+                    if (string.IsNullOrEmpty(mention)) continue;
+                    var kind = rule.TryGetProperty("kind", out var kp) && kp.ValueKind == JsonValueKind.String
+                        ? kp.GetString()
+                        : "alias";
+                    if (string.Equals(kind, "ignore", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ignoredMentions.Add(mention);
+                    }
+                    else if (string.Equals(kind, "alias", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var targetSlug = rule.TryGetProperty("targetSlug", out var tp) && tp.ValueKind == JsonValueKind.String
+                            ? tp.GetString()?.Trim()
+                            : null;
+                        if (!string.IsNullOrEmpty(targetSlug))
+                        {
+                            aliasSlugByMention[mention] = targetSlug;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Optional people-rules file not set or unavailable in older host.
+        }
+
         var allPages = await context.ListWikiPagesAsync(cancellationToken).ConfigureAwait(false);
         var personPageBySlug = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var queries = new List<string>();
@@ -47,13 +99,24 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             queries.Add(h1.Success ? h1.Groups[1].Value.Trim() : fileName.Replace('-', ' '));
         }
 
+        foreach (var kv in aliasSlugByMention)
+        {
+            if (personPageBySlug.ContainsKey(kv.Value))
+            {
+                queries.Add(kv.Key);
+            }
+        }
+
         var extraQueries = PluginRunContext.SplitCsvList(context.GetConfigString("additionalPeople", ""));
         queries.AddRange(extraQueries);
 
-        var resolved = ExtractFixturePeopleIfProvided(context.Input, photoFolder)
-                       ?? (queries.Count > 0
-                           ? _reader.ResolvePeople(queries, photoFolder, cancellationToken)
-                           : Array.Empty<OutlookPersonRecord>());
+        var resolvedRaw = ExtractFixturePeopleIfProvided(context.Input, photoFolder)
+                          ?? (queries.Count > 0
+                              ? _reader.ResolvePeople(queries, photoFolder, cancellationToken)
+                              : Array.Empty<OutlookPersonRecord>());
+        var resolved = resolvedRaw
+            .Where(p => !ignoredMentions.Contains(p.DisplayName.Trim()))
+            .ToList();
 
         var withPhotos = resolved.Count(p => p.PhotoBytes is { Length: > 0 });
         if (context.DryRun)
@@ -77,7 +140,9 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             foreach (var person in resolved)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var slug = WikiTextHelpers.Slugify(person.DisplayName);
+                var slug = aliasSlugByMention.TryGetValue(person.DisplayName.Trim(), out var mappedSlug)
+                    ? mappedSlug
+                    : WikiTextHelpers.Slugify(person.DisplayName);
                 if (!personPageBySlug.TryGetValue(slug, out var targetPath))
                 {
                     continue;

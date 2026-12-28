@@ -38,9 +38,15 @@ export async function installPluginFromFolder(sourceDir: string): Promise<Instal
 export async function setPluginEnabled(
   pluginId: string,
   enabled: boolean,
+  options?: { scope?: "global" | "project"; projectPath?: string },
 ): Promise<InstalledPluginSummary> {
   ensureWorkerEnabled()
-  return workerCall<InstalledPluginSummary>("plugins.setEnabled", { pluginId, enabled })
+  return workerCall<InstalledPluginSummary>("plugins.setEnabled", {
+    pluginId,
+    enabled,
+    ...(options?.scope ? { scope: options.scope } : {}),
+    ...(options?.projectPath ? { projectPath: options.projectPath } : {}),
+  })
 }
 
 export async function uninstallPlugin(pluginId: string): Promise<void> {
@@ -65,6 +71,42 @@ export async function savePluginSettings(options: {
 }): Promise<PluginSettingsSnapshot> {
   ensureWorkerEnabled()
   return workerCall<PluginSettingsSnapshot>("plugins.saveSettings", options)
+}
+
+export interface ManagedPluginFileSnapshot {
+  id: string
+  path: string
+  scope: "project" | "plugin"
+  exists: boolean
+  text: string
+  defaultText: string
+  data: unknown
+}
+
+export async function readPluginManagedFile(
+  pluginId: string,
+  fileId: string,
+  projectPath?: string,
+): Promise<ManagedPluginFileSnapshot> {
+  ensureWorkerEnabled()
+  return workerCall<ManagedPluginFileSnapshot>("plugins.readManagedFile", {
+    pluginId,
+    fileId,
+    projectPath,
+  })
+}
+
+export async function savePluginManagedFile(options: {
+  pluginId: string
+  fileId: string
+  projectPath?: string
+  text: string
+}): Promise<{ id: string; path: string; text: string; data: unknown }> {
+  ensureWorkerEnabled()
+  return workerCall<{ id: string; path: string; text: string; data: unknown }>(
+    "plugins.saveManagedFile",
+    options,
+  )
 }
 
 export async function checkPluginHealth(

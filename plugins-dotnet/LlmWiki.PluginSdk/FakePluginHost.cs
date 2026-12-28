@@ -12,11 +12,13 @@ public sealed class FakePluginHost
     private readonly List<SourceBatchRequestDto> _submittedBatches = new();
     private readonly Dictionary<string, string> _mediaBase64 = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _wikiPages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _managedFiles = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, JsonElement> _state = new();
 
     public IReadOnlyList<SourceBatchRequestDto> SubmittedBatches => _submittedBatches;
     public IReadOnlyDictionary<string, string> WrittenMediaBase64 => _mediaBase64;
     public IDictionary<string, string> WikiPages => _wikiPages;
+    public IDictionary<string, string> ManagedFiles => _managedFiles;
     public IReadOnlyDictionary<string, JsonElement> SavedState => _state;
 
     public async Task<JsonElement> RunPluginOnceAsync(
@@ -116,6 +118,23 @@ public sealed class FakePluginHost
                     var rel = reqParams.GetProperty("path").GetString() ?? string.Empty;
                     var content = _wikiPages.TryGetValue(rel, out var c) ? c : string.Empty;
                     await ReplyAsync(hostWriter, reqId, new WikiPageReadDto(rel, content, WikiTextHelpers.ContentVersionHex(content))).ConfigureAwait(false);
+                }
+                else if (method == "files.read" && hasId)
+                {
+                    var id = reqParams.GetProperty("id").GetString() ?? string.Empty;
+                    var raw = _managedFiles.TryGetValue(id, out var txt) ? txt : "{}";
+                    using var doc = CommentedJson.ParseDocument(raw);
+                    await ReplyAsync(hostWriter, reqId, new { id, path = id, exists = _managedFiles.ContainsKey(id), text = raw, data = doc.RootElement.Clone() }).ConfigureAwait(false);
+                }
+                else if (method == "files.write" && hasId)
+                {
+                    var id = reqParams.GetProperty("id").GetString() ?? string.Empty;
+                    _managedFiles.TryGetValue(id, out var prevText);
+                    var nextData = reqParams.TryGetProperty("data", out var d) ? (object)d : new { };
+                    var formatted = CommentedJson.Stringify(nextData, existingText: prevText);
+                    _managedFiles[id] = formatted;
+                    using var doc = CommentedJson.ParseDocument(formatted);
+                    await ReplyAsync(hostWriter, reqId, new { id, path = id, text = formatted, data = doc.RootElement.Clone() }).ConfigureAwait(false);
                 }
                 else if (method == "changes.submit" && hasId)
                 {

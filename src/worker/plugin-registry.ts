@@ -1,10 +1,17 @@
 import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
+import {
+  ensureCommentHeaderOnRawJson,
+  parseCommentedJson,
+  stringifyCommentedJson,
+} from "@/lib/commented-json"
 import { normalizePath } from "@/lib/path-utils"
 import type { AutomationStateStore } from "@/lib/plugins/automation"
 import {
+  assertSafeManagedFilePath,
   assertSafePackageRelPath,
+  isPluginEnabledForProject,
   mergeConfigWithPresets,
   parsePluginConfigSchema,
   parsePluginManifest,
@@ -15,6 +22,7 @@ import {
   validateSettingsAgainstSchema,
   type InstalledPluginSummary,
   type PluginConfigSchema,
+  type PluginManagedFileSpec,
   type PluginManifest,
   type PluginUiSchema,
 } from "@/lib/plugins/manifest"
@@ -33,6 +41,7 @@ export type { ActivityTriggerConfig, ActivityTriggerRuntimeState }
 interface RegistryEntry {
   id: string
   enabled: boolean
+  disabledProjects?: string[]
   bundled?: boolean
   installedAt: string
   packageDir: string
@@ -61,15 +70,18 @@ export interface PluginSettingsSnapshot {
 
 async function readJsonFile(filePath: string): Promise<unknown> {
   const text = await fs.readFile(filePath, "utf8")
-  const parsed: unknown = JSON.parse(text)
-  return parsed
+  return parseCommentedJson(text)
+}
+
+async function writeTextAtomic(filePath: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  await fs.writeFile(tmp, content, "utf8")
+  await fs.rename(tmp, filePath)
 }
 
 async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  await fs.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, "utf8")
-  await fs.rename(tmp, filePath)
+  await writeTextAtomic(filePath, `${JSON.stringify(data, null, 2)}\n`)
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -210,9 +222,19 @@ export class PluginRegistry {
               typeof item.id === "string" &&
               typeof item.packageDir === "string"
             ) {
+              const disabledProjects = Array.isArray(item.disabledProjects)
+                ? Array.from(
+                    new Set(
+                      item.disabledProjects
+                        .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+                        .map((x) => normalizePath(x)),
+                    ),
+                  )
+                : undefined
               return [{
                 id: item.id,
                 enabled: item.enabled !== false,
+                ...(disabledProjects && disabledProjects.length > 0 ? { disabledProjects } : {}),
                 bundled: item.bundled === true,
                 installedAt: typeof item.installedAt === "string" ? item.installedAt : new Date().toISOString(),
                 packageDir: item.packageDir,
@@ -226,15 +248,23 @@ export class PluginRegistry {
       }
     }
 
-    const bundledOverrides = new Map<string, boolean>()
+    const bundledOverrides = new Map<string, { enabled: boolean; disabledProjects?: string[] }>()
     for (const entry of entries) {
       if (entry.bundled) {
-        bundledOverrides.set(entry.id, entry.enabled)
+        bundledOverrides.set(entry.id, {
+          enabled: entry.enabled,
+          disabledProjects: entry.disabledProjects,
+        })
         continue
       }
       try {
         const summary = await loadPackageFromDir(entry.packageDir, entry.enabled, entry.installedAt)
-        this.loaded.set(summary.manifest.id, summary)
+        this.loaded.set(summary.manifest.id, {
+          ...summary,
+          ...(entry.disabledProjects && entry.disabledProjects.length > 0
+            ? { disabledProjects: entry.disabledProjects }
+            : {}),
+        })
       } catch (err) {
         console.warn(`[plugins] skipping broken package "${entry.id}":`, err)
       }
@@ -253,12 +283,14 @@ export class PluginRegistry {
             // User-installed package with the same id takes precedence over the bundled one.
             if (this.loaded.has(id)) continue
             const defaultEnabled = tempSummary.manifest.enabledByDefault !== false
-            const enabled = bundledOverrides.has(id)
-              ? (bundledOverrides.get(id) as boolean)
-              : defaultEnabled
+            const override = bundledOverrides.get(id)
+            const enabled = override ? override.enabled : defaultEnabled
             this.loaded.set(id, {
               ...tempSummary,
               enabled,
+              ...(override?.disabledProjects && override.disabledProjects.length > 0
+                ? { disabledProjects: override.disabledProjects }
+                : {}),
               bundled: true,
             })
           } catch (err) {
@@ -278,6 +310,9 @@ export class PluginRegistry {
     const entries: RegistryEntry[] = Array.from(this.loaded.values()).map((item) => ({
       id: item.manifest.id,
       enabled: item.enabled,
+      ...(item.disabledProjects && item.disabledProjects.length > 0
+        ? { disabledProjects: item.disabledProjects }
+        : {}),
       bundled: item.bundled === true ? true : undefined,
       installedAt: item.installedAt,
       packageDir: item.packageDir,
@@ -329,7 +364,12 @@ export class PluginRegistry {
     const previous = this.loaded.get(id)
     const enabled = previous ? previous.enabled : true
     const installed = await loadPackageFromDir(destDir, enabled, new Date().toISOString())
-    this.loaded.set(id, installed)
+    this.loaded.set(id, {
+      ...installed,
+      ...(previous?.disabledProjects && previous.disabledProjects.length > 0
+        ? { disabledProjects: previous.disabledProjects }
+        : {}),
+    })
     await this.saveRegistry()
 
     if (previous && !previous.bundled && previous.packageDir !== installed.packageDir) {
@@ -337,14 +377,45 @@ export class PluginRegistry {
         await fs.rm(previous.packageDir, { recursive: true, force: true }).catch(() => undefined)
       }
     }
-    return installed
+    return this.loaded.get(id) ?? installed
   }
 
-  async setEnabled(pluginId: string, enabled: boolean): Promise<InstalledPluginSummary> {
+  isEnabledForProject(pluginId: string, projectPath?: string): boolean {
+    const existing = this.loaded.get(pluginId)
+    if (!existing) return false
+    return isPluginEnabledForProject(existing, projectPath)
+  }
+
+  async setEnabled(
+    pluginId: string,
+    enabled: boolean,
+    options?: { scope?: "global" | "project"; projectPath?: string },
+  ): Promise<InstalledPluginSummary> {
     await this.ensureLoaded()
     const existing = this.loaded.get(pluginId)
     if (!existing) throw new Error(`Plugin "${pluginId}" is not installed`)
-    const updated: InstalledPluginSummary = { ...existing, enabled }
+
+    let updated: InstalledPluginSummary
+    if (options?.scope === "project") {
+      if (!options.projectPath || !options.projectPath.trim()) {
+        throw new Error("projectPath is required when changing per-project plugin state")
+      }
+      const norm = normalizePath(options.projectPath)
+      const lower = norm.toLowerCase()
+      const current = (existing.disabledProjects ?? []).filter(
+        (p) => normalizePath(p).toLowerCase() !== lower,
+      )
+      if (!enabled) {
+        current.push(norm)
+      }
+      updated = {
+        ...existing,
+        disabledProjects: current.length > 0 ? current : undefined,
+      }
+    } else {
+      updated = { ...existing, enabled }
+    }
+
     this.loaded.set(pluginId, updated)
     await this.saveRegistry()
     return updated
@@ -525,6 +596,126 @@ export class PluginRegistry {
     state: Record<string, unknown>,
   ): Promise<void> {
     await writeJsonAtomic(this.stateFile(pluginId, projectPath), state)
+  }
+
+  private resolveManagedFileTarget(
+    pluginId: string,
+    fileId: string,
+    projectPath?: string,
+  ): { spec: PluginManagedFileSpec; diskPath: string } {
+    const summary = this.loaded.get(pluginId)
+    if (!summary) throw new Error(`Plugin "${pluginId}" is not installed`)
+    const spec = (summary.manifest.managedFiles ?? []).find((f) => f.id === fileId)
+    if (!spec) {
+      throw new Error(`Plugin "${summary.manifest.name}" does not declare managed file "${fileId}"`)
+    }
+    const cleanRel = assertSafeManagedFilePath(spec.path, spec.scope, "managedFiles.path")
+    if (spec.scope === "project") {
+      if (!projectPath || !projectPath.trim()) {
+        throw new Error(`Open a wiki project first to view or edit "${spec.title}"`)
+      }
+      const projRoot = path.resolve(normalizePath(projectPath))
+      const resolved = path.resolve(projRoot, cleanRel)
+      if (!resolved.startsWith(`${projRoot}${path.sep}`)) {
+        throw new Error(`Managed file "${cleanRel}" escapes the wiki project folder`)
+      }
+      return { spec, diskPath: resolved }
+    }
+    const pluginFilesRoot = path.resolve(this.rootDir, "files", pluginId)
+    const resolved = path.resolve(pluginFilesRoot, cleanRel)
+    if (!resolved.startsWith(`${pluginFilesRoot}${path.sep}`)) {
+      throw new Error(`Managed file "${cleanRel}" escapes the plugin files folder`)
+    }
+    return { spec, diskPath: resolved }
+  }
+
+  async readManagedFile(
+    pluginId: string,
+    fileId: string,
+    projectPath?: string,
+  ): Promise<{
+    id: string
+    path: string
+    scope: "project" | "plugin"
+    exists: boolean
+    text: string
+    defaultText: string
+    data: unknown
+  }> {
+    await this.ensureLoaded()
+    const { spec, diskPath } = this.resolveManagedFileTarget(pluginId, fileId, projectPath)
+    const defaultText = stringifyCommentedJson(spec.defaultContent, {
+      defaultHeader: spec.defaultHeader,
+    })
+    if (!(await pathExists(diskPath))) {
+      return {
+        id: spec.id,
+        path: spec.path,
+        scope: spec.scope,
+        exists: false,
+        text: defaultText,
+        defaultText,
+        data: structuredClone(spec.defaultContent),
+      }
+    }
+    const rawText = await fs.readFile(diskPath, "utf8")
+    try {
+      const ensured = ensureCommentHeaderOnRawJson(rawText, spec.defaultHeader)
+      return {
+        id: spec.id,
+        path: spec.path,
+        scope: spec.scope,
+        exists: true,
+        text: ensured.formattedText,
+        defaultText,
+        data: ensured.parsed,
+      }
+    } catch {
+      return {
+        id: spec.id,
+        path: spec.path,
+        scope: spec.scope,
+        exists: true,
+        text: rawText,
+        defaultText,
+        data: structuredClone(spec.defaultContent),
+      }
+    }
+  }
+
+  async writeManagedFile(options: {
+    pluginId: string
+    fileId: string
+    projectPath?: string
+    text?: string
+    data?: unknown
+  }): Promise<{ id: string; path: string; text: string; data: unknown }> {
+    await this.ensureLoaded()
+    const { spec, diskPath } = this.resolveManagedFileTarget(
+      options.pluginId,
+      options.fileId,
+      options.projectPath,
+    )
+    const existingText = (await pathExists(diskPath))
+      ? await fs.readFile(diskPath, "utf8").catch(() => null)
+      : null
+
+    if (typeof options.text === "string") {
+      const { parsed, formattedText } = ensureCommentHeaderOnRawJson(
+        options.text,
+        spec.defaultHeader,
+      )
+      await writeTextAtomic(diskPath, formattedText)
+      return { id: spec.id, path: spec.path, text: formattedText, data: parsed }
+    }
+
+    const nextData = options.data !== undefined ? options.data : spec.defaultContent
+    const formattedText = stringifyCommentedJson(nextData, {
+      defaultHeader: spec.defaultHeader,
+      existingText,
+    })
+    await writeTextAtomic(diskPath, formattedText)
+    return { id: spec.id, path: spec.path, text: formattedText, data: nextData }
   }
 
   /** Collects schema addenda from enabled plugins for ingest and librarians. */

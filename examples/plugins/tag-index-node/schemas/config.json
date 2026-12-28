@@ -4,13 +4,15 @@
     "outputTitle": {
       "type": "string",
       "title": "Index page title",
-      "description": "Heading used on wiki/lists/tags-index.md.",
+      "description": "Heading used at the top of wiki/lists/tags-index.md.",
+      "help": "Sets the main title written at the top of the generated wiki/lists/tags-index.md page. If left unchanged, the title defaults to 'Pages by Tag'.",
       "default": "Pages by Tag"
     },
     "minPagesPerTag": {
       "type": "integer",
       "title": "Minimum pages per tag",
-      "description": "Only list tags that appear on at least this many pages.",
+      "description": "Only list tags that appear on at least this many wiki pages.",
+      "help": "Hides rare one-off tags when raised above 1. By default (1), every tag used on at least one wiki page gets its own section on wiki/lists/tags-index.md.",
       "default": 1,
       "minimum": 1,
       "maximum": 100
@@ -18,14 +20,17 @@
     "ignoredTags": {
       "type": "string",
       "title": "Ignored tags",
-      "description": "Comma-separated tags to skip.",
+      "description": "Comma-separated tags to leave out of the tag index.",
+      "help": "Any tag listed here (separated by commas) is skipped when building wiki/lists/tags-index.md. Default is 'stub, list, inventory' so housekeeping tags do not clutter your topic list. Clear this box to include every tag.",
       "default": "stub, list, inventory"
     },
     "webhookSecret": {
       "type": "string",
       "format": "secret",
       "title": "Optional webhook token",
-      "description": "Stored in Windows Credential Manager and passed only at run time."
+      "description": "Optional secret token stored safely in Windows Credential Manager.",
+      "help": "Demonstrates safe secret storage for plugins. Leave this unset (the default) for normal local tag indexing; the plugin works completely offline without it. If saved, the secret is kept in your operating system's credential vault and never written into wiki files or plain settings JSON.",
+      "default": ""
     }
   },
   "required": ["outputTitle", "minPagesPerTag"]

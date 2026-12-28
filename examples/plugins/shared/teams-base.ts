@@ -442,6 +442,30 @@ export async function syncDirectoryProfilesToWiki(
     return { pagesChanged: 0, photosWritten: 0 }
   }
 
+  const aliasSlugByMention = new Map<string, string>()
+  const ignoredMentions = new Set<string>()
+  const rulesRes = await ctx.files.read<unknown>("people-rules").catch(() => null)
+  const rawRules = rulesRes && isRecord(rulesRes.data) && Array.isArray(rulesRes.data.rules)
+    ? rulesRes.data.rules
+    : rulesRes && Array.isArray(rulesRes.data)
+      ? rulesRes.data
+      : []
+  for (const r of rawRules) {
+    if (!isRecord(r) || typeof r.mention !== "string" || !r.mention.trim()) continue
+    if (typeof r.scopePage === "string" && r.scopePage.trim()) continue
+    const key = r.mention.trim().toLowerCase()
+    if (r.kind === "ignore") {
+      ignoredMentions.add(key)
+    } else if (r.kind === "alias" || r.kind === undefined) {
+      const target = typeof r.targetSlug === "string" && r.targetSlug.trim()
+        ? r.targetSlug.trim().replace(/\.md$/i, "").replace(/^wiki\//i, "").replace(/^people\//i, "")
+        : typeof r.targetRelNoExt === "string" && r.targetRelNoExt.trim()
+          ? r.targetRelNoExt.trim().replace(/\.md$/i, "").split("/").pop() ?? ""
+          : ""
+      if (target) aliasSlugByMention.set(key, target.toLowerCase())
+    }
+  }
+
   const allWiki = await ctx.wiki.list()
   const existingMap = new Map<string, string>()
   const knownPersonSlugs = new Set<string>()
@@ -451,9 +475,13 @@ export async function syncDirectoryProfilesToWiki(
     if (m) knownPersonSlugs.add(m[1].toLowerCase())
   }
 
+  const effectiveSlugFor = (displayName: string): string =>
+    aliasSlugByMention.get(displayName.trim().toLowerCase()) ?? personSlug(displayName)
+
   if (options.createMissingPages) {
     for (const profile of profiles) {
-      knownPersonSlugs.add(personSlug(profile.displayName))
+      if (ignoredMentions.has(profile.displayName.trim().toLowerCase())) continue
+      knownPersonSlugs.add(effectiveSlugFor(profile.displayName))
     }
   }
 
@@ -462,7 +490,8 @@ export async function syncDirectoryProfilesToWiki(
 
   for (const profile of profiles) {
     if (ctx.signal.aborted) break
-    const slug = personSlug(profile.displayName)
+    if (ignoredMentions.has(profile.displayName.trim().toLowerCase())) continue
+    const slug = effectiveSlugFor(profile.displayName)
     const targetPath = `wiki/people/${slug}.md`
     const existingActual = existingMap.get(targetPath.toLowerCase())
     if (!existingActual && !options.createMissingPages) continue

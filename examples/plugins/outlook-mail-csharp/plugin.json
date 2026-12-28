@@ -42,7 +42,7 @@
       "events": ["timer.fired"],
       "command": "run",
       "everySeconds": 900,
-      "enabledByDefault": false
+      "enabledByDefault": true
     }
   ],
   "configuration": {

@@ -20,8 +20,37 @@
     "wiki.writeMedia",
     "changes.submit",
     "sources.submit",
+    "files.read",
+    "files.write",
     "state.read",
     "state.write"
+  ],
+  "managedFiles": [
+    {
+      "id": "people-rules",
+      "title": "People alias and ignore rules",
+      "path": ".llm-wiki/people-rules.json",
+      "scope": "project",
+      "description": "Shared rule file mapping nicknames or alternate Outlook names to wiki/people pages and listing words to ignore.",
+      "help": "Shared across Outlook People Directory, Teams People Directory, and the People Name Resolver inside this wiki (.llm-wiki/people-rules.json). By default rules is empty ([]). Add an alias rule to match an Outlook contact name (such as 'Bob Martin') to an existing wiki/people slug (such as 'robert-martin'), or an ignore rule to skip an entry. Comments (// or /* ... */) are preserved.",
+      "defaultHeader": [
+        "People Name and Directory Rules (.llm-wiki/people-rules.json)",
+        "Stores nickname links, context-specific name matches, and words that are not people.",
+        "Comments (// or /* ... */) and trailing commas are allowed and kept when rules are updated.",
+        "",
+        "Each object in \"rules\" uses:",
+        "  \"kind\": \"alias\" (always link mention to targetSlug), \"contextual\" (link when topics or collaborators match), or \"ignore\" (never treat mention as a person).",
+        "  \"mention\": Name or word as written in notes, chats, or directories (for example \"Bob Martin\").",
+        "  \"targetSlug\": Person file name without .md in wiki/people/ (for example \"robert-martin\").",
+        "  \"targetRelNoExt\": Relative wiki path without .md (for example \"people/robert-martin\").",
+        "  \"scopePage\": Optional single wiki page path when a rule applies only on one page.",
+        "  \"source\": \"user\" (your manual edits always override automatic rules), \"ai\", or \"deterministic\"."
+      ],
+      "defaultContent": {
+        "version": 1,
+        "rules": []
+      }
+    }
   ],
   "commands": [
     {

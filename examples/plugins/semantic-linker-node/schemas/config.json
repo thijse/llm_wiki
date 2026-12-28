@@ -4,7 +4,8 @@
     "maxPages": {
       "type": "integer",
       "title": "Maximum pages per run",
-      "description": "Caps how many changed pages are checked in one run.",
+      "description": "Caps how many changed wiki pages are checked in a single run.",
+      "help": "Limits how many changed wiki pages are sent to the AI model per run so runs stay quick and predictable. Default is 15 pages; any remaining changed pages are picked up on later runs.",
       "default": 15,
       "minimum": 1,
       "maximum": 200
@@ -12,7 +13,8 @@
     "publication": {
       "type": "string",
       "title": "Publication mode",
-      "description": "Choose 'propose' to send links to Review, or 'apply' to write an owned Related Connections section.",
+      "description": "Choose 'propose' to send suggested links to Review, or 'apply' to write them directly.",
+      "help": "Controls what happens when the plugin finds a meaningful link between two pages. By default ('propose'), suggestions wait in your Review queue for you to accept or dismiss. If set to 'apply', the plugin writes a Related Connections block directly onto the wiki page.",
       "enum": ["propose", "apply"],
       "default": "propose"
     },
@@ -20,6 +22,8 @@
       "type": "string",
       "format": "model-role",
       "title": "Model role",
+      "description": "Which AI model tier evaluates candidate connections.",
+      "help": "Chooses which configured AI model tier judges whether two pages truly belong together. Default is 'light' (fast and low cost). Switch to 'heavy' if you want deeper reasoning at higher cost.",
       "default": "light"
     }
   },

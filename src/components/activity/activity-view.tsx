@@ -56,7 +56,11 @@ import {
   type ActivityTriggerConfig,
   type ActivityTriggerRuntimeState,
 } from "@/lib/plugin-client"
-import { inferPluginTags, type InstalledPluginSummary } from "@/lib/plugins/manifest"
+import {
+  inferPluginTags,
+  isPluginEnabledForProject,
+  type InstalledPluginSummary,
+} from "@/lib/plugins/manifest"
 import { describeTriggerParts } from "@/lib/plugins/trigger-schedule"
 import { workerRestart } from "@/commands/worker"
 import { useWorkerStatusStore } from "@/stores/worker-status-store"
@@ -494,9 +498,10 @@ export function ActivityView() {
 
   const pluginCards: PluginCardItem[] = plugins.map((plugin) => {
     const activityKey = `plugin:${plugin.manifest.id}`
+    const enabledHere = isPluginEnabledForProject(plugin, project.path)
     const previewCmd = plugin.manifest.commands.find((c) => c.preview)
     const extraButtons: NonNullable<CardProps["extraButtons"]> = []
-    if (plugin.enabled && previewCmd) {
+    if (enabledHere && previewCmd) {
       extraButtons.push({
         key: "preview",
         label: t("activityPage.preview"),
@@ -511,8 +516,13 @@ export function ActivityView() {
         },
       })
     }
+    const disabledNote = !plugin.enabled
+      ? t("activityPage.pluginDisabled")
+      : !enabledHere
+        ? t("settings.sections.plugins.disabledProjectNote")
+        : null
     const cardNotes = [
-      ...(!plugin.enabled ? [t("activityPage.pluginDisabled")] : []),
+      ...(disabledNote ? [disabledNote] : []),
       ...triggerNotesFor(activityKey),
     ]
     return {
@@ -528,8 +538,8 @@ export function ActivityView() {
           checkHealthFirst: plugin.manifest.healthCheck,
         }).catch((err: unknown) => console.error("[Activity] Plugin run failed:", err))
       },
-      runNowDisabled: !plugin.enabled,
-      runNowHintKey: !plugin.enabled ? "activityPage.pluginDisabled" : undefined,
+      runNowDisabled: !enabledHere,
+      runNowHintKey: !enabledHere ? "activityPage.pluginDisabled" : undefined,
       onOpenSettings: openSettings("activity", activityKey),
       notes: cardNotes,
       extraButtons,

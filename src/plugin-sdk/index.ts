@@ -3,6 +3,18 @@
  * Each Node plugin bundles its own copy of this SDK so plugins never share runtime dependencies.
  * Pure text helpers run locally; shared state and wiki reads/writes go over JSON-RPC 2.0 to the host.
  */
+import * as fs from "node:fs/promises"
+import * as path from "node:path"
+import {
+  ensureCommentHeaderOnRawJson,
+  extractJsonComments,
+  formatCommentBlock,
+  parseCommentedJson,
+  stringifyCommentedJson,
+  stripJsonComments,
+  type CommentedJsonFormatOptions,
+  type ExtractedJsonComments,
+} from "@/lib/commented-json"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import {
   extractOwnedSections,
@@ -15,10 +27,18 @@ import { isRecord } from "@/rpc/params"
 import { PROTOCOL_VERSION, RpcError, RpcErrorCode, RpcPeer } from "@/rpc/peer"
 
 export {
+  ensureCommentHeaderOnRawJson,
+  extractJsonComments,
   extractOwnedSections,
+  formatCommentBlock,
+  parseCommentedJson,
   parseFrontmatter,
   restoreOwnedSections,
+  stringifyCommentedJson,
+  stripJsonComments,
   stripOwnedSectionMarkers,
+  type CommentedJsonFormatOptions,
+  type ExtractedJsonComments,
 }
 
 export function slugify(value: string): string {
@@ -237,6 +257,10 @@ export interface PluginRunContext {
   sources: {
     submit(batch: PluginSourceBatchRequest): Promise<unknown>
     status(pathOrId: string): Promise<unknown>
+  }
+  files: {
+    read<T = unknown>(id: string): Promise<{ id: string; path: string; exists: boolean; text: string; data: T }>
+    write(id: string, data: unknown): Promise<{ id: string; path: string; text: string; data: unknown }>
   }
   state: {
     read(): Promise<Record<string, unknown>>
@@ -482,6 +506,37 @@ export function startPluginWorker(definition: PluginDefinition): void {
         status: (pathOrId) =>
           peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
       },
+      files: {
+        read: async <T = unknown>(id: string) => {
+          const res = await peer.request<unknown>("files.read", { id }, { signal: cancelController.signal })
+          if (!isRecord(res) || typeof res.path !== "string" || typeof res.text !== "string") {
+            throw new Error(`Invalid files.read reply for "${id}"`)
+          }
+          return {
+            id: typeof res.id === "string" ? res.id : id,
+            path: res.path,
+            exists: res.exists === true,
+            text: res.text,
+            data: res.data as T,
+          }
+        },
+        write: async (id: string, data: unknown) => {
+          const res = await peer.request<unknown>(
+            "files.write",
+            { id, data },
+            { signal: cancelController.signal },
+          )
+          if (!isRecord(res) || typeof res.path !== "string" || typeof res.text !== "string") {
+            throw new Error(`Invalid files.write reply for "${id}"`)
+          }
+          return {
+            id: typeof res.id === "string" ? res.id : id,
+            path: res.path,
+            text: res.text,
+            data: res.data,
+          }
+        },
+      },
       state: {
         read: async () => {
           const res = await peer.request<unknown>("state.read", {}, { signal: cancelController.signal })
@@ -588,6 +643,142 @@ export function readCommonConnectorConfig(
     modelRole,
     sourceFolder,
   }
+}
+
+export interface PluginFolderEntry {
+  path: string
+  includeSubdirs: boolean
+}
+
+export function normalizeFolderEntries(raw: unknown): PluginFolderEntry[] {
+  const out: PluginFolderEntry[] = []
+  const seen = new Map<string, number>()
+
+  const pushEntry = (rawPath: string, includeSubdirs: boolean) => {
+    const trimmed = rawPath.trim()
+    if (!trimmed) return
+    const key = trimmed.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+    const existingIdx = seen.get(key)
+    if (existingIdx !== undefined) {
+      if (includeSubdirs && !out[existingIdx].includeSubdirs) {
+        out[existingIdx] = { ...out[existingIdx], includeSubdirs: true }
+      }
+      return
+    }
+    seen.set(key, out.length)
+    out.push({ path: trimmed, includeSubdirs })
+  }
+
+  if (typeof raw === "string") {
+    pushEntry(raw, false)
+    return out
+  }
+  if (!Array.isArray(raw)) return out
+
+  for (const item of raw) {
+    if (typeof item === "string") {
+      pushEntry(item, false)
+    } else if (isRecord(item) && typeof item.path === "string") {
+      pushEntry(item.path, item.includeSubdirs === true)
+    }
+  }
+  return out
+}
+
+export function readConfiguredFolders(
+  ctx: Pick<PluginRunContext, "config">,
+  folderKeys: readonly string[] = [
+    "folders",
+    "reposFolders",
+    "sourceFolders",
+    "reposRoot",
+    "exportFolder",
+    "sourceFolder",
+  ],
+): PluginFolderEntry[] {
+  const combined: PluginFolderEntry[] = []
+  const seen = new Map<string, number>()
+  for (const key of folderKeys) {
+    const entries = normalizeFolderEntries(ctx.config[key])
+    for (const entry of entries) {
+      const normKey = entry.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      const idx = seen.get(normKey)
+      if (idx !== undefined) {
+        if (entry.includeSubdirs && !combined[idx].includeSubdirs) {
+          combined[idx] = { ...combined[idx], includeSubdirs: true }
+        }
+      } else {
+        seen.set(normKey, combined.length)
+        combined.push(entry)
+      }
+    }
+  }
+  return combined
+}
+
+export function requireConfiguredFolders(
+  ctx: Pick<PluginRunContext, "config">,
+  pluginDisplayName: string,
+  folderKeys: readonly string[] = [
+    "folders",
+    "reposFolders",
+    "sourceFolders",
+    "reposRoot",
+    "exportFolder",
+    "sourceFolder",
+  ],
+): PluginFolderEntry[] {
+  const folders = readConfiguredFolders(ctx, folderKeys)
+  if (folders.length === 0) {
+    throw new PluginConfigurationError(
+      `Add at least one folder in Settings, Activity, ${pluginDisplayName} first.`,
+    )
+  }
+  return folders
+}
+
+const DEFAULT_SKIP_DIRS = new Set(["node_modules", "target", "dist", "build", "__pycache__"])
+
+/**
+ * Discovers directories matching `predicate` across a list of configured folders.
+ * When `entry.includeSubdirs` is false, checks the folder itself and its immediate child folders.
+ * When `entry.includeSubdirs` is true, walks nested subdirectories up to `maxDepth`.
+ */
+export async function discoverFoldersMatching(
+  folders: readonly PluginFolderEntry[],
+  predicate: (dirPath: string) => Promise<boolean> | boolean,
+  options?: { maxDepth?: number; stopAtMatch?: boolean },
+): Promise<string[]> {
+  const maxDepth = Math.max(1, options?.maxDepth ?? 8)
+  const stopAtMatch = options?.stopAtMatch !== false
+  const found = new Map<string, string>()
+
+  const record = (dirPath: string) => {
+    const key = path.resolve(dirPath).toLowerCase()
+    if (!found.has(key)) found.set(key, dirPath)
+  }
+
+  const walk = async (dir: string, depth: number, recursive: boolean): Promise<void> => {
+    if (await predicate(dir)) {
+      record(dir)
+      if (stopAtMatch) return
+    }
+    if (!recursive && depth >= 1) return
+    if (depth >= maxDepth) return
+
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith(".") || DEFAULT_SKIP_DIRS.has(entry.name)) continue
+      await walk(path.join(dir, entry.name), depth + 1, recursive)
+    }
+  }
+
+  for (const folder of folders) {
+    await walk(folder.path, 0, folder.includeSubdirs)
+  }
+
+  return Array.from(found.values()).sort((a, b) => a.localeCompare(b))
 }
 
 export function requireConfiguredFolder(

@@ -5,13 +5,15 @@
       "type": "string",
       "format": "path",
       "title": "AI chat export folder",
-      "description": "Folder containing conversations.json or exported chat JSON files.",
+      "description": "Folder on your computer where you unpacked your exported ChatGPT or Claude JSON files.",
+      "help": "Point this to the folder containing conversations.json (or other exported chat .json files) downloaded from ChatGPT or Claude. If left empty (the default), the plugin cannot read any exports and will ask you to pick a folder first. Imported chats are saved as Markdown inside your wiki at raw/sources/ai-chats/.",
       "default": ""
     },
     "minTurns": {
       "type": "integer",
       "title": "Minimum user questions",
-      "description": "Skip conversations with fewer than this many user prompts.",
+      "description": "Skip exported chats where you sent fewer than this many messages.",
+      "help": "Filters out tiny throwaway chats. By default (1), every conversation with at least one user question is imported. Raise this number (for example to 3) if you want to skip quick one-question lookups and only import deeper discussions.",
       "default": 1,
       "minimum": 1,
       "maximum": 50

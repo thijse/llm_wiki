@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { FolderPlus, KeyRound, RefreshCw, RotateCcw, Trash2 } from "lucide-react"
+import { FolderPlus, HelpCircle, KeyRound, RefreshCw, RotateCcw, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { pickFolderDialog } from "@/commands/dialog"
 import {
   deletePluginCredential,
@@ -17,20 +23,25 @@ import {
   getPluginSettings,
   installPluginFromFolder,
   listInstalledPlugins,
+  readPluginManagedFile,
   reloadInstalledPlugins,
+  savePluginManagedFile,
   savePluginSettings,
   setPluginEnabled,
   subscribePluginChanges,
   uninstallPlugin,
 } from "@/lib/plugin-client"
-import type {
-  InstalledPluginSummary,
-  PluginConfigProperty,
-  PluginConfigSchema,
-  PluginUiSchema,
+import {
+  isPluginEnabledForProject,
+  type InstalledPluginSummary,
+  type PluginConfigProperty,
+  type PluginConfigSchema,
+  type PluginUiSchema,
 } from "@/lib/plugins/manifest"
 import { takeRequestedPluginId } from "@/lib/settings-nav"
 import { useWikiStore } from "@/stores/wiki-store"
+import { CommentedJsonFileEditor } from "./commented-json-file-editor"
+import { FolderListFieldInput } from "./folder-list-field"
 import { PluginCustomPanel } from "./plugin-custom-panel"
 
 function orderedFields(
@@ -51,6 +62,55 @@ function orderedFields(
   const rest = allKeys.filter((k) => !seen.has(k))
   if (rest.length > 0) groups.push({ keys: rest })
   return groups
+}
+
+function formatFieldDefault(prop: PluginConfigProperty): string | null {
+  if (prop.default === undefined) return null
+  if (typeof prop.default === "boolean") return prop.default ? "on" : "off"
+  if (typeof prop.default === "string") return prop.default === "" ? "empty" : `"${prop.default}"`
+  if (typeof prop.default === "number") return String(prop.default)
+  if (Array.isArray(prop.default)) return prop.default.length === 0 ? "empty" : prop.default.join(", ")
+  return JSON.stringify(prop.default)
+}
+
+function buildFieldHoverText(prop: PluginConfigProperty): string {
+  const base = prop.help?.trim() || prop.description?.trim() || ""
+  const def = formatFieldDefault(prop)
+  if (!base && def === null) {
+    return "No extra details were provided for this setting."
+  }
+  if (!prop.help && def !== null && !base.toLowerCase().includes("default")) {
+    return base ? `${base} Default: ${def}.` : `Default: ${def}.`
+  }
+  return base
+}
+
+function FieldLabelWithHover({
+  fieldKey,
+  prop,
+  icon,
+}: {
+  fieldKey: string
+  prop: PluginConfigProperty
+  icon?: ReactNode
+}) {
+  const label = prop.title ?? fieldKey
+  const hoverText = buildFieldHoverText(prop)
+
+  return (
+    <Tooltip>
+      <TooltipTrigger className="inline-flex cursor-help items-center gap-1.5 text-left">
+        <Label className="pointer-events-none flex items-center gap-1.5">
+          {icon}
+          <span>{label}</span>
+        </Label>
+        <HelpCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      </TooltipTrigger>
+      <TooltipContent side="top" align="start" className="max-w-sm whitespace-normal leading-relaxed">
+        {hoverText}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 function CredentialFieldRow({
@@ -102,10 +162,11 @@ function CredentialFieldRow({
   return (
     <div className="space-y-1.5 rounded-md border p-3">
       <div className="flex items-center justify-between gap-2">
-        <Label className="flex items-center gap-1.5">
-          <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-          {prop.title ?? fieldKey}
-        </Label>
+        <FieldLabelWithHover
+          fieldKey={fieldKey}
+          prop={prop}
+          icon={<KeyRound className="h-3.5 w-3.5 text-muted-foreground" />}
+        />
         <span className="text-xs text-muted-foreground">
           {status.isSet
             ? status.updatedAt
@@ -157,7 +218,7 @@ function SchemaFieldInput({
     return (
       <div className="flex items-center justify-between gap-4 py-1">
         <div>
-          <Label>{label}</Label>
+          <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
           {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         </div>
         <input
@@ -174,7 +235,7 @@ function SchemaFieldInput({
     const strVal = typeof value === "string" ? value : (prop.enum[0] ?? "")
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <select
           value={strVal}
@@ -195,7 +256,7 @@ function SchemaFieldInput({
     const roleVal = typeof value === "string" ? value : "light"
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <select
           value={roleVal}
@@ -214,7 +275,7 @@ function SchemaFieldInput({
     const numVal = typeof value === "number" ? String(value) : ""
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <Input
           type="number"
@@ -236,11 +297,25 @@ function SchemaFieldInput({
     )
   }
 
+  if (prop.type === "array" && prop.format === "folder-list") {
+    return (
+      <div className="space-y-1.5">
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
+        {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
+        <FolderListFieldInput
+          dialogTitle={label}
+          value={value}
+          onChange={onChange}
+        />
+      </div>
+    )
+  }
+
   if (prop.type === "array") {
     const listText = Array.isArray(value) ? value.map(String).join(", ") : ""
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <Input
           value={listText}
@@ -268,7 +343,7 @@ function SchemaFieldInput({
     }
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <div className="flex gap-2">
           <Input value={strVal} onChange={(e) => onChange(e.target.value)} />
@@ -283,7 +358,7 @@ function SchemaFieldInput({
   if (prop.format === "prompt") {
     return (
       <div className="space-y-1">
-        <Label>{label}</Label>
+        <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
         <textarea
           rows={4}
@@ -297,7 +372,7 @@ function SchemaFieldInput({
 
   return (
     <div className="space-y-1">
-      <Label>{label}</Label>
+      <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
       {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
       <Input value={strVal} onChange={(e) => onChange(e.target.value)} />
     </div>
@@ -308,11 +383,13 @@ export function PluginDetailPanel({
   plugin,
   projectPath,
   onToggleEnabled,
+  onToggleProjectEnabled,
   onUninstall,
 }: {
   plugin: InstalledPluginSummary
   projectPath?: string
   onToggleEnabled: (enabled: boolean) => void
+  onToggleProjectEnabled?: (enabled: boolean) => void
   onUninstall: () => void
 }) {
   const { t } = useTranslation()
@@ -385,8 +462,11 @@ export function PluginDetailPanel({
   }
 
   const groups = plugin.configSchema ? orderedFields(plugin.configSchema, plugin.uiSchema) : []
+  const enabledHere = isPluginEnabledForProject(plugin, projectPath)
+  const disabledForProjectOnly = plugin.enabled && Boolean(projectPath) && !enabledHere
 
   return (
+    <TooltipProvider delay={200}>
     <div className="space-y-4 rounded-lg border p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -401,10 +481,22 @@ export function PluginDetailPanel({
             ID: {plugin.manifest.id} · Runtime: {plugin.manifest.runtime.kind}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {plugin.manifest.healthCheck && projectPath && (
             <Button size="sm" variant="outline" onClick={handleHealth}>
               {t("settings.sections.plugins.checkHealth")}
+            </Button>
+          )}
+          {projectPath && onToggleProjectEnabled && (
+            <Button
+              size="sm"
+              variant={disabledForProjectOnly ? "default" : "outline"}
+              disabled={!plugin.enabled}
+              onClick={() => onToggleProjectEnabled(!enabledHere)}
+            >
+              {enabledHere
+                ? t("settings.sections.plugins.disableProject")
+                : t("settings.sections.plugins.enableProject")}
             </Button>
           )}
           <Button
@@ -413,8 +505,8 @@ export function PluginDetailPanel({
             onClick={() => onToggleEnabled(!plugin.enabled)}
           >
             {plugin.enabled
-              ? t("settings.sections.plugins.disable")
-              : t("settings.sections.plugins.enable")}
+              ? (projectPath ? t("settings.sections.plugins.disableGlobal") : t("settings.sections.plugins.disable"))
+              : (projectPath ? t("settings.sections.plugins.enableGlobal") : t("settings.sections.plugins.enable"))}
           </Button>
           {plugin.bundled ? (
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
@@ -428,7 +520,22 @@ export function PluginDetailPanel({
         </div>
       </div>
 
+      {!plugin.enabled && (
+        <p className="rounded-md bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+          {t("settings.sections.plugins.disabledGlobalNote")}
+        </p>
+      )}
+      {disabledForProjectOnly && (
+        <p className="rounded-md bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+          {t("settings.sections.plugins.disabledProjectNote")}
+        </p>
+      )}
+
       {healthText && <p className="text-xs text-muted-foreground">{healthText}</p>}
+
+      <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        {t("settings.sections.plugins.storageNote")}
+      </p>
 
       {plugin.promptWarnings.map((warn) => (
         <p key={warn} className="text-xs text-amber-600 dark:text-amber-400">
@@ -438,20 +545,38 @@ export function PluginDetailPanel({
 
       {projectPath && (
         <div className="flex gap-1 rounded-md bg-muted p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setScope("project")}
-            className={`flex-1 rounded py-1 ${scope === "project" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-          >
-            {t("settings.sections.plugins.scopeProject")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setScope("global")}
-            className={`flex-1 rounded py-1 ${scope === "global" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-          >
-            {t("settings.sections.plugins.scopeGlobal")}
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setScope("project")}
+                  className={`flex-1 rounded py-1 ${scope === "project" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+                />
+              }
+            >
+              {t("settings.sections.plugins.scopeProject")}
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-xs whitespace-normal">
+              {t("settings.sections.plugins.scopeProjectHover")}
+            </TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setScope("global")}
+                  className={`flex-1 rounded py-1 ${scope === "global" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+                />
+              }
+            >
+              {t("settings.sections.plugins.scopeGlobal")}
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-xs whitespace-normal">
+              {t("settings.sections.plugins.scopeGlobalHover")}
+            </TooltipContent>
+          </Tooltip>
         </div>
       )}
 
@@ -526,10 +651,18 @@ export function PluginDetailPanel({
           {plugin.manifest.prompts.map((promptSpec) => (
             <div key={promptSpec.id} className="space-y-1">
               <div className="flex items-center justify-between">
-                <Label>
-                  {promptSpec.title}{" "}
-                  <span className="text-xs font-normal text-muted-foreground">({promptSpec.role})</span>
-                </Label>
+                <Tooltip>
+                  <TooltipTrigger className="inline-flex cursor-help items-center gap-1.5 text-left">
+                    <Label className="pointer-events-none">
+                      {promptSpec.title}{" "}
+                      <span className="text-xs font-normal text-muted-foreground">({promptSpec.role})</span>
+                    </Label>
+                    <HelpCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="start" className="max-w-sm whitespace-normal leading-relaxed">
+                    {t("settings.sections.plugins.promptHover", { role: promptSpec.role })}
+                  </TooltipContent>
+                </Tooltip>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -560,6 +693,53 @@ export function PluginDetailPanel({
         </div>
       )}
 
+      {plugin.manifest.managedFiles && plugin.manifest.managedFiles.length > 0 && (
+        <div className="space-y-3 border-t pt-3">
+          <h5 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("settings.sections.plugins.managedFilesHeading")}
+          </h5>
+          {!projectPath && plugin.manifest.managedFiles.some((f) => f.scope === "project") && (
+            <p className="text-xs text-muted-foreground">
+              {t("settings.sections.plugins.managedFilesProjectRequired")}
+            </p>
+          )}
+          {plugin.manifest.managedFiles.map((fileSpec) => {
+            const needsProject = fileSpec.scope === "project" && !projectPath
+            return (
+              <CommentedJsonFileEditor
+                key={fileSpec.id}
+                title={fileSpec.title}
+                filePathLabel={fileSpec.path}
+                description={fileSpec.description}
+                hoverHelp={
+                  fileSpec.help ??
+                  fileSpec.description ??
+                  `${fileSpec.title} (${fileSpec.path})`
+                }
+                disabled={needsProject}
+                loadFile={async () => {
+                  const snap = await readPluginManagedFile(
+                    plugin.manifest.id,
+                    fileSpec.id,
+                    projectPath,
+                  )
+                  return { text: snap.text, defaultText: snap.defaultText }
+                }}
+                saveFile={async (nextText) => {
+                  const res = await savePluginManagedFile({
+                    pluginId: plugin.manifest.id,
+                    fileId: fileSpec.id,
+                    projectPath,
+                    text: nextText,
+                  })
+                  return { text: res.text }
+                }}
+              />
+            )
+          })}
+        </div>
+      )}
+
       {error && <p className="text-xs text-destructive">{error}</p>}
 
       {(plugin.configSchema || plugin.manifest.prompts.length > 0) && (
@@ -573,6 +753,7 @@ export function PluginDetailPanel({
         </div>
       )}
     </div>
+    </TooltipProvider>
   )
 }
 
@@ -719,6 +900,18 @@ export function PluginsSection() {
                       .then(() => refresh())
                       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                   }}
+                  onToggleProjectEnabled={
+                    project?.path
+                      ? (enabled) => {
+                          setPluginEnabled(selected.manifest.id, enabled, {
+                            scope: "project",
+                            projectPath: project.path,
+                          })
+                            .then(() => refresh())
+                            .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                        }
+                      : undefined
+                  }
                   onUninstall={() => {
                     uninstallPlugin(selected.manifest.id)
                       .then(() => refresh())

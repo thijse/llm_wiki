@@ -2255,6 +2255,11 @@ function isRecord(value) {
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/**
+* TypeScript SDK for LLM Wiki Node plugins (`@llm-wiki/plugin-sdk`).
+* Each Node plugin bundles its own copy of this SDK so plugins never share runtime dependencies.
+* Pure text helpers run locally; shared state and wiki reads/writes go over JSON-RPC 2.0 to the host.
+*/
 function slugify(value) {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "") || "item";
 }
@@ -2436,6 +2441,32 @@ function startPluginWorker(definition) {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
 				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
 			},
+			files: {
+				read: async (id) => {
+					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
+					if (!isRecord(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.read reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						exists: res.exists === true,
+						text: res.text,
+						data: res.data
+					};
+				},
+				write: async (id, data) => {
+					const res = await peer.request("files.write", {
+						id,
+						data
+					}, { signal: cancelController.signal });
+					if (!isRecord(res) || typeof res.path !== "string" || typeof res.text !== "string") throw new Error(`Invalid files.write reply for "${id}"`);
+					return {
+						id: typeof res.id === "string" ? res.id : id,
+						path: res.path,
+						text: res.text,
+						data: res.data
+					};
+				}
+			},
 			state: {
 				read: async () => {
 					const res = await peer.request("state.read", {}, { signal: cancelController.signal });
@@ -2516,14 +2547,112 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 		sourceFolder
 	};
 }
-function requireConfiguredFolder(ctx, pluginDisplayName, folderKeys = [
-	"sourceFolder",
+function normalizeFolderEntries(raw) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Map();
+	const pushEntry = (rawPath, includeSubdirs) => {
+		const trimmed = rawPath.trim();
+		if (!trimmed) return;
+		const key = trimmed.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+		const existingIdx = seen.get(key);
+		if (existingIdx !== void 0) {
+			if (includeSubdirs && !out[existingIdx].includeSubdirs) out[existingIdx] = {
+				...out[existingIdx],
+				includeSubdirs: true
+			};
+			return;
+		}
+		seen.set(key, out.length);
+		out.push({
+			path: trimmed,
+			includeSubdirs
+		});
+	};
+	if (typeof raw === "string") {
+		pushEntry(raw, false);
+		return out;
+	}
+	if (!Array.isArray(raw)) return out;
+	for (const item of raw) if (typeof item === "string") pushEntry(item, false);
+	else if (isRecord(item) && typeof item.path === "string") pushEntry(item.path, item.includeSubdirs === true);
+	return out;
+}
+function readConfiguredFolders(ctx, folderKeys = [
+	"folders",
+	"reposFolders",
+	"sourceFolders",
+	"reposRoot",
 	"exportFolder",
-	"reposRoot"
+	"sourceFolder"
 ]) {
-	const { sourceFolder } = readCommonConnectorConfig(ctx, folderKeys);
-	if (!sourceFolder) throw new PluginConfigurationError(`Choose a folder in Settings, Activity, ${pluginDisplayName} first.`);
-	return sourceFolder;
+	const combined = [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const key of folderKeys) {
+		const entries = normalizeFolderEntries(ctx.config[key]);
+		for (const entry of entries) {
+			const normKey = entry.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+			const idx = seen.get(normKey);
+			if (idx !== void 0) {
+				if (entry.includeSubdirs && !combined[idx].includeSubdirs) combined[idx] = {
+					...combined[idx],
+					includeSubdirs: true
+				};
+			} else {
+				seen.set(normKey, combined.length);
+				combined.push(entry);
+			}
+		}
+	}
+	return combined;
+}
+function requireConfiguredFolders(ctx, pluginDisplayName, folderKeys = [
+	"folders",
+	"reposFolders",
+	"sourceFolders",
+	"reposRoot",
+	"exportFolder",
+	"sourceFolder"
+]) {
+	const folders = readConfiguredFolders(ctx, folderKeys);
+	if (folders.length === 0) throw new PluginConfigurationError(`Add at least one folder in Settings, Activity, ${pluginDisplayName} first.`);
+	return folders;
+}
+var DEFAULT_SKIP_DIRS = new Set([
+	"node_modules",
+	"target",
+	"dist",
+	"build",
+	"__pycache__"
+]);
+/**
+* Discovers directories matching `predicate` across a list of configured folders.
+* When `entry.includeSubdirs` is false, checks the folder itself and its immediate child folders.
+* When `entry.includeSubdirs` is true, walks nested subdirectories up to `maxDepth`.
+*/
+async function discoverFoldersMatching(folders, predicate, options) {
+	const maxDepth = Math.max(1, options?.maxDepth ?? 8);
+	const stopAtMatch = options?.stopAtMatch !== false;
+	const found = /* @__PURE__ */ new Map();
+	const record = (dirPath) => {
+		const key = path.resolve(dirPath).toLowerCase();
+		if (!found.has(key)) found.set(key, dirPath);
+	};
+	const walk = async (dir, depth, recursive) => {
+		if (await predicate(dir)) {
+			record(dir);
+			if (stopAtMatch) return;
+		}
+		if (!recursive && depth >= 1) return;
+		if (depth >= maxDepth) return;
+		const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+		for (const entry of entries) {
+			if (!entry.isDirectory()) continue;
+			if (entry.name.startsWith(".") || DEFAULT_SKIP_DIRS.has(entry.name)) continue;
+			await walk(path.join(dir, entry.name), depth + 1, recursive);
+		}
+	};
+	for (const folder of folders) await walk(folder.path, 0, folder.includeSubdirs);
+	return Array.from(found.values()).sort((a, b) => a.localeCompare(b));
 }
 function parseSourceSubmitCounts(submitRes) {
 	const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
@@ -2583,17 +2712,6 @@ async function isGitRepo(dir) {
 	const gitStat = await fs.stat(path.join(dir, ".git")).catch(() => null);
 	return Boolean(gitStat);
 }
-async function discoverRepos(root) {
-	if (await isGitRepo(root)) return [root];
-	const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
-	const out = [];
-	for (const entry of entries) {
-		if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-		const sub = path.join(root, entry.name);
-		if (await isGitRepo(sub)) out.push(sub);
-	}
-	return out.sort();
-}
 async function runGit(repoDir, args) {
 	const { stdout } = await execFileAsync("git", [
 		"-C",
@@ -2606,10 +2724,18 @@ async function runGit(repoDir, args) {
 	return stdout;
 }
 async function syncGitRepos(ctx) {
-	const reposRoot = requireConfiguredFolder(ctx, "Git Repositories Connector", ["reposRoot", "sourceFolder"]);
-	const common = readCommonConnectorConfig(ctx, ["reposRoot", "sourceFolder"]);
+	const folders = requireConfiguredFolders(ctx, "Git Repositories Connector", [
+		"reposFolders",
+		"reposRoot",
+		"sourceFolder"
+	]);
+	const common = readCommonConnectorConfig(ctx, [
+		"reposFolders",
+		"reposRoot",
+		"sourceFolder"
+	]);
 	const authorFilter = typeof ctx.config.authorFilter === "string" ? ctx.config.authorFilter.trim() : "";
-	const repos = await discoverRepos(reposRoot);
+	const repos = await discoverFoldersMatching(folders, isGitRepo);
 	if (ctx.dryRun) return {
 		summary: `Preview: discovered ${repos.length} Git repositor${repos.length === 1 ? "y" : "ies"}`,
 		stats: { repositories: repos.length }

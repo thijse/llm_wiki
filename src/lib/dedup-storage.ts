@@ -11,10 +11,27 @@
  * lexical-graph.json (when added) — same `.llm-wiki/` directory,
  * same JSON-on-disk pattern.
  */
-import { readFile, writeFile, fileExists } from "@/commands/fs"
+import { createDirectory, readFile, writeFile, fileExists } from "@/commands/fs"
+import {
+  ensureCommentHeaderOnRawJson,
+  parseCommentedJson,
+  stringifyCommentedJson,
+} from "@/lib/commented-json"
 import { normalizePath } from "@/lib/path-utils"
 
 const FILE_NAME = ".llm-wiki/dedup-not-duplicates.json"
+
+export const DEDUP_WHITELIST_FILE_HEADER: readonly string[] = [
+  "Duplicate Scan Ignore List (.llm-wiki/dedup-not-duplicates.json)",
+  "Lists groups of wiki page slugs that you marked as distinct pages (not duplicates).",
+  "Comments (// or /* ... */) and trailing commas are allowed and preserved.",
+  "",
+  "Format: an array of string arrays, for example:",
+  "  [",
+  "    [\"project-alpha-2025\", \"project-alpha-2026\"]",
+  "  ]",
+  "Leave as [] (default) when no page pairs are excluded.",
+]
 
 export async function loadNotDuplicates(projectPath: string): Promise<string[][]> {
   const pp = normalizePath(projectPath)
@@ -26,7 +43,7 @@ export async function loadNotDuplicates(projectPath: string): Promise<string[][]
   }
   try {
     const content = await readFile(filePath)
-    const parsed = JSON.parse(content)
+    const parsed = parseCommentedJson<unknown>(content)
     if (!Array.isArray(parsed)) return []
     return parsed.filter(
       (g): g is string[] =>
@@ -42,7 +59,70 @@ export async function saveNotDuplicates(
   list: string[][],
 ): Promise<void> {
   const pp = normalizePath(projectPath)
-  await writeFile(`${pp}/${FILE_NAME}`, JSON.stringify(list, null, 2))
+  const filePath = `${pp}/${FILE_NAME}`
+  const existingText = await readFile(filePath).catch(() => null)
+  await createDirectory(`${pp}/.llm-wiki`)
+  await writeFile(
+    filePath,
+    stringifyCommentedJson(list, {
+      defaultHeader: DEDUP_WHITELIST_FILE_HEADER,
+      existingText,
+    }),
+  )
+}
+
+export async function readNotDuplicatesFileText(projectPath: string): Promise<string> {
+  const filePath = `${normalizePath(projectPath)}/${FILE_NAME}`
+  const existing = await readFile(filePath).catch(() => null)
+  if (existing !== null) {
+    try {
+      return ensureCommentHeaderOnRawJson(existing, DEDUP_WHITELIST_FILE_HEADER).formattedText
+    } catch {
+      return existing
+    }
+  }
+  return stringifyCommentedJson([], {
+    defaultHeader: DEDUP_WHITELIST_FILE_HEADER,
+  })
+}
+
+export async function saveNotDuplicatesFileText(
+  projectPath: string,
+  rawText: string,
+): Promise<{ groups: string[][]; text: string }> {
+  const { parsed, formattedText } = ensureCommentHeaderOnRawJson(
+    rawText,
+    DEDUP_WHITELIST_FILE_HEADER,
+  )
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      "Not-duplicates file must be a JSON array of string arrays, such as [[\"page-a\", \"page-b\"]].",
+    )
+  }
+  const rawOuter: readonly unknown[] = parsed
+  const groups: string[][] = []
+  for (const entry of rawOuter) {
+    if (!Array.isArray(entry)) {
+      throw new Error(
+        "Not-duplicates file must be a JSON array of string arrays, such as [[\"page-a\", \"page-b\"]].",
+      )
+    }
+    const rawInner: readonly unknown[] = entry
+    const slugs: string[] = []
+    for (const s of rawInner) {
+      if (typeof s !== "string" || s.trim() === "") {
+        throw new Error(
+          "Not-duplicates file must be a JSON array of string arrays, such as [[\"page-a\", \"page-b\"]].",
+        )
+      }
+      slugs.push(s)
+    }
+    groups.push(slugs)
+  }
+  const pp = normalizePath(projectPath)
+  await createDirectory(`${pp}/.llm-wiki`)
+  await writeFile(`${pp}/${FILE_NAME}`, formattedText)
+  return { groups, text: formattedText }
 }
 
 /**

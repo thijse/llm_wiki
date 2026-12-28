@@ -105,6 +105,8 @@ export interface AutomationSubscriber {
   /** Author string written by this subscriber, e.g. `"librarian:list-builder"` or `"plugin:semantic-linker"`. */
   authorId: string
   enabled: boolean
+  /** Optional per-project enablement check (for example project-scoped plugin disablement). */
+  isEnabledForProject?: (projectPath: string) => boolean
   subscriptions: PluginSubscriptionSpec[]
   interval?: IntervalTriggerSpec
   calendar?: CalendarTriggerSpec
@@ -307,7 +309,7 @@ export class AutomationEngine {
     if (!held || held.events.length === 0) return
 
     const subscriber = this.subscribers.get(targetId)
-    if (!subscriber?.enabled) return
+    if (!subscriber?.enabled || (subscriber.isEnabledForProject && !subscriber.isEnabledForProject(normProject))) return
 
     // Catch up ONCE per matching subscription with all coalesced events!
     for (const spec of subscriber.subscriptions) {
@@ -361,6 +363,7 @@ export class AutomationEngine {
 
     for (const subscriber of this.subscribers.values()) {
       if (!subscriber.enabled) continue
+      if (subscriber.isEnabledForProject && !subscriber.isEnabledForProject(normProject)) continue
 
       if (this.isPaused(subscriber.targetId, normProject)) {
         const anySubMatches = subscriber.subscriptions.some((s) =>
@@ -519,7 +522,13 @@ export class AutomationEngine {
     bucket: BucketState,
     trigger: string,
   ): Promise<void> {
-    if (!subscriber.enabled || this.isPaused(subscriber.targetId, projectPath)) return
+    if (
+      !subscriber.enabled ||
+      (subscriber.isEnabledForProject && !subscriber.isEnabledForProject(projectPath)) ||
+      this.isPaused(subscriber.targetId, projectPath)
+    ) {
+      return
+    }
     if (bucket.events.length === 0) return
 
     const batchEvents = [...bucket.events]
@@ -687,6 +696,9 @@ export class AutomationEngine {
     }
 
     for (const projectPath of this.activeProjects) {
+      if (subscriber.isEnabledForProject && !subscriber.isEnabledForProject(projectPath)) {
+        continue
+      }
       const state = this.stateStore.get(subscriber.targetId, projectPath)
 
       if (intervalPair) {

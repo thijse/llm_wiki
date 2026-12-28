@@ -110,8 +110,11 @@ export function registerPluginService(
   peer.handle("plugins.setEnabled", async (params) => {
     const reg = await getRegistry()
     const pluginId = stringParam(params, "pluginId")
-    const enabled = isRecord(params) && params.enabled === true
-    const updated = await reg.setEnabled(pluginId, enabled)
+    const p = isRecord(params) ? params : {}
+    const enabled = p.enabled === true
+    const scope: "global" | "project" = p.scope === "project" ? "project" : "global"
+    const projectPath = typeof p.projectPath === "string" ? p.projectPath : undefined
+    const updated = await reg.setEnabled(pluginId, enabled, { scope, projectPath })
     await notifyChanged(reg.list())
     return updated
   })
@@ -194,6 +197,32 @@ export function registerPluginService(
     const panelId = isRecord(params) && typeof params.panelId === "string" ? params.panelId : undefined
     const srcDoc = await reg.readPanelSrcDoc(pluginId, panelId)
     return { srcDoc }
+  })
+
+  peer.handle("plugins.readManagedFile", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const fileId = stringParam(params, "fileId")
+    const projectPath = isRecord(params) && typeof params.projectPath === "string"
+      ? params.projectPath
+      : undefined
+    return reg.readManagedFile(pluginId, fileId, projectPath)
+  })
+
+  peer.handle("plugins.saveManagedFile", async (params) => {
+    const reg = await getRegistry()
+    const pluginId = stringParam(params, "pluginId")
+    const fileId = stringParam(params, "fileId")
+    const p = isRecord(params) ? params : {}
+    const projectPath = typeof p.projectPath === "string" ? p.projectPath : undefined
+    const text = typeof p.text === "string" ? p.text : undefined
+    return reg.writeManagedFile({
+      pluginId,
+      fileId,
+      projectPath,
+      text,
+      data: p.data,
+    })
   })
 
   return automation

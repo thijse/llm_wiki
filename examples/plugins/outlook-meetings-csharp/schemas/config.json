@@ -4,13 +4,15 @@
     "skipSubjectPatterns": {
       "type": "string",
       "title": "Skip subject patterns",
-      "description": "Comma-separated words or prefixes in calendar subjects to ignore.",
+      "description": "Comma-separated words or prefixes in calendar titles to ignore.",
+      "help": "Calendar events whose title contains any of these comma-separated phrases are skipped. By default ('Canceled:, Out of Office, Focus Time'), canceled meetings and personal calendar blocks stay out of your wiki. Clear or edit this list to change what gets skipped.",
       "default": "Canceled:, Out of Office, Focus Time"
     },
     "includeDeclined": {
       "type": "boolean",
       "title": "Include declined meetings",
       "description": "Import meetings even when your calendar response is Declined.",
+      "help": "By default (off), meetings you declined in Outlook are skipped so your wiki only reflects meetings you organized, accepted, or tentatively accepted. Turn this on if you also want declined invitations recorded in raw/sources/meetings/.",
       "default": false
     }
   }

@@ -1,8 +1,39 @@
 import { createDirectory, fileExists, readFile, writeFile, writeFileAtomic } from "@/commands/fs"
 import { withWriteAuthor, type WriteAuthor } from "@/commands/write-context"
+import {
+  ensureCommentHeaderOnRawJson,
+  parseCommentedJson,
+  stringifyCommentedJson,
+} from "@/lib/commented-json"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { normalizePath } from "@/lib/path-utils"
 import { isRecord } from "@/rpc/params"
+
+export const PEOPLE_RULES_FILE_HEADER: readonly string[] = [
+  "People Name and Directory Rules (.llm-wiki/people-rules.json)",
+  "Stores nickname links, context-specific name matches, and words that are not people.",
+  "Comments (// or /* ... */) and trailing commas are allowed and kept when rules are updated.",
+  "",
+  "Each object in \"rules\" uses:",
+  "  \"kind\": \"alias\" (always link mention to targetSlug), \"contextual\" (link when topics or collaborators match), or \"ignore\" (never treat mention as a person).",
+  "  \"mention\": Name or word as written in notes, chats, or emails (for example \"Bob\" or \"Sprint\").",
+  "  \"targetSlug\": Person file name without .md in wiki/people/ (for example \"robert-martin\").",
+  "  \"targetRelNoExt\": Relative wiki path without .md (for example \"people/robert-martin\").",
+  "  \"scopePage\": Optional single wiki page path when a rule applies only on one page.",
+  "  \"source\": \"user\" (your manual edits always override automatic rules), \"ai\", or \"deterministic\".",
+]
+
+export const PEOPLE_CONFIG_FILE_HEADER: readonly string[] = [
+  "People Name Resolver Settings (.llm-wiki/people-resolver-config.json)",
+  "Controls when missing wiki/people pages are created and lists project words that are not people.",
+  "Comments (// or /* ... */) and trailing commas are allowed and kept when settings are saved.",
+  "",
+  "Fields:",
+  "  \"autoCreateMode\": \"grounded\" (default: auto-create when backed by email or source frontmatter), \"all-recurring\", or \"propose-only\".",
+  "  \"minMentionsForNewPerson\": Minimum pages or sources mentioning a name before proposing or creating a page (1 to 20, default: 2).",
+  "  \"aiConfidenceThreshold\": Minimum AI confidence score (50 to 99, default: 75) to link an ambiguous short name automatically.",
+  "  \"extraStopWords\": Lowercase project words, team names, or acronyms that should never be treated as people (default: []).",
+]
 
 export const PEOPLE_ALIAS_START = "<!-- people-name-resolver:aliases:start -->"
 export const PEOPLE_ALIAS_END = "<!-- people-name-resolver:aliases:end -->"
@@ -329,9 +360,9 @@ function configFilePath(projectPath: string): string {
 export async function loadPeopleResolverConfig(projectPath: string): Promise<PeopleResolverConfig> {
   try {
     const text = await readFile(configFilePath(projectPath))
-    return normalizePeopleResolverConfig(JSON.parse(text))
+    return normalizePeopleResolverConfig(parseCommentedJson<unknown>(text))
   } catch {
-    return { ...DEFAULT_PEOPLE_RESOLVER_CONFIG }
+    return { ...DEFAULT_PEOPLE_RESOLVER_CONFIG, extraStopWords: [] }
   }
 }
 
@@ -340,50 +371,101 @@ export async function savePeopleResolverConfig(
   config: Partial<PeopleResolverConfig>,
 ): Promise<PeopleResolverConfig> {
   const pp = normalizePath(projectPath)
+  const path = configFilePath(pp)
+  const existingText = await readFile(path).catch(() => null)
   const current = await loadPeopleResolverConfig(pp)
   const merged = normalizePeopleResolverConfig({ ...current, ...config })
   await createDirectory(`${pp}/.llm-wiki`)
-  await writeFileAtomic(configFilePath(pp), `${JSON.stringify(merged, null, 2)}\n`)
+  await writeFileAtomic(
+    path,
+    stringifyCommentedJson(merged, {
+      defaultHeader: PEOPLE_CONFIG_FILE_HEADER,
+      existingText,
+    }),
+  )
   return merged
+}
+
+export function parsePeopleRulesPayload(raw: unknown, strict = false): PersonMappingRule[] {
+  if (strict && !(Array.isArray(raw) || (isRecord(raw) && Array.isArray(raw.rules)))) {
+    throw new Error('People rules file must be a JSON object with a "rules" array.')
+  }
+  const arr: readonly unknown[] = isRecord(raw) && Array.isArray(raw.rules)
+    ? raw.rules
+    : Array.isArray(raw)
+      ? raw
+      : []
+  const out: PersonMappingRule[] = []
+  for (let idx = 0; idx < arr.length; idx += 1) {
+    const item: unknown = arr[idx]
+    if (!isRecord(item)) {
+      if (strict) throw new Error(`Rule at index ${idx} must be an object.`)
+      continue
+    }
+    if (typeof item.mention !== "string" || !item.mention.trim()) {
+      if (strict) throw new Error(`Rule at index ${idx} requires a non-empty "mention" string.`)
+      continue
+    }
+    if (
+      strict &&
+      item.kind !== undefined &&
+      item.kind !== "alias" &&
+      item.kind !== "contextual" &&
+      item.kind !== "ignore"
+    ) {
+      const kindText = typeof item.kind === "string" ? item.kind : JSON.stringify(item.kind)
+      throw new Error(
+        `Rule "${item.mention}" has invalid kind "${kindText}" (expected "alias", "contextual", or "ignore").`,
+      )
+    }
+    const kind = item.kind === "contextual" || item.kind === "ignore" ? item.kind : "alias"
+    const source = item.source === "ai" || item.source === "user" ? item.source : "deterministic"
+    const rawSlug = typeof item.targetSlug === "string" && item.targetSlug.trim()
+      ? item.targetSlug.trim().replace(/\.md$/i, "").replace(/^wiki\//i, "").replace(/^people\//i, "")
+      : undefined
+    const rawRel = typeof item.targetRelNoExt === "string" && item.targetRelNoExt.trim()
+      ? item.targetRelNoExt.trim().replace(/\.md$/i, "").replace(/^wiki\//i, "")
+      : undefined
+    const targetSlug = rawSlug ?? (rawRel ? rawRel.split("/").pop() : undefined)
+    const targetRelNoExt = rawRel ?? (targetSlug ? `people/${targetSlug}` : undefined)
+    if (strict && kind !== "ignore" && !targetSlug) {
+      throw new Error(
+        `Rule "${item.mention}" (${kind}) requires "targetSlug" (for example "robert-martin").`,
+      )
+    }
+    const rule: PersonMappingRule = {
+      id: typeof item.id === "string" && item.id
+        ? item.id
+        : ruleIdFor({
+            kind,
+            mention: item.mention,
+            scopePage: typeof item.scopePage === "string" ? item.scopePage : undefined,
+          }),
+      kind,
+      mention: item.mention.trim(),
+      targetSlug,
+      targetRelNoExt,
+      scopePage: typeof item.scopePage === "string" && item.scopePage ? item.scopePage : undefined,
+      requiredTopics: Array.isArray(item.requiredTopics)
+        ? item.requiredTopics.filter((x): x is string => typeof x === "string")
+        : undefined,
+      requiredCollaborators: Array.isArray(item.requiredCollaborators)
+        ? item.requiredCollaborators.filter((x): x is string => typeof x === "string")
+        : undefined,
+      source,
+      confidence: typeof item.confidence === "number" ? item.confidence : undefined,
+      reason: typeof item.reason === "string" ? item.reason : undefined,
+      updatedAt: typeof item.updatedAt === "number" ? item.updatedAt : 0,
+    }
+    out.push(rule)
+  }
+  return out
 }
 
 export async function loadPeopleRules(projectPath: string): Promise<PersonMappingRule[]> {
   try {
-    const raw = JSON.parse(await readFile(rulesFilePath(projectPath))) as unknown
-    const arr = isRecord(raw) && Array.isArray(raw.rules) ? raw.rules : Array.isArray(raw) ? raw : []
-    const out: PersonMappingRule[] = []
-    for (const item of arr) {
-      if (!isRecord(item) || typeof item.mention !== "string" || !item.mention.trim()) continue
-      const kind = item.kind === "contextual" || item.kind === "ignore" ? item.kind : "alias"
-      const source = item.source === "ai" || item.source === "user" ? item.source : "deterministic"
-      const rule: PersonMappingRule = {
-        id: typeof item.id === "string" && item.id
-          ? item.id
-          : ruleIdFor({
-              kind,
-              mention: item.mention,
-              scopePage: typeof item.scopePage === "string" ? item.scopePage : undefined,
-            }),
-        kind,
-        mention: item.mention.trim(),
-        targetSlug: typeof item.targetSlug === "string" && item.targetSlug ? item.targetSlug : undefined,
-        targetRelNoExt:
-          typeof item.targetRelNoExt === "string" && item.targetRelNoExt ? item.targetRelNoExt : undefined,
-        scopePage: typeof item.scopePage === "string" && item.scopePage ? item.scopePage : undefined,
-        requiredTopics: Array.isArray(item.requiredTopics)
-          ? item.requiredTopics.filter((x): x is string => typeof x === "string")
-          : undefined,
-        requiredCollaborators: Array.isArray(item.requiredCollaborators)
-          ? item.requiredCollaborators.filter((x): x is string => typeof x === "string")
-          : undefined,
-        source,
-        confidence: typeof item.confidence === "number" ? item.confidence : undefined,
-        reason: typeof item.reason === "string" ? item.reason : undefined,
-        updatedAt: typeof item.updatedAt === "number" ? item.updatedAt : 0,
-      }
-      out.push(rule)
-    }
-    return out
+    const raw = parseCommentedJson<unknown>(await readFile(rulesFilePath(projectPath)))
+    return parsePeopleRulesPayload(raw, false)
   } catch {
     return []
   }
@@ -394,6 +476,8 @@ export async function savePeopleRules(
   rules: readonly PersonMappingRule[],
 ): Promise<PersonMappingRule[]> {
   const pp = normalizePath(projectPath)
+  const path = rulesFilePath(pp)
+  const existingText = await readFile(path).catch(() => null)
   const byId = new Map<string, PersonMappingRule>()
   for (const r of rules) {
     const id = ruleIdFor(r)
@@ -407,8 +491,78 @@ export async function savePeopleRules(
   )
   await createDirectory(`${pp}/.llm-wiki`)
   const payload: PeopleRulebookFile = { version: 1, rules: sorted }
-  await writeFileAtomic(rulesFilePath(pp), `${JSON.stringify(payload, null, 2)}\n`)
+  await writeFileAtomic(
+    path,
+    stringifyCommentedJson(payload, {
+      defaultHeader: PEOPLE_RULES_FILE_HEADER,
+      existingText,
+    }),
+  )
   return sorted
+}
+
+export async function readPeopleRulesFileText(projectPath: string): Promise<string> {
+  const path = rulesFilePath(projectPath)
+  const existing = await readFile(path).catch(() => null)
+  if (existing !== null) {
+    try {
+      return ensureCommentHeaderOnRawJson(existing, PEOPLE_RULES_FILE_HEADER).formattedText
+    } catch {
+      return existing
+    }
+  }
+  const emptyPayload: PeopleRulebookFile = { version: 1, rules: [] }
+  return stringifyCommentedJson(emptyPayload, {
+    defaultHeader: PEOPLE_RULES_FILE_HEADER,
+  })
+}
+
+export async function savePeopleRulesFileText(
+  projectPath: string,
+  rawText: string,
+): Promise<{ rules: PersonMappingRule[]; text: string }> {
+  const { parsed, formattedText } = ensureCommentHeaderOnRawJson(
+    rawText,
+    PEOPLE_RULES_FILE_HEADER,
+  )
+  const rules = parsePeopleRulesPayload(parsed, true)
+  const pp = normalizePath(projectPath)
+  await createDirectory(`${pp}/.llm-wiki`)
+  await writeFileAtomic(rulesFilePath(pp), formattedText)
+  return { rules, text: formattedText }
+}
+
+export async function readPeopleResolverConfigFileText(projectPath: string): Promise<string> {
+  const path = configFilePath(projectPath)
+  const existing = await readFile(path).catch(() => null)
+  if (existing !== null) {
+    try {
+      return ensureCommentHeaderOnRawJson(existing, PEOPLE_CONFIG_FILE_HEADER).formattedText
+    } catch {
+      return existing
+    }
+  }
+  return stringifyCommentedJson(DEFAULT_PEOPLE_RESOLVER_CONFIG, {
+    defaultHeader: PEOPLE_CONFIG_FILE_HEADER,
+  })
+}
+
+export async function savePeopleResolverConfigFileText(
+  projectPath: string,
+  rawText: string,
+): Promise<{ config: PeopleResolverConfig; text: string }> {
+  const { parsed, formattedText } = ensureCommentHeaderOnRawJson(
+    rawText,
+    PEOPLE_CONFIG_FILE_HEADER,
+  )
+  if (!isRecord(parsed)) {
+    throw new Error("People resolver settings file must contain a JSON object {...}.")
+  }
+  const config = normalizePeopleResolverConfig(parsed)
+  const pp = normalizePath(projectPath)
+  await createDirectory(`${pp}/.llm-wiki`)
+  await writeFileAtomic(configFilePath(pp), formattedText)
+  return { config, text: formattedText }
 }
 
 export function upsertOwnedAliasesBlock(content: string, aliases: readonly string[]): string {

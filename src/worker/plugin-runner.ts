@@ -343,10 +343,11 @@ export class PluginRunner {
     paths: readonly string[],
   ): Promise<EvaluationDecision> {
     await this.registry.ensureLoaded()
-    const summary = this.registry.get(pluginId)
-    if (!summary || !summary.enabled) return { action: "ignore" }
-
     const normProject = normalizePath(projectPath)
+    const summary = this.registry.get(pluginId)
+    if (!summary || !this.registry.isEnabledForProject(pluginId, normProject)) {
+      return { action: "ignore" }
+    }
     const state = await this.registry.readState(pluginId, normProject)
     const spec = resolveSpawnSpec(summary)
     const evalId = `eval_${pluginId}_${Date.now()}`
@@ -422,9 +423,11 @@ export class PluginRunner {
     await this.registry.ensureLoaded()
     const summary = this.registry.get(options.pluginId)
     if (!summary) throw new Error(`Plugin "${options.pluginId}" is not installed`)
-    if (!summary.enabled) throw new Error(`Plugin "${summary.manifest.name}" is disabled`)
-
     const projectPath = normalizePath(options.projectPath)
+    if (!summary.enabled) throw new Error(`Plugin "${summary.manifest.name}" is disabled`)
+    if (!this.registry.isEnabledForProject(options.pluginId, projectPath)) {
+      throw new Error(`Plugin "${summary.manifest.name}" is disabled for this project`)
+    }
     const commandId = options.command ?? summary.manifest.commands[0]?.id ?? "run"
     const cmdSpec = summary.manifest.commands.find((c) => c.id === commandId)
     if (!cmdSpec) {
@@ -792,6 +795,32 @@ export class PluginRunner {
             projectPath,
             pathOrId: stringParam(params, "path"),
             importerId: summary.manifest.id,
+          })
+        })
+
+        peer.handle("files.read", async (params) => {
+          requireCapability(summary.manifest, "files.read", "state.read")
+          const fileId = stringParam(params, "id")
+          return this.registry.readManagedFile(summary.manifest.id, fileId, projectPath)
+        })
+
+        peer.handle("files.write", async (params) => {
+          requireCapability(summary.manifest, "files.write", "state.write", "state.checkpoint")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const fileId = stringParam(params, "id")
+          const p = isRecord(params) ? params : {}
+          if (dryRun) {
+            const cur = await this.registry.readManagedFile(summary.manifest.id, fileId, projectPath)
+            return { id: cur.id, path: cur.path, text: cur.text, data: p.data ?? cur.data, dryRun: true }
+          }
+          return this.registry.writeManagedFile({
+            pluginId: summary.manifest.id,
+            fileId,
+            projectPath,
+            text: typeof p.text === "string" ? p.text : undefined,
+            data: p.data,
           })
         })
 

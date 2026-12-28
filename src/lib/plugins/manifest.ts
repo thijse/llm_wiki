@@ -6,10 +6,16 @@ export type PluginFieldType = "string" | "number" | "integer" | "boolean" | "arr
 export type PluginFieldFormat =
   | "secret"
   | "path"
+  | "folder-list"
   | "prompt"
   | "project"
   | "schedule"
   | "model-role"
+
+export interface PluginFolderListEntry {
+  path: string
+  includeSubdirs: boolean
+}
 
 export interface PluginRuntimeSpec {
   kind: PluginRuntimeKind
@@ -45,6 +51,8 @@ export interface PluginConfigProperty {
   type: PluginFieldType
   title?: string
   description?: string
+  /** Detailed plain-English explanation shown on hover, including default behavior. */
+  help?: string
   default?: unknown
   enum?: string[]
   minimum?: number
@@ -105,6 +113,24 @@ export interface PluginPanelSpec {
   entry: string
 }
 
+export type PluginManagedFileScope = "project" | "plugin"
+
+export interface PluginManagedFileSpec {
+  id: string
+  title: string
+  /**
+   * Safe relative `.json` path:
+   * - `scope: "project"` (default): inside `.llm-wiki/` of the active wiki project (for example `".llm-wiki/people-rules.json"`).
+   * - `scope: "plugin"`: inside the plugin's own app-data folder (`plugins/files/<plugin-id>/`).
+   */
+  path: string
+  scope: PluginManagedFileScope
+  description?: string
+  help?: string
+  defaultHeader: string[]
+  defaultContent: unknown
+}
+
 export type PluginSettingsPresetId =
   | "connector-common"
   | "cursor-window"
@@ -136,12 +162,15 @@ export interface PluginManifest {
   prompts: PluginPromptSpec[]
   subscriptions?: PluginSubscriptionSpec[]
   panels?: PluginPanelSpec[]
+  managedFiles?: PluginManagedFileSpec[]
   schemaAddendum?: string
 }
 
 export interface InstalledPluginSummary {
   manifest: PluginManifest
   enabled: boolean
+  /** Normalized project paths where this plugin is disabled for that project only. */
+  disabledProjects?: string[]
   bundled?: boolean
   installedAt: string
   packageDir: string
@@ -151,6 +180,20 @@ export interface InstalledPluginSummary {
   promptWarnings: string[]
 }
 
+export function isPluginEnabledForProject(
+  plugin: Pick<InstalledPluginSummary, "enabled" | "disabledProjects">,
+  projectPath?: string,
+): boolean {
+  if (!plugin.enabled) return false
+  if (!projectPath || !plugin.disabledProjects || plugin.disabledProjects.length === 0) {
+    return true
+  }
+  const target = projectPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+  return !plugin.disabledProjects.some(
+    (p) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === target,
+  )
+}
+
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const ALLOWED_KINDS: readonly PluginKind[] = ["librarian", "importer", "tool"]
 const ALLOWED_RUNTIMES: readonly PluginRuntimeKind[] = ["node", "process", "python", "uv"]
@@ -158,6 +201,7 @@ const ALLOWED_FIELD_TYPES: readonly PluginFieldType[] = ["string", "number", "in
 const ALLOWED_FORMATS: readonly PluginFieldFormat[] = [
   "secret",
   "path",
+  "folder-list",
   "prompt",
   "project",
   "schedule",
@@ -184,6 +228,7 @@ const PRESET_DEFINITIONS: Record<
         format: "path",
         title: "Source folder",
         description: "Local folder to read files from.",
+        help: "Pick the folder on your computer that holds the files you want to import. If you leave this empty, the connector cannot scan any files and will ask you to choose a folder first. Imported copies are saved into your wiki's raw/sources folder.",
         default: "",
       },
     },
@@ -195,6 +240,7 @@ const PRESET_DEFINITIONS: Record<
         type: "integer",
         title: "Initial lookback (days)",
         description: "How many days back to read on the first run when no checkpoint exists yet.",
+        help: "Sets how far back in time the connector looks the very first time it runs (default: 30 days). After the first run, the plugin saves its last sync date in the app's plugin state folder and only reads newer items.",
         default: 30,
         minimum: 1,
         maximum: 3650,
@@ -208,6 +254,7 @@ const PRESET_DEFINITIONS: Record<
         type: "boolean",
         title: "Filter items with AI",
         description: "Use a configured language model to skip noise items before importing.",
+        help: "When turned on, the plugin asks a fast AI model to skip automated alerts or unimportant chatter before saving them into your wiki. By default this is off, so every item matching your folder and word filters is imported.",
         default: false,
       },
       modelRole: {
@@ -215,6 +262,7 @@ const PRESET_DEFINITIONS: Record<
         format: "model-role",
         title: "AI model role",
         description: "Which model tier to use when AI filtering is turned on.",
+        help: "Chooses which configured AI model tier runs the filter. Light is fast and cheap for high volume (default). Heavy is slower and better for tricky decisions. Vision is for reading images.",
         default: "light",
       },
     },
@@ -226,6 +274,7 @@ const PRESET_DEFINITIONS: Record<
         type: "boolean",
         title: "Confirm bulk deletions",
         description: "Allow removing sources when more than 10% of previously imported items disappear at once.",
+        help: "Safety guard for folder syncs. By default (off), if more than 10% of previously imported files vanish at once (for example because a drive was unplugged), the app holds back the deletions instead of removing them. Turn this on only when you intentionally deleted a large batch of files.",
         default: false,
       },
     },
@@ -237,6 +286,7 @@ const PRESET_DEFINITIONS: Record<
         type: "string",
         title: "Data classification",
         description: "Sensitivity label attached to imported sources for model routing rules.",
+        help: "Labels how sensitive these imported files are (public, internal, or restricted). Default is internal. Sources marked restricted can only be sent to local models (such as Ollama) or providers you explicitly allow in your project's data policy.",
         default: "internal",
         enum: ["public", "internal", "restricted"],
       },
@@ -592,6 +642,94 @@ function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
   })
 }
 
+const PROTECTED_PROJECT_DOTFILES = new Set([
+  ".llm-wiki/project.json",
+  ".llm-wiki/api-token.json",
+  ".llm-wiki/ingest-queue.json",
+  ".llm-wiki/file-change-queue.json",
+  ".llm-wiki/file-snapshot.json",
+  ".llm-wiki/runs.json",
+])
+
+export function assertSafeManagedFilePath(
+  relPath: string,
+  scope: PluginManagedFileScope,
+  label: string,
+): string {
+  const normalized = relPath.replace(/\\/g, "/").trim()
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized) ||
+    normalized.split("/").some((part) => part === ".." || part === "") ||
+    !normalized.toLowerCase().endsWith(".json")
+  ) {
+    throw new Error(`Invalid ${label} "${relPath}": must be a safe relative .json file path`)
+  }
+  if (scope === "project") {
+    if (!normalized.startsWith(".llm-wiki/")) {
+      throw new Error(
+        `Invalid ${label} "${relPath}": project-scoped managed files must live inside .llm-wiki/`,
+      )
+    }
+    if (PROTECTED_PROJECT_DOTFILES.has(normalized.toLowerCase())) {
+      throw new Error(`Invalid ${label} "${relPath}": core project file cannot be claimed as a plugin managed file`)
+    }
+  } else if (normalized.split("/").some((part) => part.startsWith("."))) {
+    throw new Error(`Invalid ${label} "${relPath}": plugin-scoped managed files may not use hidden path segments`)
+  }
+  return normalized
+}
+
+function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('Manifest "managedFiles" must be an array')
+  const seenIds = new Set<string>()
+  return raw.map((item, idx) => {
+    if (!isRecord(item)) throw new Error(`managedFiles[${idx}] must be an object`)
+    const id = requireString(item, "id", `managedFiles[${idx}]`)
+    if (!PLUGIN_ID_RE.test(id)) {
+      throw new Error(`Invalid managedFiles id "${id}"`)
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate managedFiles id "${id}"`)
+    }
+    seenIds.add(id)
+    const title = requireString(item, "title", `managedFiles[${idx}]`)
+    const scope: PluginManagedFileScope = item.scope === "plugin" ? "plugin" : "project"
+    const filePath = assertSafeManagedFilePath(
+      requireString(item, "path", `managedFiles[${idx}]`),
+      scope,
+      `managedFiles[${idx}].path`,
+    )
+    const description = typeof item.description === "string" ? item.description.trim() : undefined
+    const help = typeof item.help === "string" ? item.help.trim() : undefined
+    const rawHeader = Array.isArray(item.defaultHeader)
+      ? item.defaultHeader.filter((x): x is string => typeof x === "string")
+      : typeof item.defaultHeader === "string"
+        ? item.defaultHeader.split(/\r?\n/)
+        : []
+    const defaultHeader = rawHeader.length > 0
+      ? rawHeader
+      : [
+          `${title} (${filePath})`,
+          ...(description ? [description] : []),
+          "Comments (// or /* ... */) and trailing commas are allowed and preserved.",
+        ]
+    const defaultContent = item.defaultContent !== undefined ? item.defaultContent : {}
+    return {
+      id,
+      title,
+      path: filePath,
+      scope,
+      description,
+      help,
+      defaultHeader,
+      defaultContent,
+    }
+  })
+}
+
 function parsePanels(raw: unknown): PluginPanelSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "panels" must be an array')
@@ -673,6 +811,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
       ? raw.contributes.panels
       : undefined
   const panels = parsePanels(rawPanels)
+  const managedFiles = parseManagedFiles(raw.managedFiles)
 
   let configuration: PluginManifest["configuration"]
   if (isRecord(raw.configuration)) {
@@ -712,6 +851,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
     prompts,
     subscriptions,
     panels,
+    ...(managedFiles.length > 0 ? { managedFiles } : {}),
     schemaAddendum,
   }
 }
@@ -736,6 +876,7 @@ export function parsePluginConfigSchema(raw: unknown): PluginConfigSchema {
       type: fieldType,
       title: typeof propRaw.title === "string" ? propRaw.title : undefined,
       description: typeof propRaw.description === "string" ? propRaw.description : undefined,
+      help: typeof propRaw.help === "string" ? propRaw.help : undefined,
       default: propRaw.default,
       enum: enumValues,
       minimum: typeof propRaw.minimum === "number" ? propRaw.minimum : undefined,
@@ -886,8 +1027,22 @@ export function validateSettingsAgainstSchema(
       errors.push(`"${prop.title ?? key}" must be a whole number`)
     } else if (prop.type === "boolean" && typeof val !== "boolean") {
       errors.push(`"${prop.title ?? key}" must be true or false`)
-    } else if (prop.type === "array" && !Array.isArray(val)) {
-      errors.push(`"${prop.title ?? key}" must be a list`)
+    } else if (prop.type === "array") {
+      if (!Array.isArray(val)) {
+        errors.push(`"${prop.title ?? key}" must be a list`)
+      } else if (prop.format === "folder-list") {
+        for (const entry of val) {
+          if (typeof entry === "string") continue
+          if (!isRecord(entry) || typeof entry.path !== "string") {
+            errors.push(`"${prop.title ?? key}" entries must have a folder path`)
+            break
+          }
+          if (entry.includeSubdirs !== undefined && typeof entry.includeSubdirs !== "boolean") {
+            errors.push(`"${prop.title ?? key}" includeSubdirs must be true or false`)
+            break
+          }
+        }
+      }
     }
     if (typeof val === "number") {
       if (prop.minimum !== undefined && val < prop.minimum) {

@@ -4,7 +4,8 @@
     "extensions": {
       "type": "string",
       "title": "Allowed extensions",
-      "description": "Comma-separated file extensions to import.",
+      "description": "Comma-separated file endings to import from the source folder.",
+      "help": "Lists which file types inside your chosen source folder are copied into raw/sources/folder-import/. By default ('.md, .txt'), only Markdown and plain text files are imported and other files (like images or zip archives) are ignored. Add more comma-separated endings if you want them included.",
       "default": ".md, .txt"
     }
   },

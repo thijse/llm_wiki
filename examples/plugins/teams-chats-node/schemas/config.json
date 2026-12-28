@@ -4,27 +4,31 @@
     "sourceMode": {
       "type": "string",
       "title": "Connection mode",
-      "description": "Auto uses the export folder when set, or connects to live Microsoft Teams via msteams-mcp.",
+      "description": "Choose whether to read chats live from Microsoft Teams or from an offline export folder.",
+      "help": "Controls where this plugin reads Teams chats from. By default (auto), it connects straight to your signed-in Microsoft Teams account when no offline export folder is set, or reads the export folder if you picked one. Choose msteams-mcp to always read live from Teams, or export-folder to only read local files.",
       "enum": ["auto", "msteams-mcp", "export-folder"],
       "default": "auto"
     },
     "exportFolder": {
       "type": "string",
       "format": "path",
-      "title": "Teams export folder",
-      "description": "Optional folder containing chats.json or *.chat.json files.",
+      "title": "Offline export folder (optional)",
+      "description": "Leave empty to read live from Microsoft Teams. Only set this if you exported chat JSON files to a folder.",
+      "help": "This is only an input folder for offline chat exports (chats.json or *.chat.json). Leave this empty (the default) when reading live from Microsoft Teams. Imported weekly chat transcripts are always saved inside your wiki under raw/sources/teams/, and sync checkpoints are saved in the app's plugins folder.",
       "default": ""
     },
     "selfName": {
       "type": "string",
       "title": "Your display name",
-      "description": "Used to name 1:1 chats after the other participant. Auto-detected when using msteams-mcp.",
+      "description": "Your name in Teams, used to title one-on-one chats after the other person.",
+      "help": "Helps name one-on-one chats 'Chat with <Colleague>' instead of 'Chat with <Your Name>'. If you leave this empty (the default), live Microsoft Teams mode detects your name automatically from your signed-in account; for offline export files, type your name as it appears in the chat export.",
       "default": ""
     },
     "digestMaxMessages": {
       "type": "integer",
       "title": "Digest threshold (messages per week)",
-      "description": "Weekly chat buckets with at most this many messages are bundled into a single weekly digest.",
+      "description": "Short weekly chats with at most this many messages are combined into one weekly digest file.",
+      "help": "Keeps tiny chats (like 'Joining in 2 minutes') from creating dozens of separate files. By default (2), any chat with 1 or 2 messages in a week is grouped into one weekly summary file (teams-digest-YYYY-wNN.md), while longer conversations get their own source file. Set to 0 to give every chat its own file.",
       "default": 2,
       "minimum": 0,
       "maximum": 20

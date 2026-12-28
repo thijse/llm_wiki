@@ -39,6 +39,16 @@
       "preview": true
     }
   ],
+  "subscriptions": [
+    {
+      "id": "after-ingest-batch",
+      "events": ["ingest.completed"],
+      "command": "run",
+      "minCumulativeCount": 3,
+      "debounceMs": 3000,
+      "enabledByDefault": true
+    }
+  ],
   "configuration": {
     "schema": "schemas/config.json",
     "defaults": {

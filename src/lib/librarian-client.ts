@@ -1,4 +1,5 @@
 import { workerCall } from "@/commands/worker"
+import { stringifyCommentedJson } from "@/lib/commented-json"
 import { queueMode } from "@/lib/ingest-queue-client"
 import { pushSettingsToWorker } from "@/lib/worker-settings"
 import { runListBuilder } from "@/lib/list-builder"
@@ -11,6 +12,15 @@ import {
   type PeopleResolverSnapshot,
   type PeopleReviewDecision,
 } from "@/lib/people-name-resolver"
+import {
+  DEFAULT_PEOPLE_RESOLVER_CONFIG,
+  PEOPLE_CONFIG_FILE_HEADER,
+  PEOPLE_RULES_FILE_HEADER,
+  readPeopleResolverConfigFileText,
+  readPeopleRulesFileText,
+  savePeopleResolverConfigFileText,
+  savePeopleRulesFileText,
+} from "@/lib/people-rules"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 
 export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
@@ -78,4 +88,53 @@ export async function submitPeopleReviewDecision(
     })
   }
   return applyPeopleReviewDecision(projectPath, decision)
+}
+
+export type PeopleManagedFileId = "people-rules" | "people-resolver-config"
+
+export async function readPeopleManagedFile(
+  projectPath: string,
+  fileId: PeopleManagedFileId,
+): Promise<{ text: string; defaultText: string }> {
+  if (queueMode() === "worker") {
+    return workerCall<{ text: string; defaultText: string }>("librarians.readPeopleFile", {
+      projectPath,
+      fileId,
+    })
+  }
+  if (fileId === "people-rules") {
+    return {
+      text: await readPeopleRulesFileText(projectPath),
+      defaultText: stringifyCommentedJson(
+        { version: 1, rules: [] },
+        { defaultHeader: PEOPLE_RULES_FILE_HEADER },
+      ),
+    }
+  }
+  return {
+    text: await readPeopleResolverConfigFileText(projectPath),
+    defaultText: stringifyCommentedJson(DEFAULT_PEOPLE_RESOLVER_CONFIG, {
+      defaultHeader: PEOPLE_CONFIG_FILE_HEADER,
+    }),
+  }
+}
+
+export async function savePeopleManagedFile(
+  projectPath: string,
+  fileId: PeopleManagedFileId,
+  text: string,
+): Promise<{ text: string }> {
+  if (queueMode() === "worker") {
+    return workerCall<{ text: string }>("librarians.savePeopleFile", {
+      projectPath,
+      fileId,
+      text,
+    })
+  }
+  if (fileId === "people-rules") {
+    const saved = await savePeopleRulesFileText(projectPath, text)
+    return { text: saved.text }
+  }
+  const saved = await savePeopleResolverConfigFileText(projectPath, text)
+  return { text: saved.text }
 }

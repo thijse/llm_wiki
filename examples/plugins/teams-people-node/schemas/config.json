@@ -4,27 +4,31 @@
     "sourceMode": {
       "type": "string",
       "title": "Connection mode",
-      "description": "Auto uses the export folder when set, or connects to live Microsoft Teams via msteams-mcp.",
+      "description": "Choose whether to read colleague profiles live from Microsoft Teams or from an offline export folder.",
+      "help": "Controls where this plugin reads colleague profiles from. By default (auto), it connects straight to your signed-in Microsoft Teams account when no offline export folder is set, or reads the export folder if you picked one. Choose msteams-mcp to always read live from Teams, or export-folder to only read local files.",
       "enum": ["auto", "msteams-mcp", "export-folder"],
       "default": "auto"
     },
     "exportFolder": {
       "type": "string",
       "format": "path",
-      "title": "Teams or directory export folder",
-      "description": "Optional folder containing profiles.json, people.json, or users.json and an optional photos subfolder.",
+      "title": "Offline export folder (optional)",
+      "description": "Leave empty to read live from Microsoft Teams. Only set this if you saved an offline directory export on your PC.",
+      "help": "This is only an input folder for offline exports (a folder containing people.json, profiles.json, or users.json and an optional photos subfolder). Leave this empty (the default) when reading live from Microsoft Teams. Either way, all imported data is saved inside your wiki folder (raw/sources/teams/ and wiki/media/people/), and plugin state is saved in the app's plugins folder.",
       "default": ""
     },
     "updatePersonPages": {
       "type": "boolean",
       "title": "Update person pages",
       "description": "Place a directory card and downloaded photo right beneath the heading on matching wiki/people pages.",
+      "help": "When turned on (the default), the plugin adds or refreshes a profile header (job title, department, manager, team links, and photo) at the top of existing wiki/people/*.md pages without touching the rest of the page. If turned off, it only writes the directory source file in raw/sources/teams/ and leaves person pages untouched.",
       "default": true
     },
     "createMissingPages": {
       "type": "boolean",
       "title": "Create pages for all directory profiles",
       "description": "Also create new wiki/people pages for directory entries that do not have a page yet.",
+      "help": "By default (off), the plugin only updates wiki/people/*.md pages for people who already appear in your wiki, so your wiki is not flooded with hundreds of strangers from a company directory. Turn this on if you want a new person page created for every single person in the directory.",
       "default": false
     }
   }

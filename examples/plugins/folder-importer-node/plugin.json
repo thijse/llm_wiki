@@ -35,6 +35,15 @@
       "preview": true
     }
   ],
+  "subscriptions": [
+    {
+      "id": "periodic-folder-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 900,
+      "enabledByDefault": true
+    }
+  ],
   "configuration": {
     "presets": ["connector-common", "folder-source", "full-sync-safety"],
     "schema": "schemas/config.json",
