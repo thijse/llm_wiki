@@ -33,19 +33,6 @@ pub struct SearchOptions {
 }
 
 impl SearchOptions {
-    pub fn has_filters(&self) -> bool {
-        !self.types.is_empty()
-            || !self.folders.is_empty()
-            || self
-                .date_from
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-            || self
-                .date_to
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-    }
-
     pub fn normalized_method(&self) -> &str {
         match self
             .method
@@ -62,6 +49,11 @@ impl SearchOptions {
             "vector" => "vector",
             _ => "hybrid",
         }
+    }
+
+    /// Whether this method uses a query embedding.
+    pub fn needs_vector(&self) -> bool {
+        matches!(self.normalized_method(), "vector" | "hybrid")
     }
 }
 
@@ -250,11 +242,53 @@ pub fn page_matches_filters(
     true
 }
 
+fn is_cjk(c: char) -> bool {
+    ('\u{3400}'..='\u{9fff}').contains(&c)
+}
+
+/// Split text into lower-case words. Chinese, Japanese and Korean text has no
+/// spaces between words, so a run of those characters becomes overlapping
+/// pairs of characters instead ("总资产" gives "总资" and "资产").
 fn tokenize_words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+    let mut out = Vec::new();
+    for word in text
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
         .map(|w| w.trim_matches(|c| c == '-' || c == '_').to_lowercase())
-        .filter(|w| w.chars().count() >= 2)
-        .collect()
+    {
+        if !word.chars().any(is_cjk) {
+            if word.chars().count() >= 2 {
+                out.push(word);
+            }
+            continue;
+        }
+        // Mixed text such as "q3报告": keep the non-CJK parts as words and
+        // turn each CJK run into character pairs.
+        let mut run: Vec<char> = Vec::new();
+        let mut rest = String::new();
+        for c in word.chars().map(Some).chain(std::iter::once(None)) {
+            let cjk = c.is_some_and(is_cjk);
+            if cjk || c.is_none() {
+                if rest.chars().count() >= 2 {
+                    out.push(rest.clone());
+                }
+                rest.clear();
+            }
+            if !cjk {
+                match run.len() {
+                    0 => {}
+                    1 => out.push(run[0].to_string()),
+                    _ => out.extend(run.windows(2).map(|pair| pair.iter().collect::<String>())),
+                }
+                run.clear();
+            }
+            match c {
+                Some(c) if cjk => run.push(c),
+                Some(c) => rest.push(c),
+                None => {}
+            }
+        }
+    }
+    out
 }
 
 /// Cross-language phonetic code for person names and terms (Double-Metaphone-style consonant skeleton).
@@ -731,6 +765,17 @@ pub async fn run_selectable_search(
     }
     let limit = top_k.clamp(1, 50);
     let method = options.normalized_method().to_string();
+    if method == "hybrid" {
+        return crate::commands::search::search_project_filtered(
+            project_path,
+            query,
+            limit,
+            include_content,
+            query_embedding,
+            options,
+        )
+        .await;
+    }
 
     let docs = {
         let pp = project_path.clone();
@@ -805,78 +850,11 @@ pub async fn run_selectable_search(
 
     let mut results = match method.as_str() {
         "exact" => search_exact(&docs, &query, include_content),
-        "bm25" => search_bm25(&docs, &query, include_content),
         "fuzzy" => search_fuzzy(&docs, &query, include_content),
         "phonetic" => search_phonetic(&docs, &query, include_content),
-        _ => {
-            // Hybrid with metadata filters: combine BM25 + exact + optional vector RRF.
-            let mut bm = search_bm25(&docs, &query, include_content);
-            let ex = search_exact(&docs, &query, include_content);
-            let mut by_path: BTreeMap<String, usize> = bm
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (r.path.clone(), i))
-                .collect();
-            for item in ex {
-                if let Some(&idx) = by_path.get(&item.path) {
-                    bm[idx].score += item.score * 0.25;
-                    bm[idx].matched_by = Some("hybrid".to_string());
-                    bm[idx].match_reasons.extend(item.match_reasons);
-                } else {
-                    let idx = bm.len();
-                    by_path.insert(item.path.clone(), idx);
-                    bm.push(item);
-                }
-            }
-            bm
-        }
+        _ => search_bm25(&docs, &query, include_content),
     };
-
     let token_hits = results.len();
-    let mut vector_hits = 0usize;
-    if method == "hybrid" {
-        if let Some(emb) = query_embedding.filter(|v| !v.is_empty()) {
-            if let Ok(chunks) =
-                vectorstore::vector_search_chunks(project_path, emb, limit * 2).await
-            {
-                let mut by_path: BTreeMap<String, usize> = results
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| (r.path.clone(), i))
-                    .collect();
-                for (rank, hit) in chunks.into_iter().enumerate() {
-                    let Some(&doc_idx) = by_vector_id.get(&hit.page_id) else {
-                        continue;
-                    };
-                    vector_hits += 1;
-                    let rrf_bonus = 100.0 / (60.0 + (rank + 1) as f64);
-                    let doc = &docs[doc_idx];
-                    if let Some(&res_idx) = by_path.get(&doc.rel_path) {
-                        results[res_idx].score += rrf_bonus;
-                        results[res_idx].vector_score = Some(hit.score);
-                        results[res_idx].matched_by = Some("hybrid".to_string());
-                        results[res_idx]
-                            .match_reasons
-                            .push(format!("vector similarity {:.3}", hit.score));
-                    } else {
-                        let mut r = make_result(
-                            doc,
-                            rrf_bonus,
-                            false,
-                            &query.to_lowercase(),
-                            include_content,
-                            "hybrid",
-                            vec![format!("vector similarity {:.3}", hit.score)],
-                        );
-                        r.vector_score = Some(hit.score);
-                        let next_i = results.len();
-                        by_path.insert(doc.rel_path.clone(), next_i);
-                        results.push(r);
-                    }
-                }
-            }
-        }
-    }
 
     results.sort_by(|a, b| {
         b.score
@@ -889,7 +867,7 @@ pub async fn run_selectable_search(
     Ok(ProjectSearchResponse {
         mode: method,
         token_hits,
-        vector_hits,
+        vector_hits: 0,
         graph_hits: 0,
         results,
     })
@@ -905,6 +883,88 @@ mod tests {
         assert_eq!(phonetic_code("Filip"), phonetic_code("Philip"));
         assert_eq!(phonetic_code("Steven"), phonetic_code("Stephen"));
         assert_eq!(edit_distance("Jansen", "Janssen"), 1);
+    }
+
+    #[test]
+    fn tokenize_words_splits_cjk_runs_into_pairs() {
+        assert_eq!(tokenize_words("总资产"), vec!["总资", "资产"]);
+        assert_eq!(tokenize_words("q3报告 plan"), vec!["q3", "报告", "plan"]);
+        assert_eq!(tokenize_words("报"), vec!["报"]);
+        assert_eq!(tokenize_words("a Jan-Jansen"), vec!["jan-jansen"]);
+    }
+
+    #[tokio::test]
+    async fn hybrid_with_filters_keeps_keyword_and_link_results_inside_the_filter() {
+        let root =
+            std::env::temp_dir().join(format!("llmwiki-search-hybrid-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("wiki/people")).unwrap();
+        fs::create_dir_all(root.join("wiki/projects")).unwrap();
+        fs::write(
+            root.join("wiki/people/ada.md"),
+            "---\ntype: person\ntitle: \"Ada\"\n---\n\nAda works on orbitcalc. See [[bob]].\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("wiki/people/bob.md"),
+            "---\ntype: person\ntitle: \"Bob\"\n---\n\nBob reviews code.\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("wiki/projects/orbit.md"),
+            "---\ntype: project\ntitle: \"Orbit\"\n---\n\nThe orbitcalc project. See [[ada]].\n",
+        )
+        .unwrap();
+        let project = root.to_string_lossy().to_string();
+
+        let all = run_selectable_search(
+            project.clone(),
+            "orbitcalc".to_string(),
+            10,
+            false,
+            None,
+            SearchOptions::default(),
+        )
+        .await
+        .unwrap();
+        let all_paths: Vec<&str> = all.results.iter().map(|r| r.path.as_str()).collect();
+        assert!(all_paths.contains(&"wiki/projects/orbit.md"));
+        assert!(all_paths.contains(&"wiki/people/ada.md"));
+        let ada = all
+            .results
+            .iter()
+            .find(|r| r.path == "wiki/people/ada.md")
+            .unwrap();
+        assert_eq!(ada.matched_by.as_deref(), Some("keyword"));
+        assert!(ada
+            .match_reasons
+            .iter()
+            .any(|reason| reason.contains("orbitcalc")));
+
+        let people = run_selectable_search(
+            project,
+            "orbitcalc".to_string(),
+            10,
+            false,
+            None,
+            SearchOptions {
+                folders: vec!["people".to_string()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let paths: Vec<&str> = people.results.iter().map(|r| r.path.as_str()).collect();
+        assert!(!paths.contains(&"wiki/projects/orbit.md"));
+        assert_eq!(paths.first().copied(), Some("wiki/people/ada.md"));
+        let bob = people
+            .results
+            .iter()
+            .find(|r| r.path == "wiki/people/bob.md")
+            .expect("the linked page inside the filter is still added");
+        assert_eq!(bob.matched_by.as_deref(), Some("graph"));
+        assert_eq!(people.graph_hits, 1);
+
+        let _removed = fs::remove_dir_all(root);
     }
 
     #[tokio::test]

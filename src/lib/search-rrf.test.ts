@@ -13,7 +13,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
-import { searchWiki, tokenizeQuery } from "./search"
+import {
+  buildSearchOptions,
+  countActiveFilters,
+  DEFAULT_SEARCH_CHOICES,
+  searchWiki,
+  tokenizeQuery,
+} from "./search"
 
 beforeEach(() => {
   mockInvoke.mockReset()
@@ -79,6 +85,42 @@ describe("searchWiki backend wrapper", () => {
         embeddingConfig: expect.objectContaining({ enabled: false }),
       }),
     )
+  })
+
+  it("sends the chosen method and filters as backend options", async () => {
+    mockInvoke.mockResolvedValueOnce({ mode: "exact", tokenHits: 0, vectorHits: 0, results: [] })
+    const options = buildSearchOptions({
+      method: "exact",
+      folder: " people , projects ",
+      type: "person",
+      dateFrom: "2026-01-01",
+      dateTo: "",
+    })
+
+    await searchWiki("/tmp/project", "PROJ-1", options)
+
+    expect(mockInvoke).toHaveBeenCalledWith(
+      "search_project",
+      expect.objectContaining({
+        options: {
+          method: "exact",
+          folders: ["people", "projects"],
+          types: ["person"],
+          dateFrom: "2026-01-01",
+        },
+      }),
+    )
+  })
+
+  it("leaves options out when the user kept the defaults", async () => {
+    expect(buildSearchOptions(DEFAULT_SEARCH_CHOICES)).toBeUndefined()
+    expect(countActiveFilters(DEFAULT_SEARCH_CHOICES)).toBe(0)
+    expect(countActiveFilters({ ...DEFAULT_SEARCH_CHOICES, folder: "people", dateTo: "2026-02-01" })).toBe(2)
+    mockInvoke.mockResolvedValueOnce({ mode: "hybrid", tokenHits: 0, vectorHits: 0, results: [] })
+
+    await searchWiki("/tmp/project", "attention", undefined)
+
+    expect(mockInvoke.mock.calls[0][1]).not.toHaveProperty("options")
   })
 
   it("keeps CJK tokenization behavior for image caption filtering", () => {

@@ -1040,37 +1040,21 @@ pub async fn run_wiki_search_with_options(
     embedding_config: Option<SearchEmbeddingConfig>,
     options: Option<crate::commands::search_methods::SearchOptions>,
 ) -> Result<WikiSearchToolOutput, String> {
-    let use_selectable = options
-        .as_ref()
-        .is_some_and(|opts| opts.normalized_method() != "hybrid" || opts.has_filters());
-    let needs_vector = options.as_ref().map_or(true, |opts| {
-        matches!(opts.normalized_method(), "vector" | "hybrid")
-    });
-    let query_embedding = if needs_vector {
+    let options = options.unwrap_or_default();
+    let query_embedding = if options.needs_vector() {
         search::resolve_query_embedding(query, None, embedding_config).await?
     } else {
         None
     };
-    let search = if let (true, Some(opts)) = (use_selectable, options) {
-        crate::commands::search_methods::run_selectable_search(
-            project_path.clone(),
-            query.to_string(),
-            top_k,
-            include_content,
-            query_embedding,
-            opts,
-        )
-        .await?
-    } else {
-        search::search_project_inner(
-            project_path.clone(),
-            query.to_string(),
-            top_k,
-            include_content,
-            query_embedding,
-        )
-        .await?
-    };
+    let search = crate::commands::search_methods::run_selectable_search(
+        project_path.clone(),
+        query.to_string(),
+        top_k,
+        include_content,
+        query_embedding,
+        options,
+    )
+    .await?;
     let project_for_context = project_path.clone();
     let context_index =
         tokio::task::spawn_blocking(move || build_knowledge_context_index(&project_for_context))

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use walkdir::WalkDir;
 
+use crate::commands::search_methods::{page_matches_filters, SearchOptions};
 use crate::commands::vectorstore;
 use crate::panic_guard::run_guarded_async;
 
@@ -123,29 +124,21 @@ pub async fn search_project(
     run_guarded_async("search_project", async move {
         let limit = top_k.unwrap_or(DEFAULT_RESULTS);
         let inc = include_content.unwrap_or(false);
-        if let Some(opts) = options {
-            let method = opts.normalized_method();
-            if method != "hybrid" || opts.has_filters() {
-                let needs_vector = matches!(method, "vector" | "hybrid");
-                let emb = if needs_vector {
-                    resolve_query_embedding(&query, query_embedding, embedding_config).await?
-                } else {
-                    None
-                };
-                return crate::commands::search_methods::run_selectable_search(
-                    project_path,
-                    query,
-                    limit,
-                    inc,
-                    emb,
-                    opts,
-                )
-                .await;
-            }
-        }
-        let query_embedding =
-            resolve_query_embedding(&query, query_embedding, embedding_config).await?;
-        search_project_inner(project_path, query, limit, inc, query_embedding).await
+        let opts = options.unwrap_or_default();
+        let emb = if opts.needs_vector() {
+            resolve_query_embedding(&query, query_embedding, embedding_config).await?
+        } else {
+            None
+        };
+        crate::commands::search_methods::run_selectable_search(
+            project_path,
+            query,
+            limit,
+            inc,
+            emb,
+            opts,
+        )
+        .await
     })
     .await
 }
@@ -353,6 +346,29 @@ pub async fn search_project_inner(
     include_content: bool,
     query_embedding: Option<Vec<f32>>,
 ) -> Result<ProjectSearchResponse, String> {
+    search_project_filtered(
+        project_path,
+        query,
+        top_k,
+        include_content,
+        query_embedding,
+        SearchOptions::default(),
+    )
+    .await
+}
+
+/// The hybrid search: keyword scores, vector ranks and one-hop link
+/// neighbours. Pages that fail the folder, type or date filters in `options`
+/// are left out of every part, so a filter never lets a vector or graph hit
+/// through. The `method` field of `options` is ignored here.
+pub async fn search_project_filtered(
+    project_path: String,
+    query: String,
+    top_k: usize,
+    include_content: bool,
+    query_embedding: Option<Vec<f32>>,
+    options: SearchOptions,
+) -> Result<ProjectSearchResponse, String> {
     if query.trim().is_empty() {
         return Err("query is required".to_string());
     }
@@ -378,7 +394,14 @@ pub async fn search_project_inner(
             query.clone(),
         );
         tauri::async_runtime::spawn_blocking(move || {
-            scan_wiki_pages(&project_path, &tokens, &phrase, &query, include_content)
+            scan_wiki_pages(
+                &project_path,
+                &tokens,
+                &phrase,
+                &query,
+                include_content,
+                &options,
+            )
         })
         .await
         .map_err(|e| format!("wiki scan task failed: {e}"))?
@@ -479,6 +502,7 @@ fn scan_wiki_pages(
     query_phrase: &str,
     query: &str,
     include_content: bool,
+    options: &SearchOptions,
 ) -> WikiScan {
     let mut scan = WikiScan {
         results: Vec::new(),
@@ -513,11 +537,19 @@ fn scan_wiki_pages(
             Err(_) => continue,
         };
         let relative_path = relative_to_project(project_path, entry.path());
+        let stem = entry
+            .path()
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if !page_matches_filters(&relative_path, &content, stem, options) {
+            continue;
+        }
         if let Some(vector_id) = vector_page_id(&relative_path) {
             scan.page_paths_by_vector_id
                 .insert(vector_id, relative_path.clone());
         }
-        if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
+        if !stem.is_empty() {
             scan.legacy_stem_candidates
                 .entry(stem.to_string())
                 .or_default()
@@ -595,6 +627,12 @@ fn apply_rrf_scores(
             .copied()
         {
             result.vector_score = Some(score);
+            if token.is_some() {
+                result.matched_by = Some("hybrid".to_string());
+                result
+                    .match_reasons
+                    .push(format!("vector similarity {score:.3}"));
+            }
         }
         result.score = rrf;
     }
@@ -726,6 +764,10 @@ fn blend_graph_results(
                 .unwrap_or_default()
                 .into_iter()
                 .collect();
+            result.match_reasons.push(format!(
+                "linked with {}",
+                result.graph_related_to.join(", ")
+            ));
             base_results.push(result);
             continue;
         }
@@ -748,8 +790,8 @@ fn blend_graph_results(
             images: extract_image_refs(&page.content),
             content: include_content.then(|| page.content.clone()),
             graph_related_to: related_titles,
-            matched_by: None,
-            match_reasons: Vec::new(),
+            matched_by: Some("graph".to_string()),
+            match_reasons: vec![format!("linked with {related}")],
         });
     }
     *ranked_results = base_results;
@@ -966,8 +1008,8 @@ fn materialize_vector_only_results(
                 images: extract_image_refs(&content),
                 content: include_content.then_some(content),
                 graph_related_to: Vec::new(),
-                matched_by: None,
-                match_reasons: Vec::new(),
+                matched_by: Some("vector".to_string()),
+                match_reasons: vec![format!("vector similarity {:.3}", vr.score)],
             });
             known_paths.insert(normalized_rel);
         }
@@ -1011,8 +1053,10 @@ fn score_file(
     let title_has_phrase = !query_phrase.is_empty() && title_lower.contains(query_phrase);
     let content_phrase_occ =
         count_occurrences(&content_lower, query_phrase).min(MAX_PHRASE_OCC_COUNTED);
-    let title_token_score = token_match_score(&title_text, tokens);
-    let content_token_score = token_match_score(content, tokens);
+    let title_tokens = matched_tokens(&title_lower, tokens);
+    let content_tokens = matched_tokens(&content_lower, tokens);
+    let title_token_score = title_tokens.len();
+    let content_token_score = content_tokens.len();
 
     if !filename_exact
         && !title_has_phrase
@@ -1045,6 +1089,23 @@ fn score_file(
             .unwrap_or_else(|| query.to_string())
     };
 
+    let mut match_reasons = Vec::new();
+    if filename_exact {
+        match_reasons.push("file name equals the query".to_string());
+    }
+    if title_has_phrase {
+        match_reasons.push("whole query in title".to_string());
+    }
+    if content_phrase_occ > 0 {
+        match_reasons.push(format!("whole query {content_phrase_occ} time(s) in page"));
+    }
+    if !title_tokens.is_empty() {
+        match_reasons.push(format!("words in title: {}", title_tokens.join(", ")));
+    }
+    if !content_tokens.is_empty() {
+        match_reasons.push(format!("words in page: {}", content_tokens.join(", ")));
+    }
+
     Some(ProjectSearchResult {
         path: relative_to_project(project_path, path),
         title,
@@ -1055,8 +1116,8 @@ fn score_file(
         images: extract_image_refs(content),
         content: include_content.then_some(content.to_string()),
         graph_related_to: Vec::new(),
-        matched_by: None,
-        match_reasons: Vec::new(),
+        matched_by: Some("keyword".to_string()),
+        match_reasons,
     })
 }
 
@@ -1168,12 +1229,13 @@ fn trim_query_punctuation(value: &str) -> String {
     value.trim_matches(is_query_separator).to_string()
 }
 
-fn token_match_score(text: &str, tokens: &[String]) -> usize {
-    let lower = text.to_lowercase();
+/// The query tokens found in `lower`, which must already be lower case.
+fn matched_tokens(lower: &str, tokens: &[String]) -> Vec<String> {
     tokens
         .iter()
         .filter(|token| lower.contains(token.as_str()))
-        .count()
+        .cloned()
+        .collect()
 }
 
 fn count_occurrences(haystack: &str, needle: &str) -> usize {

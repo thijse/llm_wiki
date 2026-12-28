@@ -408,7 +408,43 @@
     "fromSource": "From: {{source}}",
     "jumpToSource": "Jump to source document",
     "noResults": "No results found",
-    "startSearching": "Type to search wiki pages"
+    "startSearching": "Type to search wiki pages",
+    "options": "Search method and filters",
+    "method": "Method",
+    "methods": {
+      "hybrid": "Mixed (default)",
+      "exact": "Exact text",
+      "bm25": "Keywords",
+      "fuzzy": "Spelling variants",
+      "phonetic": "Sounds like",
+      "vector": "Meaning"
+    },
+    "methodHint": {
+      "hybrid": "Combines words, meaning and linked pages.",
+      "exact": "Finds the exact text you typed, such as a ticket number.",
+      "bm25": "Ranks pages by how often and where your words appear.",
+      "fuzzy": "Also finds words with small typing differences.",
+      "phonetic": "Finds names that sound alike, such as Philip and Filip.",
+      "vector": "Finds pages with a similar meaning. Needs embeddings turned on."
+    },
+    "folder": "Folder",
+    "folderPlaceholder": "people, projects",
+    "pageType": "Page type",
+    "pageTypePlaceholder": "person, concept",
+    "dateFrom": "From date",
+    "dateTo": "To date",
+    "resetOptions": "Reset",
+    "whyMatched": "Why:",
+    "matchedBy": {
+      "keyword": "words",
+      "vector": "meaning",
+      "hybrid": "words and meaning",
+      "graph": "linked page",
+      "exact": "exact text",
+      "bm25": "keywords",
+      "fuzzy": "spelling variant",
+      "phonetic": "sounds like"
+    }
   },
   "lint": {
     "title": "Wiki Lint",

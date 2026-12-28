@@ -15,6 +15,70 @@ export interface SearchResult {
   score: number
   vectorScore?: number
   images: ImageRef[]
+  /** Which search part found the page: keyword, vector, hybrid, graph, exact, bm25, fuzzy or phonetic. */
+  matchedBy?: string
+  /** Short English notes on why the page matched, from the backend. */
+  matchReasons?: string[]
+  graphRelatedTo?: string[]
+}
+
+export const SEARCH_METHODS = ["hybrid", "exact", "bm25", "fuzzy", "phonetic", "vector"] as const
+export type SearchMethod = (typeof SEARCH_METHODS)[number]
+
+/** What the user picked in the search screen. Empty strings mean "no filter". */
+export interface SearchChoices {
+  method: SearchMethod
+  folder: string
+  type: string
+  dateFrom: string
+  dateTo: string
+}
+
+export const DEFAULT_SEARCH_CHOICES: SearchChoices = {
+  method: "hybrid",
+  folder: "",
+  type: "",
+  dateFrom: "",
+  dateTo: "",
+}
+
+/** The options object for the backend `search_project` command. */
+export interface BackendSearchOptions {
+  method?: SearchMethod
+  types?: string[]
+  folders?: string[]
+  dateFrom?: string
+  dateTo?: string
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+}
+
+/**
+ * Turn the screen choices into backend options. Returns undefined when the
+ * user kept the default (hybrid, no filters), so the call stays as before.
+ */
+export function buildSearchOptions(choices: SearchChoices): BackendSearchOptions | undefined {
+  const options: BackendSearchOptions = {}
+  if (choices.method !== "hybrid") options.method = choices.method
+  const folders = splitList(choices.folder)
+  if (folders.length > 0) options.folders = folders
+  const types = splitList(choices.type)
+  if (types.length > 0) options.types = types
+  if (choices.dateFrom.trim()) options.dateFrom = choices.dateFrom.trim()
+  if (choices.dateTo.trim()) options.dateTo = choices.dateTo.trim()
+  return Object.keys(options).length > 0 ? options : undefined
+}
+
+/** How many filters (not counting the method) are set. */
+export function countActiveFilters(choices: SearchChoices): number {
+  return [choices.folder, choices.type, choices.dateFrom, choices.dateTo].filter(
+    (value) => value.trim().length > 0,
+  ).length
 }
 
 interface BackendSearchResponse {
@@ -62,6 +126,7 @@ export function tokenizeQuery(query: string): string[] {
 export async function searchWiki(
   projectPath: string,
   query: string,
+  options?: BackendSearchOptions,
 ): Promise<SearchResult[]> {
   if (!query.trim()) return []
   const pp = normalizePath(projectPath)
@@ -74,6 +139,7 @@ export async function searchWiki(
     includeContent: false,
     queryEmbedding: null,
     embeddingConfig: embCfg,
+    ...(options ? { options } : {}),
   })
 
   return response.results.map((result) => ({

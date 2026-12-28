@@ -408,7 +408,43 @@
     "fromSource": "Da: {{source}}",
     "jumpToSource": "Vai al documento di origine",
     "noResults": "Nessun risultato",
-    "startSearching": "Scrivi per cercare nelle pagine wiki"
+    "startSearching": "Scrivi per cercare nelle pagine wiki",
+    "options": "Metodo di ricerca e filtri",
+    "method": "Metodo",
+    "methods": {
+      "hybrid": "Misto (predefinito)",
+      "exact": "Testo esatto",
+      "bm25": "Parole chiave",
+      "fuzzy": "Varianti di scrittura",
+      "phonetic": "Suono simile",
+      "vector": "Significato"
+    },
+    "methodHint": {
+      "hybrid": "Combina parole, significato e pagine collegate.",
+      "exact": "Trova esattamente il testo scritto, per esempio un numero di ticket.",
+      "bm25": "Ordina le pagine in base a quanto spesso e dove compaiono le parole.",
+      "fuzzy": "Trova anche parole con piccoli errori di battitura.",
+      "phonetic": "Trova nomi che suonano simili, come Philip e Filip.",
+      "vector": "Trova pagine con un significato simile. Servono gli embedding attivi."
+    },
+    "folder": "Cartella",
+    "folderPlaceholder": "people, projects",
+    "pageType": "Tipo di pagina",
+    "pageTypePlaceholder": "person, concept",
+    "dateFrom": "Dalla data",
+    "dateTo": "Alla data",
+    "resetOptions": "Ripristina",
+    "whyMatched": "Perché:",
+    "matchedBy": {
+      "keyword": "parole",
+      "vector": "significato",
+      "hybrid": "parole e significato",
+      "graph": "pagina collegata",
+      "exact": "testo esatto",
+      "bm25": "parole chiave",
+      "fuzzy": "variante di scrittura",
+      "phonetic": "suono simile"
+    }
   },
   "lint": {
     "title": "Lint del wiki",

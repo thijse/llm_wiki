@@ -519,6 +519,10 @@ function formatSearchResults(query: string, search: { results: ApiSearchResult[]
     lines.push(`## ${index + 1}. ${result.title}`)
     lines.push(`Path: ${result.path}`)
     lines.push(`Score: ${result.score.toFixed(6)}${typeof result.vectorScore === "number" ? ` | Vector score: ${result.vectorScore.toFixed(6)}` : ""}`)
+    if (result.matchedBy) lines.push(`Matched by: ${result.matchedBy}`)
+    if (result.matchReasons && result.matchReasons.length > 0) {
+      lines.push(`Why: ${result.matchReasons.join("; ")}`)
+    }
     if (result.snippet) lines.push(`Snippet: ${result.snippet}`)
     if (result.images && result.images.length > 0) {
       lines.push(`Images: ${result.images.map((image) => image.url).join(", ")}`)

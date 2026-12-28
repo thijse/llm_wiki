@@ -1883,9 +1883,7 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
         date_from: req.date_from,
         date_to: req.date_to,
     };
-    let use_selectable = opts.normalized_method() != "hybrid" || opts.has_filters();
-    let needs_vector = matches!(opts.normalized_method(), "vector" | "hybrid");
-    let query_embedding = if needs_vector {
+    let query_embedding = if opts.needs_vector() {
         match tauri::async_runtime::block_on(commands::search::resolve_query_embedding(
             &query,
             req.query_embedding,
@@ -1897,7 +1895,7 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
     } else {
         None
     };
-    let search_outcome = if use_selectable {
+    let search_outcome =
         tauri::async_runtime::block_on(commands::search_methods::run_selectable_search(
             project.path.clone(),
             query,
@@ -1905,22 +1903,13 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
             inc,
             query_embedding,
             opts,
-        ))
-    } else {
-        tauri::async_runtime::block_on(commands::search::search_project_inner(
-            project.path.clone(),
-            query,
-            top_k,
-            inc,
-            query_embedding,
-        ))
-    };
+        ));
     match search_outcome {
         Ok(search) => ok(json!({
             "ok": true,
             "projectId": project.id,
             "mode": search.mode,
-            "note": "Search uses the shared backend hybrid retrieval service, combining keyword, vector, and one-hop knowledge-graph candidates. When embeddingConfig is enabled, the API automatically includes LanceDB vector results; clients may also pass queryEmbedding explicitly.",
+            "note": "The default hybrid method combines keyword, vector, and one-hop knowledge-graph candidates; folder, type and date filters apply to all three. Other methods: exact, bm25, fuzzy, phonetic, vector. When embeddingConfig is enabled, the API automatically includes LanceDB vector results; clients may also pass queryEmbedding explicitly. Each result has matchedBy and matchReasons.",
             "tokenHits": search.token_hits,
             "vectorHits": search.vector_hits,
             "graphHits": search.graph_hits,

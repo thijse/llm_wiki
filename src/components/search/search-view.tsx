@@ -1,8 +1,19 @@
 import { useState, useCallback, useMemo, useEffect } from "react"
-import { Search, FileText, ImageIcon, X, ArrowUpRight } from "lucide-react"
+import { Search, FileText, ImageIcon, X, ArrowUpRight, SlidersHorizontal } from "lucide-react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { readFile } from "@/commands/fs"
-import { searchWiki, tokenizeQuery, type SearchResult, type ImageRef } from "@/lib/search"
+import {
+  buildSearchOptions,
+  countActiveFilters,
+  DEFAULT_SEARCH_CHOICES,
+  SEARCH_METHODS,
+  searchWiki,
+  tokenizeQuery,
+  type ImageRef,
+  type SearchChoices,
+  type SearchMethod,
+  type SearchResult,
+} from "@/lib/search"
 import { useTranslation } from "react-i18next"
 import { normalizePath } from "@/lib/path-utils"
 import { resolveMarkdownImageSrc } from "@/lib/markdown-image-resolver"
@@ -35,6 +46,9 @@ export function SearchView() {
   const [results, setResults] = useState<SearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
+  const [choices, setChoices] = useState<SearchChoices>(DEFAULT_SEARCH_CHOICES)
+  const [showOptions, setShowOptions] = useState(false)
+  const activeFilters = countActiveFilters(choices)
   // Lightbox state — null when closed. Held inline rather than via
   // a global store: nothing else needs to know which image is in
   // the lightbox, and search-view-local state means the modal
@@ -50,7 +64,7 @@ export function SearchView() {
       setSearching(true)
       setHasSearched(true)
       try {
-        const found = await searchWiki(normalizePath(project.path), q)
+        const found = await searchWiki(normalizePath(project.path), q, buildSearchOptions(choices))
         setResults(found)
       } catch (err) {
         console.error("Search failed:", err)
@@ -59,8 +73,15 @@ export function SearchView() {
         setSearching(false)
       }
     },
-    [project],
+    [project, choices],
   )
+
+  function updateChoice<K extends keyof SearchChoices>(key: K, value: SearchChoices[K]) {
+    setChoices((current) => ({ ...current, [key]: value }))
+  }
+
+  const optionInputClass =
+    "w-full rounded-md border bg-background px-2 py-1 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
 
   // Flatten + dedupe images across results. Two results referencing
   // the same image (e.g. the source-summary AND a concept page that
@@ -193,9 +214,92 @@ export function SearchView() {
               if (e.key === "Enter") doSearch(query)
             }}
             placeholder={t("search.placeholderWithShortcut")}
-            className="w-full rounded-md border bg-background py-2 pl-9 pr-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="w-full rounded-md border bg-background py-2 pl-9 pr-10 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           />
+          <button
+            type="button"
+            onClick={() => setShowOptions((open) => !open)}
+            title={t("search.options")}
+            aria-label={t("search.options")}
+            aria-expanded={showOptions}
+            className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 hover:bg-accent ${
+              showOptions || activeFilters > 0 || choices.method !== "hybrid"
+                ? "text-foreground"
+                : "text-muted-foreground"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
         </div>
+        {showOptions && (
+          <div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{t("search.method")}</span>
+              <select
+                value={choices.method}
+                onChange={(e) => updateChoice("method", e.target.value as SearchMethod)}
+                title={t(`search.methodHint.${choices.method}`)}
+                className={optionInputClass}
+              >
+                {SEARCH_METHODS.map((method) => (
+                  <option key={method} value={method}>
+                    {t(`search.methods.${method}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{t("search.folder")}</span>
+              <input
+                type="text"
+                value={choices.folder}
+                onChange={(e) => updateChoice("folder", e.target.value)}
+                placeholder={t("search.folderPlaceholder")}
+                className={optionInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{t("search.pageType")}</span>
+              <input
+                type="text"
+                value={choices.type}
+                onChange={(e) => updateChoice("type", e.target.value)}
+                placeholder={t("search.pageTypePlaceholder")}
+                className={optionInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{t("search.dateFrom")}</span>
+              <input
+                type="date"
+                value={choices.dateFrom}
+                onChange={(e) => updateChoice("dateFrom", e.target.value)}
+                className={optionInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{t("search.dateTo")}</span>
+              <input
+                type="date"
+                value={choices.dateTo}
+                onChange={(e) => updateChoice("dateTo", e.target.value)}
+                className={optionInputClass}
+              />
+            </label>
+            <div className="col-span-2 flex items-center justify-between gap-2 sm:col-span-5">
+              <span className="text-muted-foreground">{t(`search.methodHint.${choices.method}`)}</span>
+              {(activeFilters > 0 || choices.method !== "hybrid") && (
+                <button
+                  type="button"
+                  onClick={() => setChoices(DEFAULT_SEARCH_CHOICES)}
+                  className="shrink-0 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  {t("search.resetOptions")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/*
@@ -508,7 +612,9 @@ function SearchResultCard({
   query: string
   onClick: () => void
 }) {
+  const { t } = useTranslation()
   const shortPath = result.path.split("/wiki/").pop() ?? result.path
+  const reasons = result.matchReasons ?? []
 
   return (
     <button
@@ -524,10 +630,23 @@ function SearchResultCard({
           </div>
           <div className="text-[11px] text-muted-foreground truncate">{shortPath}</div>
         </div>
+        {result.matchedBy && (
+          <span
+            className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground"
+            title={reasons.join("\n")}
+          >
+            {t(`search.matchedBy.${result.matchedBy}`, { defaultValue: result.matchedBy })}
+          </span>
+        )}
       </div>
       <p className="text-xs text-muted-foreground line-clamp-2">
         <HighlightedText text={result.snippet} query={query} />
       </p>
+      {reasons.length > 0 && (
+        <p className="mt-1 text-[11px] text-muted-foreground/80 line-clamp-1" title={reasons.join("\n")}>
+          {t("search.whyMatched")} {reasons.join("; ")}
+        </p>
+      )}
     </button>
   )
 }

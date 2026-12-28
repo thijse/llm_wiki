@@ -408,7 +408,43 @@
     "fromSource": "来源：{{source}}",
     "jumpToSource": "跳转到来源文档",
     "noResults": "未找到相关结果",
-    "startSearching": "输入关键词搜索 Wiki 页面"
+    "startSearching": "输入关键词搜索 Wiki 页面",
+    "options": "搜索方式和筛选",
+    "method": "方式",
+    "methods": {
+      "hybrid": "混合（默认）",
+      "exact": "精确文本",
+      "bm25": "关键词",
+      "fuzzy": "拼写变体",
+      "phonetic": "读音相近",
+      "vector": "语义"
+    },
+    "methodHint": {
+      "hybrid": "结合词语、语义和相互链接的页面。",
+      "exact": "查找与输入完全相同的文本，例如工单编号。",
+      "bm25": "按词语出现的次数和位置对页面排序。",
+      "fuzzy": "也能找到有小拼写差异的词。",
+      "phonetic": "查找读音相近的名字，例如 Philip 和 Filip。",
+      "vector": "查找意思相近的页面。需要开启向量嵌入。"
+    },
+    "folder": "文件夹",
+    "folderPlaceholder": "people, projects",
+    "pageType": "页面类型",
+    "pageTypePlaceholder": "person, concept",
+    "dateFrom": "开始日期",
+    "dateTo": "结束日期",
+    "resetOptions": "重置",
+    "whyMatched": "原因：",
+    "matchedBy": {
+      "keyword": "词语",
+      "vector": "语义",
+      "hybrid": "词语和语义",
+      "graph": "链接页面",
+      "exact": "精确文本",
+      "bm25": "关键词",
+      "fuzzy": "拼写变体",
+      "phonetic": "读音相近"
+    }
   },
   "lint": {
     "title": "Wiki 检查",
