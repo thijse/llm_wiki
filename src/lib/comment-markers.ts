@@ -4,7 +4,7 @@ import type { Nodes, Parent, Root } from "mdast"
 export type CommentMarkerMode = "hide-content" | "hide-markers" | "show"
 
 export interface CommentMarkerRule {
-  /** Marker name; `*` matches any run of characters, e.g. `workwiki:*`. */
+  /** Marker name; `*` matches any run of characters, e.g. `plugin:*`. */
   name: string
   mode: CommentMarkerMode
 }

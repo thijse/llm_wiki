@@ -188,7 +188,7 @@ export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
             <input
               type="text"
               value={rule.name}
-              placeholder="workwiki:sources"
+              placeholder="source-list-linker:sources"
               aria-label={t("settings.sections.interface.commentMarkerName")}
               onChange={(event) => updateRule(index, { name: event.target.value })}
               className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"

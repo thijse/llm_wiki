@@ -21,16 +21,19 @@ export interface PeopleResolverConfig {
   aiConfidenceThreshold: number
   /** Minimum distinct pages or sources before proposing or creating a new person base page. */
   minMentionsForNewPerson: number
+  /** Optional project-specific lowercase words stored locally in `.llm-wiki/people-resolver-config.json` that should never be treated as person names. */
+  extraStopWords: string[]
 }
 
 export const DEFAULT_PEOPLE_RESOLVER_CONFIG: PeopleResolverConfig = {
   autoCreateMode: "grounded",
   aiConfidenceThreshold: 75,
   minMentionsForNewPerson: 2,
+  extraStopWords: [],
 }
 
 export function normalizePeopleResolverConfig(raw: unknown): PeopleResolverConfig {
-  if (!isRecord(raw)) return { ...DEFAULT_PEOPLE_RESOLVER_CONFIG }
+  if (!isRecord(raw)) return { ...DEFAULT_PEOPLE_RESOLVER_CONFIG, extraStopWords: [] }
   const modeRaw = raw.autoCreateMode
   const autoCreateMode: AutoCreatePeopleMode =
     modeRaw === "all-recurring" || modeRaw === "propose-only" || modeRaw === "grounded"
@@ -44,10 +47,21 @@ export function normalizePeopleResolverConfig(raw: unknown): PeopleResolverConfi
     typeof raw.minMentionsForNewPerson === "number" && Number.isFinite(raw.minMentionsForNewPerson)
       ? Math.max(1, Math.min(20, Math.floor(raw.minMentionsForNewPerson)))
       : DEFAULT_PEOPLE_RESOLVER_CONFIG.minMentionsForNewPerson
+  const extraStopWords = Array.isArray(raw.extraStopWords)
+    ? Array.from(
+        new Set(
+          raw.extraStopWords
+            .filter((x): x is string => typeof x === "string")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ).sort()
+    : []
   return {
     autoCreateMode,
     aiConfidenceThreshold,
     minMentionsForNewPerson,
+    extraStopWords,
   }
 }
 

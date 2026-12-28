@@ -20,22 +20,22 @@ function render(markdown: string, rules: CommentMarkerRule[]): string {
 const PAGE = [
   "# Page",
   "",
-  "<!-- workwiki:profile:start -->",
+  "<!-- directory:profile:start -->",
   "**Directory:** Team A",
-  "<!-- workwiki:profile:end -->",
+  "<!-- directory:profile:end -->",
   "",
   "Body text.",
   "",
-  "<!-- workwiki:sources:start -->",
+  "<!-- directory:sources:start -->",
   "## Sources by date",
   "",
   "- [[a]]",
-  "<!-- workwiki:sources:end -->",
+  "<!-- directory:sources:end -->",
 ].join("\n")
 
 describe("parseCommentMarker", () => {
   it("reads the name and edge of start and end markers", () => {
-    expect(parseCommentMarker("<!-- workwiki:sources:start -->")).toEqual({ name: "workwiki:sources", edge: "start" })
+    expect(parseCommentMarker("<!-- directory:sources:start -->")).toEqual({ name: "directory:sources", edge: "start" })
     expect(parseCommentMarker("  <!--notes:END-->\n")).toEqual({ name: "notes", edge: "end" })
     expect(parseCommentMarker("<!-- my notes : start -->")).toEqual({ name: "my notes", edge: "start" })
   })
@@ -50,20 +50,20 @@ describe("parseCommentMarker", () => {
 
 describe("commentMarkerMode", () => {
   const rules: CommentMarkerRule[] = [
-    { name: "workwiki:*", mode: "hide-markers" },
-    { name: "workwiki:sources*", mode: "hide-content" },
-    { name: "WORKWIKI:DEBUG", mode: "show" },
+    { name: "directory:*", mode: "hide-markers" },
+    { name: "directory:sources*", mode: "hide-content" },
+    { name: "DIRECTORY:DEBUG", mode: "show" },
   ]
 
   it("prefers an exact rule, then the longest wildcard, ignoring case", () => {
-    expect(commentMarkerMode("workwiki:debug", rules)).toBe("show")
-    expect(commentMarkerMode("workwiki:sources", rules)).toBe("hide-content")
-    expect(commentMarkerMode("workwiki:profile", rules)).toBe("hide-markers")
+    expect(commentMarkerMode("directory:debug", rules)).toBe("show")
+    expect(commentMarkerMode("directory:sources", rules)).toBe("hide-content")
+    expect(commentMarkerMode("directory:profile", rules)).toBe("hide-markers")
   })
 
   it("shows markers that no rule matches", () => {
     expect(commentMarkerMode("other:thing", rules)).toBe("show")
-    expect(commentMarkerMode("xworkwiki:a", rules)).toBe("show")
+    expect(commentMarkerMode("xdirectory:a", rules)).toBe("show")
     expect(commentMarkerMode("anything", [])).toBe("show")
   })
 
@@ -89,20 +89,20 @@ describe("normalizeCommentMarkerRules", () => {
 
 describe("remarkCommentMarkers", () => {
   it("shows marker comments as text when there are no rules", () => {
-    expect(render(PAGE, [])).toContain("&lt;!-- workwiki:profile:start --&gt;")
+    expect(render(PAGE, [])).toContain("&lt;!-- directory:profile:start --&gt;")
   })
 
   it("hides the content between markers", () => {
-    const html = render(PAGE, [{ name: "workwiki:sources", mode: "hide-content" }])
+    const html = render(PAGE, [{ name: "directory:sources", mode: "hide-content" }])
     expect(html).not.toContain("Sources by date")
-    expect(html).not.toContain("workwiki:sources")
+    expect(html).not.toContain("directory:sources")
     expect(html).toContain("Body text.")
     expect(html).toContain("Team A")
-    expect(html).toContain("&lt;!-- workwiki:profile:start --&gt;")
+    expect(html).toContain("&lt;!-- directory:profile:start --&gt;")
   })
 
   it("hides only the marker comments", () => {
-    const html = render(PAGE, [{ name: "workwiki:*", mode: "hide-markers" }])
+    const html = render(PAGE, [{ name: "directory:*", mode: "hide-markers" }])
     expect(html).not.toContain("&lt;!--")
     expect(html).toContain("Team A")
     expect(html).toContain("Sources by date")
@@ -110,10 +110,10 @@ describe("remarkCommentMarkers", () => {
 
   it("leaves markers in place for a show rule that overrides a wildcard", () => {
     const html = render(PAGE, [
-      { name: "workwiki:*", mode: "hide-content" },
-      { name: "workwiki:profile", mode: "show" },
+      { name: "directory:*", mode: "hide-content" },
+      { name: "directory:profile", mode: "show" },
     ])
-    expect(html).toContain("&lt;!-- workwiki:profile:start --&gt;")
+    expect(html).toContain("&lt;!-- directory:profile:start --&gt;")
     expect(html).toContain("Team A")
     expect(html).not.toContain("Sources by date")
   })

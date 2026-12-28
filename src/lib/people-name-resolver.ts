@@ -58,21 +58,17 @@ const STOP_WORDS = new Set([
   "north", "south", "east", "west", "united", "kingdom", "valley", "province", "new",
   "python", "rust", "node", "code", "model", "models", "tool", "tools",
   "system", "systems", "control", "research", "framework", "assessment",
-  "planning", "automation", "orchestration", "intelligence", "visualization",
-  "detection", "selection", "navigation", "imaging", "brief", "report",
+  "planning", "automation", "orchestration", "visualization",
+  "detection", "selection", "navigation", "brief", "report",
   "demo", "demos", "session", "sessions", "using", "aware", "smart", "active",
   "remote", "weekly", "monthly", "annual", "daily", "copilot", "claude", "gpt",
   "chat", "chats", "board", "sprint", "feature", "story", "task", "tasks",
   "data", "dataset", "datasets", "video", "audio", "speech", "voice",
-  "wakeword", "device", "devices", "clinical", "medical", "patent", "invention",
   "standup", "sync", "dry", "run", "check", "group", "one", "two", "three",
-  "angle", "mesh", "viewer", "packages", "comparison", "quality", "findings",
-  "extensions", "distillation", "prototyping", "roadmap",
+  "packages", "comparison", "quality", "findings", "extensions", "roadmap",
   "left", "right", "upper", "lower", "mode", "education", "training", "internal",
-  "gateway", "service", "services", "suite", "intelligent", "lab",
-  "business", "wire", "area", "experience", "next", "gen", "dual", "stream",
-  "single", "shot", "limited", "context", "potentially", "stale", "linter",
-  "import", "recall", "canary",
+  "gateway", "service", "services", "business", "area", "experience",
+  "next", "limited", "context", "potentially", "stale", "linter", "import",
   "his", "her", "its", "our", "their", "your", "what", "when", "where",
   "which", "while", "who", "whom", "whose", "why", "how", "they", "them",
   "then", "there", "these", "those", "here", "have", "has", "had", "some",
@@ -435,7 +431,11 @@ interface HarvestedIdentity {
   groundedCount: number
 }
 
-function isPlausiblePersonFullName(name: string, nonPersonTitles: ReadonlySet<string>): boolean {
+function isPlausiblePersonFullName(
+  name: string,
+  nonPersonTitles: ReadonlySet<string>,
+  stopWords: ReadonlySet<string>,
+): boolean {
   const clean = normalizePersonDisplayName(name)
   if (!clean) return false
   const lower = clean.toLowerCase()
@@ -444,19 +444,20 @@ function isPlausiblePersonFullName(name: string, nonPersonTitles: ReadonlySet<st
   if (parts.length < 2 || parts.length > 4) return false
   if (!/^[A-ZÀ-Ý][a-zà-ÿ'-]{1,22}$/.test(parts[0])) return false
   if (!/^[A-ZÀ-Ý][a-zà-ÿ'-]{1,25}$/.test(parts[parts.length - 1])) return false
-  if (parts.some((w) => STOP_WORDS.has(w.toLowerCase()))) return false
+  if (parts.some((w) => stopWords.has(w.toLowerCase()))) return false
   return true
 }
 
 function harvestIdentitiesFromSources(
   docs: ReadonlyArray<{ relPath: string; content: string }>,
   nonPersonTitles: ReadonlySet<string>,
+  stopWords: ReadonlySet<string>,
 ): Map<string, HarvestedIdentity> {
   const byKey = new Map<string, HarvestedIdentity>()
 
   const record = (rawName: string, email: string | null, relPath: string, grounded: boolean) => {
     const cleanName = normalizePersonDisplayName(rawName)
-    if (!isPlausiblePersonFullName(cleanName, nonPersonTitles)) return
+    if (!isPlausiblePersonFullName(cleanName, nonPersonTitles, stopWords)) return
     const normEmail = email ? email.trim().toLowerCase() : ""
     const key = normEmail || cleanName.toLowerCase()
     const existing = byKey.get(key) ?? {
@@ -558,6 +559,7 @@ function scanUnknownPeopleInBody(
   bodyText: string,
   nonPersonTitles: ReadonlySet<string>,
   exactFullMap: ReadonlyMap<string, PersonProfile[]>,
+  stopWords: ReadonlySet<string>,
 ): Array<{ name: string; hasPersonContext: boolean }> {
   const results = new Map<string, boolean>()
   const twoWordRe = /(?<![A-Z][a-zA-Z-]*\s+)\b([A-Z][a-z]{2,20}\s+[A-Z][a-z]{2,25})\b(?!\s+[A-Z][a-z]{2,})/g
@@ -590,7 +592,7 @@ function scanUnknownPeopleInBody(
           continue
         }
         const words = lowerCandidate.split(/\s+/)
-        if (words.some((w) => STOP_WORDS.has(w))) continue
+        if (words.some((w) => stopWords.has(w))) continue
 
         const startIdx = m.index ?? 0
         const before = segment.slice(Math.max(0, startIdx - 48), startIdx)
@@ -713,8 +715,10 @@ export async function runPeopleNameResolver(
       allFingerprintDocs.push({ relPath: getRelativePath(rawPath, pp), content })
     }
 
+    const effectiveStopWords = new Set<string>([...STOP_WORDS, ...config.extraStopWords])
+
     // Harvest structured `Name <email>` and frontmatter `people` clues across raw sources and wiki pages.
-    const harvested = harvestIdentitiesFromSources(allFingerprintDocs, nonPersonTitles)
+    const harvested = harvestIdentitiesFromSources(allFingerprintDocs, nonPersonTitles, effectiveStopWords)
     let createdPersonPages = 0
     let updatedPages = 0
     const discoveredAliases = new Map<string, Set<string>>()
@@ -895,7 +899,7 @@ export async function runPeopleNameResolver(
       }
 
       // Check unknown two-word names: unify nickname+surname variants deterministically, or collect for new-person check.
-      for (const cand of scanUnknownPeopleInBody(bodyText, nonPersonTitles, exactFullMap)) {
+      for (const cand of scanUnknownPeopleInBody(bodyText, nonPersonTitles, exactFullMap, effectiveStopWords)) {
         if (globalIgnored.has(cand.name.toLowerCase()) || ignoredOnPage?.has(cand.name.toLowerCase())) {
           continue
         }
@@ -1021,7 +1025,7 @@ export async function runPeopleNameResolver(
           const word = tm[1]
           const lower = word.toLowerCase()
           if (
-            STOP_WORDS.has(lower) ||
+            effectiveStopWords.has(lower) ||
             globalIgnored.has(lower) ||
             ignoredOnPage?.has(lower) ||
             seenTokens.has(word)

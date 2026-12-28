@@ -10,11 +10,11 @@ describe("project-store general config normalization", () => {
     })
     expect(normalizeGeneralConfig({
       commentMarkerRules: [
-        { name: "workwiki:sources", mode: "hide-content" },
+        { name: "source-list-linker:sources", mode: "hide-content" },
         { name: "  ", mode: "show" },
-        { name: "workwiki:*", mode: "bogus" as never },
+        { name: "plugin:*", mode: "bogus" as never },
       ],
-    }).commentMarkerRules).toEqual([{ name: "workwiki:sources", mode: "hide-content" }])
+    }).commentMarkerRules).toEqual([{ name: "source-list-linker:sources", mode: "hide-content" }])
   })
 })
 

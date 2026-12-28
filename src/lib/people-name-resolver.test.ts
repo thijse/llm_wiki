@@ -160,7 +160,7 @@ describe("people-name-resolver", () => {
   it("resolves unambiguous names by rules, ambiguous names by AI, leaves low-confidence mentions for review, and proposes recurring new people", async () => {
     files.set(
       "/proj/wiki/people/jan-jansen.md",
-      '---\ntype: person\ntitle: "Jan Jansen"\n---\n\n# Jan Jansen\n\nWorks on imaging pipelines.\n',
+      '---\ntype: person\ntitle: "Jan Jansen"\n---\n\n# Jan Jansen\n\nWorks on search indexing pipelines.\n',
     )
     files.set(
       "/proj/wiki/people/alex-morgan.md",
@@ -168,11 +168,11 @@ describe("people-name-resolver", () => {
     )
     files.set(
       "/proj/wiki/people/alex-rivera.md",
-      '---\ntype: person\ntitle: "Alex Rivera"\n---\n\n# Alex Rivera\n\nClinical researcher.\n',
+      '---\ntype: person\ntitle: "Alex Rivera"\n---\n\n# Alex Rivera\n\nSecurity engineer.\n',
     )
     files.set(
       "/proj/wiki/sources/note-1.md",
-      '---\ntype: source\ntitle: "Note 1"\n---\n\nMet with J. Jansen and Janssen. Alex reviewed the clinical trial protocol. Clara Novak sent slides.\n',
+      '---\ntype: source\ntitle: "Note 1"\n---\n\nMet with J. Jansen and Janssen. Alex reviewed the security audit checklist. Clara Novak sent slides.\n',
     )
     files.set(
       "/proj/wiki/sources/note-2.md",
@@ -181,7 +181,7 @@ describe("people-name-resolver", () => {
 
     mockGenerate
       .mockResolvedValueOnce({
-        text: '{"slug": "alex-rivera", "confidence": 90, "reason": "clinical trial context"}',
+        text: '{"slug": "alex-rivera", "confidence": 90, "reason": "security audit context"}',
         role: "light",
         provider: "openai",
         model: "gpt-light",
@@ -233,7 +233,7 @@ describe("people-name-resolver", () => {
         "## Synchronized Visualization",
         "",
         "Hey Carlos, we discussed Voice Control, Python Code, and North Valley.",
-        "Carlos Alvarez and Elena Rostova presented the Multi-Angle Camera Calibration results.",
+        "Carlos Alvarez and Elena Rostova presented the Distributed Cache Replication results.",
         "C. morales followed up by email.",
       ].join("\n"),
     )
@@ -342,21 +342,21 @@ describe("people-name-resolver", () => {
     )
     files.set(
       "/proj/wiki/people/alex-rivera.md",
-      '---\ntype: person\ntitle: "Alex Rivera"\n---\n\n# Alex Rivera\n\nWorks on catheter tracking, fluoroscopy calibration, and phantom validation.\n',
+      '---\ntype: person\ntitle: "Alex Rivera"\n---\n\n# Alex Rivera\n\nWorks on compiler optimization, query planning, and vectorizers.\n',
     )
     files.set(
       "/proj/wiki/people/sara-lind.md",
       '---\ntype: person\ntitle: "Sara Lind"\n---\n\n# Sara Lind\n\nSystems lead.\n',
     )
-    // Historical page showing Alex Rivera collaborates with Sara Lind on fluoroscopy calibration.
+    // Historical page showing Alex Rivera collaborates with Sara Lind on compiler vectorizers.
     files.set(
       "/proj/wiki/sources/prior-study.md",
-      '---\ntype: source\ntitle: "Prior Study"\n---\n\n[[people/alex-rivera|Alex Rivera]] and [[people/sara-lind|Sara Lind]] calibrated fluoroscopy catheter geometry.\n',
+      '---\ntype: source\ntitle: "Prior Study"\n---\n\n[[people/alex-rivera|Alex Rivera]] and [[people/sara-lind|Sara Lind]] tuned compiler vectorizers.\n',
     )
-    // Ambiguous note mentioning Sara Lind + fluoroscopy + "Alex"
+    // Ambiguous note mentioning Sara Lind + vectorizers + "Alex"
     files.set(
       "/proj/wiki/sources/ambiguous-note.md",
-      '---\ntype: source\ntitle: "Ambiguous Note"\n---\n\nSara Lind noted that Alex updated the fluoroscopy calibration table.\n',
+      '---\ntype: source\ntitle: "Ambiguous Note"\n---\n\nSara Lind noted that Alex updated the compiler vectorizers benchmark.\n',
     )
 
     mockGenerate.mockResolvedValueOnce({
@@ -369,10 +369,10 @@ describe("people-name-resolver", () => {
     const res1 = await runPeopleNameResolver("/proj")
     expect(res1.leftForReview).toBe(1)
 
-    // Verify AI received both topic overlap ("fluoroscopy", "calibration") and collaborator clue ("Sara Lind")!
+    // Verify AI received both topic overlap ("compiler", "vectorizers") and collaborator clue ("Sara Lind")!
     const sentPrompt = String(mockGenerate.mock.calls[0]?.[0]?.userPrompt ?? "")
     expect(sentPrompt).toContain("page topic overlap:")
-    expect(sentPrompt).toContain("fluoroscopy")
+    expect(sentPrompt).toContain("vectorizers")
     expect(sentPrompt).toContain("collaborates with: Sara Lind")
 
     // Verify both new and legacy People review items are recognized by isPeopleReviewItem + extractPeopleReviewMeta.
@@ -418,5 +418,29 @@ describe("people-name-resolver", () => {
     })
     const snap2 = await getPeopleResolverSnapshot("/proj")
     expect(snap2.people.some((p) => p.slug === "nora-lindqvist")).toBe(true)
+  })
+
+  it("honors local per-project extraStopWords in .llm-wiki/people-resolver-config.json", async () => {
+    files.set(
+      "/proj/.llm-wiki/people-resolver-config.json",
+      JSON.stringify({
+        autoCreateMode: "grounded",
+        aiConfidenceThreshold: 75,
+        minMentionsForNewPerson: 2,
+        extraStopWords: ["canary", "mesh"],
+      }),
+    )
+    files.set(
+      "/proj/wiki/sources/a.md",
+      '---\ntype: source\ntitle: "A"\n---\n\nInvitees: Canary Build, Mesh Viewer, Nora Lindqvist.\n',
+    )
+    files.set(
+      "/proj/wiki/sources/b.md",
+      '---\ntype: source\ntitle: "B"\n---\n\nInvitees: Canary Build, Mesh Viewer, Nora Lindqvist.\n',
+    )
+
+    const res = await runPeopleNameResolver("/proj")
+    expect(res.proposedNewPeople).toBe(1)
+    expect(addedReviews.map((r) => r.title)).toEqual(["Create person page: Nora Lindqvist"])
   })
 })

@@ -32,6 +32,7 @@ src-tauri/gen/
 
 # Internal docs (not shipped)
 docs/
+plans/
 AGENTS.md
 
 # Benchmark and test data (local only)
