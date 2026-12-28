@@ -2332,6 +2332,7 @@ function startPluginWorker(definition) {
 			for (const [k, v] of Object.entries(p.credentials)) if (typeof v === "string") credentials[k] = v;
 		}
 		const input = isRecord(p.input) ? p.input : {};
+		const trigger = typeof p.trigger === "string" ? p.trigger : "";
 		const ctx = {
 			runId,
 			pluginId: boundPluginId,
@@ -2342,6 +2343,7 @@ function startPluginWorker(definition) {
 			prompts,
 			credentials,
 			input,
+			trigger,
 			signal: cancelController.signal,
 			progress: (update) => {
 				peer.notify("run.progress", {
@@ -2375,7 +2377,14 @@ function startPluginWorker(definition) {
 					return {
 						path: typeof res.path === "string" ? res.path : relPath,
 						content: res.content,
-						version: res.version
+						version: res.version,
+						recentChanges: Array.isArray(res.recentChanges) ? res.recentChanges.filter(isRecord).map((r) => ({
+							time: String(r.time ?? ""),
+							author: String(r.author ?? ""),
+							action: String(r.action ?? ""),
+							reason: typeof r.reason === "string" ? r.reason : void 0,
+							activity: typeof r.activity === "string" ? r.activity : void 0
+						})) : []
 					};
 				},
 				search: (query, opts) => peer.request("wiki.search", {
@@ -2426,6 +2435,10 @@ function startPluginWorker(definition) {
 					note: typeof r.note === "string" ? r.note : void 0
 				}] : []);
 				return [];
+			} },
+			index: { register: async (entries) => {
+				const res = await peer.request("index.register", { entries }, { signal: cancelController.signal });
+				return { pagesWritten: isRecord(res) && typeof res.pagesWritten === "number" ? res.pagesWritten : 0 };
 			} },
 			sources: {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),

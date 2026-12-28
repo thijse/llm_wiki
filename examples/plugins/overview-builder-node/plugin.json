@@ -1,0 +1,105 @@
+{
+  "manifestVersion": 1,
+  "id": "overview-builder",
+  "name": "Overview Builder",
+  "version": "0.1.0",
+  "description": "Keeps overview pages up to date: a table of all pages that match a rule (for example every page of type project), and an optional short AI summary.",
+  "protocolVersion": 1,
+  "kinds": ["librarian"],
+  "tags": ["content-generation", "librarian"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs",
+    "nodeVersion": ">=22.0.0"
+  },
+  "resources": ["overview-builder:{{project}}"],
+  "capabilities": [
+    "wiki.list",
+    "wiki.read",
+    "models.generate",
+    "changes.submit",
+    "index.register",
+    "files.read",
+    "state.read",
+    "state.write"
+  ],
+  "managedFiles": [
+    {
+      "id": "overviews",
+      "title": "Overview definitions",
+      "path": ".llm-wiki/overviews.json",
+      "scope": "project",
+      "description": "Which overview pages to keep, which pages each one uses, and which columns its table shows.",
+      "help": "Each overview becomes the page wiki/overviews/<id>.md. A page is used when it matches every rule you give: one of the types, one of the tags, and one of the folders. The table is computed from page frontmatter, without AI. Set \"summary\": true to add a short AI summary above the table. Comments (// or /* ... */) are kept.",
+      "defaultHeader": [
+        "Overview definitions (.llm-wiki/overviews.json)",
+        "Each entry in \"overviews\" becomes the page wiki/overviews/<id>.md.",
+        "",
+        "  \"id\": lowercase letters, digits and dashes, for example \"projects\".",
+        "  \"title\" and \"description\": shown at the top of the page and in index.md.",
+        "  \"select\": which pages to use. Give one or more of \"types\", \"tags\", \"folders\".",
+        "      A page must match each rule you give; within a rule, one value is enough.",
+        "  \"columns\": frontmatter fields shown as table columns, for example [\"status\", \"owner\"].",
+        "  \"sortBy\": the field to sort on (default \"title\").",
+        "  \"summary\": true adds a short AI summary above the table (uses the model role in settings).",
+        "  \"maxRows\": at most this many rows (default 200); the rest are counted below the table.",
+        "  \"priority\": 0 to 100 (default 60). 50 or more puts the page near the top of index.md."
+      ],
+      "defaultContent": {
+        "version": 1,
+        "overviews": []
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Refresh overviews",
+      "description": "Refresh every overview whose pages or rule changed.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview",
+      "description": "Show which overviews are out of date, without writing anything.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "after-ingest",
+      "events": ["ingest.completed"],
+      "command": "run",
+      "debounceMs": 5000,
+      "enabledByDefault": true
+    },
+    {
+      "id": "after-pages-changed",
+      "events": ["pages.changed"],
+      "command": "run",
+      "pathPrefixes": ["wiki/"],
+      "debounceMs": 10000,
+      "minIntervalMs": 60000,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "schema": "schemas/config.json",
+    "defaults": {
+      "publication": "apply",
+      "modelRole": "light",
+      "narratorMaxPages": 20,
+      "narratorCharsPerPage": 600
+    }
+  },
+  "prompts": [
+    {
+      "id": "narrator",
+      "title": "Summary prompt",
+      "file": "prompts/narrator.md",
+      "role": "light",
+      "description": "Instructions for the short summary above an overview's table."
+    }
+  ]
+}

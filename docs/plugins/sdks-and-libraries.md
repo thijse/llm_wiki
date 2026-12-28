@@ -36,6 +36,8 @@ If setup is incomplete (for example, a required folder is empty), throw `new Plu
 - `ctx.wiki`: `list()`, `read(path)`, `search(query, options)`, `graph(path)`, `readiness(paths)`, and `writeMedia(path, base64)`.
 - `ctx.models`: `generate({ role, systemPrompt, userPrompt, dataClass, maxTokens })`.
 - `ctx.changes`: `submit(changes, defaultMode)`.
+- `ctx.index`: `register(entries)` to list the plugin's pages in `index.md` and `overview.md` (capability `"index.register"`).
+- `ctx.trigger`: why the run started (`"manual"`, `"preview"` or an event label), for example to retry failed work at once when the user starts a run by hand.
 - `ctx.sources`: `submit(batch)` and `status(pathOrId)`.
 - `ctx.files`: `read<T>(id)` and `write(id, data)` for comment-preserving JSON files declared in `managedFiles`.
 - `ctx.state`: `read()` and `write(nextState)`.
@@ -82,7 +84,7 @@ return await new PluginWorkerHost(new MyPlugin()).RunAsync();
 
 - Configuration helpers: `GetConfigString(key, fallback)`, `GetConfigInt(key, fallback)`, `GetConfigBool(key, fallback)`, `GetCommonConnectorConfig(folderKeys)`, and `SplitCsvList(raw)`.
 - Progress, files, and state: `ReportProgress(message, completed, total)`, `Log(text, level)`, `Heartbeat()`, `ReadManagedFileAsync(id, ct)`, `WriteManagedFileAsync(id, data, ct)`, `ReadStateAsync(ct)`, `WriteStateAsync(state, ct)`, and `ReadCursorUtcAsync(cursorProperty, lookbackDays, ct)`.
-- Wiki and sources: `ListWikiPagesAsync(ct)`, `ReadWikiPageAsync(path, ct)`, `WriteMediaAsync(relativeMediaPath, bytes, ct)`, `SubmitChangesAsync(changes, defaultMode, ct)`, `SubmitSourcesAsync(batch, ct)`, and `SubmitConnectorBatchAsync(...)`.
+- Wiki and sources: `ListWikiPagesAsync(ct)`, `ReadWikiPageAsync(path, ct)`, `WriteMediaAsync(relativeMediaPath, bytes, ct)`, `SubmitChangesAsync(changes, defaultMode, ct)`, `RegisterIndexEntriesAsync(entries, ct)`, `SubmitSourcesAsync(batch, ct)`, and `SubmitConnectorBatchAsync(...)`. `Trigger` says why the run started.
 - AI models: `GenerateModelTextAsync(userPrompt, systemPrompt, role, dataClass, maxTokens, ct)`.
 - Text and commented-JSON helpers: `WikiTextHelpers` (`Slugify`, `ContentVersionHex`, `UpsertOwnedSection`, `UpsertHeaderOwnedSection`, `SplitFrontmatter`, `StripOwnedMarkers`, `FormatDataClass`) and `CommentedJson` (`StripComments`, `ParseDocument`, `Deserialize<T>`, `ExtractComments`, `Stringify`).
 

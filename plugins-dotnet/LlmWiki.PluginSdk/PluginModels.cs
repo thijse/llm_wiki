@@ -86,6 +86,12 @@ public sealed record SourceBatchResultDto(
     [property: JsonPropertyName("heldDeletions")] IReadOnlyList<string>? HeldDeletions = null,
     [property: JsonPropertyName("warnings")] IReadOnlyList<string>? Warnings = null);
 
+public sealed record IndexEntryDto(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("description")] string? Description = null,
+    [property: JsonPropertyName("priority")] int Priority = 0);
+
 public sealed record ChangeSubmissionDto(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("reason")] string Reason,
@@ -130,8 +136,10 @@ public sealed class PluginRunContext
         IReadOnlyDictionary<string, string> credentials,
         JsonElement input,
         Func<string, object?, CancellationToken, Task<JsonElement>> requestAsync,
-        Action<string, object?> notify)
+        Action<string, object?> notify,
+        string trigger = "")
     {
+        Trigger = trigger;
         RunId = runId;
         PluginId = pluginId;
         Command = command;
@@ -154,6 +162,8 @@ public sealed class PluginRunContext
     public IReadOnlyDictionary<string, string> Prompts { get; }
     public IReadOnlyDictionary<string, string> Credentials { get; }
     public JsonElement Input { get; }
+    /// <summary>Why the run started, for example "manual", "preview" or an event such as "after ingest".</summary>
+    public string Trigger { get; }
 
     public string GetConfigString(string key, string fallback = "")
     {
@@ -252,6 +262,19 @@ public sealed class PluginRunContext
         CancellationToken ct = default)
     {
         await _requestAsync("changes.submit", new { changes, defaultMode }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Replaces all of this plugin's entries in index.md and overview.md (capability "index.register").</summary>
+    public async Task<int> RegisterIndexEntriesAsync(
+        IReadOnlyList<IndexEntryDto> entries,
+        CancellationToken ct = default)
+    {
+        var reply = await _requestAsync("index.register", new { entries }, ct).ConfigureAwait(false);
+        return reply.ValueKind == JsonValueKind.Object &&
+               reply.TryGetProperty("pagesWritten", out var n) &&
+               n.TryGetInt32(out var count)
+            ? count
+            : 0;
     }
 
     public async Task<bool> WriteMediaAsync(

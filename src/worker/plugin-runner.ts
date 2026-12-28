@@ -13,6 +13,8 @@ import {
 import { getRecentChanges } from "@/commands/change-records"
 import { invoke } from "@/commands/host"
 import { submitChangeset } from "@/lib/change-service"
+import { parseIndexEntries } from "@/lib/index-entries"
+import { registerIndexEntries } from "@/lib/index-entries-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
 import {
   generateWithModelRole,
@@ -746,6 +748,22 @@ export class PluginRunner {
           })
         })
 
+        peer.handle("index.register", async (params) => {
+          requireCapability(summary.manifest, "index.register")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const entries = parseIndexEntries(isRecord(params) ? params.entries : undefined)
+          if (dryRun) return { pagesWritten: 0, dryRun: true }
+          const pagesWritten = await registerIndexEntries({
+            projectPath,
+            owner: `plugin:${summary.manifest.id}`,
+            entries,
+            run,
+          })
+          return { pagesWritten }
+        })
+
         peer.handle("wiki.writeMedia", async (params) => {
           requireCapability(summary.manifest, "wiki.writeMedia", "changes.submit")
           if (stopRequested) {
@@ -853,6 +871,7 @@ export class PluginRunner {
             prompts: renderedPrompts,
             credentials,
             input: options.input ?? {},
+            trigger: options.trigger ?? (dryRun ? "preview" : "manual"),
           }),
           exitPromise.then(({ code }) => {
             if (finishedPayload) return { accepted: true }

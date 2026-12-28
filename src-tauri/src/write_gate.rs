@@ -624,7 +624,9 @@ fn is_section_owner(author: &str, owner: &str) -> bool {
     if owner == "llm-wiki" {
         author == "ingest"
     } else {
-        author == format!("plugin:{owner}") || author == format!("librarian:{owner}")
+        author == format!("plugin:{owner}")
+            || author == format!("librarian:{owner}")
+            || author == format!("maintenance:{owner}")
     }
 }
 
@@ -1269,6 +1271,33 @@ Also known as: J. Jansen
         let after = fs::read_to_string(&page).unwrap();
         assert!(after.contains("Jan J."));
         assert!(!after.contains("Johnny"));
+    }
+
+    #[test]
+    fn keeps_the_registered_index_entries_when_ingest_rewrites_the_index() {
+        let dir = project();
+        let page = dir.path().join("wiki/index.md");
+        let with_entries = "# Index\n\n<!-- index-entries:top:start -->\n- [[overviews/models]]\n<!-- index-entries:top:end -->\n";
+        write(request(
+            page.clone(),
+            with_entries,
+            BaseVersion::Any,
+            "maintenance:index-entries",
+            Some("Register overviews"),
+        ))
+        .unwrap();
+
+        write(request(
+            page.clone(),
+            "# Index\n\n## Recently Updated\n- [[cat]]\n",
+            BaseVersion::Any,
+            "ingest",
+            Some("Add new pages"),
+        ))
+        .unwrap();
+        let after = fs::read_to_string(&page).unwrap();
+        assert!(after.contains("[[overviews/models]]"));
+        assert!(after.contains("[[cat]]"));
     }
 
     #[test]

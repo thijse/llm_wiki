@@ -1434,7 +1434,11 @@
       "warnings": "Avvisi",
       "info": "Note",
       "groups": "Gruppi trovati",
-      "changed": "Nuovi, modificati o rimossi"
+      "changed": "Nuovi, modificati o rimossi",
+      "overviews": "Panoramiche",
+      "refreshed": "Aggiornate",
+      "upToDate": "Già aggiornate",
+      "failed": "Non riuscite"
     },
     "activities": {
       "ingest": {
@@ -1464,6 +1468,10 @@
       "people-name-resolver": {
         "name": "Risoluzione nomi persone",
         "description": "Collega nomi completi, iniziali, indirizzi email e nomi parziali alle pagine corrette delle persone."
+      },
+      "index-entries": {
+        "name": "Voci dell'indice dai plugin",
+        "description": "Elenca in index.md e overview.md le panoramiche e gli elenchi registrati dai plugin."
       }
     }
   },

@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "properties": {
+    "publication": {
+      "type": "string",
+      "title": "Publication mode",
+      "description": "Choose 'apply' to update overview pages directly, or 'propose' to send each change to Review first.",
+      "help": "Overview pages belong to this plugin, so by default ('apply') it updates them directly, and you can see every change in the page history. Choose 'propose' while you try out new overview definitions.",
+      "enum": ["apply", "propose"],
+      "default": "apply"
+    },
+    "modelRole": {
+      "type": "string",
+      "format": "model-role",
+      "title": "Model role for summaries",
+      "description": "Which AI model writes the optional summaries.",
+      "help": "Only used for overviews with \"summary\": true. Tables never use AI. Default is 'light'.",
+      "default": "light"
+    },
+    "narratorMaxPages": {
+      "type": "integer",
+      "title": "Pages shown to the summary model",
+      "description": "At most this many pages are sent to the model for one summary.",
+      "help": "The table always lists every matching page. The summary model sees only the first pages of the table (default 20) to keep cost and time in check.",
+      "default": 20,
+      "minimum": 1,
+      "maximum": 100
+    },
+    "narratorCharsPerPage": {
+      "type": "integer",
+      "title": "Characters per page for summaries",
+      "description": "How much of each page the summary model reads.",
+      "help": "The start of each page, up to this many characters (default 600), is sent to the summary model.",
+      "default": 600,
+      "minimum": 100,
+      "maximum": 4000
+    }
+  },
+  "required": ["publication"]
+}

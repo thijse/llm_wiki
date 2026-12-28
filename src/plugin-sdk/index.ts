@@ -192,6 +192,14 @@ export interface PluginChange {
   evidence?: string[]
 }
 
+export interface PluginIndexEntry {
+  path: string
+  title: string
+  description?: string
+  /** 0 to 100; entries with 50 or more are placed where ingest always sees them. */
+  priority?: number
+}
+
 export interface PluginChangeReceipt {
   path: string
   outcome: string
@@ -236,6 +244,8 @@ export interface PluginRunContext {
   readonly prompts: Record<string, string>
   readonly credentials: Record<string, string>
   readonly input: Record<string, unknown>
+  /** Why the run started, for example "manual", "preview" or an event such as "after ingest". */
+  readonly trigger: string
   readonly signal: AbortSignal
   progress(update: {
     message?: string
@@ -264,6 +274,10 @@ export interface PluginRunContext {
   }
   changes: {
     submit(changes: PluginChange[], defaultMode?: "apply" | "propose" | "discussion"): Promise<PluginChangeReceipt[]>
+  }
+  index: {
+    /** Replaces all of this plugin's entries in `index.md` and `overview.md`. */
+    register(entries: PluginIndexEntry[]): Promise<{ pagesWritten: number }>
   }
   sources: {
     submit(batch: PluginSourceBatchRequest): Promise<unknown>
@@ -380,6 +394,7 @@ export function startPluginWorker(definition: PluginDefinition): void {
       }
     }
     const input = isRecord(p.input) ? p.input : {}
+    const trigger = typeof p.trigger === "string" ? p.trigger : ""
 
     const ctx: PluginRunContext = {
       runId,
@@ -391,6 +406,7 @@ export function startPluginWorker(definition: PluginDefinition): void {
       prompts,
       credentials,
       input,
+      trigger,
       signal: cancelController.signal,
       progress: (update) => {
         peer.notify("run.progress", {
@@ -518,6 +534,12 @@ export function startPluginWorker(definition: PluginDefinition): void {
             )
           }
           return []
+        },
+      },
+      index: {
+        register: async (entries) => {
+          const res = await peer.request<unknown>("index.register", { entries }, { signal: cancelController.signal })
+          return { pagesWritten: isRecord(res) && typeof res.pagesWritten === "number" ? res.pagesWritten : 0 }
         },
       },
       sources: {

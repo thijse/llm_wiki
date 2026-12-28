@@ -181,6 +181,9 @@ public sealed class PluginWorkerHost
         var input = paramElem.TryGetProperty("input", out var inp) ? inp.Clone() : JsonDocument.Parse("{}").RootElement.Clone();
         var prompts = ExtractStringMap(paramElem, "prompts");
         var credentials = ExtractStringMap(paramElem, "credentials");
+        var trigger = paramElem.TryGetProperty("trigger", out var tr) && tr.ValueKind == JsonValueKind.String
+            ? (tr.GetString() ?? string.Empty)
+            : string.Empty;
 
         var context = new PluginRunContext(
             runId,
@@ -193,7 +196,8 @@ public sealed class PluginWorkerHost
             credentials,
             input,
             SendRequestAsync,
-            SendNotification);
+            SendNotification,
+            trigger);
 
         WriteResult(idProp, new { accepted = true });
 

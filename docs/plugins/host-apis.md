@@ -7,7 +7,7 @@ LLM Wiki communicates with plugin child processes using newline-delimited JSON-R
 1. `initialize` (request): Sent right after the process starts. Params include `protocolVersion` (`1`), `runId`, `pluginId`, `projectPath`, `capabilities`, and `mode` (`"run"`, `"health"`, or `"evaluate"`). Reply with `{ "protocolVersion": 1, "ready": true }`.
 2. `health.check` (request, when `mode` is `"health"`): Params include `projectPath`. Reply with `{ "healthy": true }` or `{ "healthy": false, "reason": "..." }`.
 3. `events.evaluate` (request, when `mode` is `"evaluate"`): Params include `projectPath`, `events`, `paths`, and `state`. Reply with `{ "action": "run" | "defer" | "ignore", ... }`.
-4. `run.start` (request, when `mode` is `"run"`): Params include `runId`, `command`, `dryRun`, `projectPath`, `configuration` (merged global and project settings), `prompts` (rendered prompt strings), `credentials` (secrets from the OS vault), and `input` (optional data from `events.evaluate` or test harness). Reply with `{ "accepted": true }`.
+4. `run.start` (request, when `mode` is `"run"`): Params include `runId`, `command`, `dryRun`, `projectPath`, `configuration` (merged global and project settings), `prompts` (rendered prompt strings), `credentials` (secrets from the OS vault), `input` (optional data from `events.evaluate` or test harness), and `trigger` (why the run started, for example `"manual"`, `"preview"` or an event label). Reply with `{ "accepted": true }`.
 5. `run.cancel` (notification): Sent when the user stops the run. Cancel ongoing work promptly and finish with `run.finish`.
 6. `shutdown` (notification): Sent when the host is closing the process. Exit cleanly with code `0`.
 
@@ -30,7 +30,7 @@ Every host service request requires the matching permission string in `capabilit
 ### Reading and searching the wiki
 
 - `wiki.list` (capability: `"wiki.read"` or `"wiki.list"`): Returns `{ paths }` listing relative Markdown paths under `wiki/`.
-- `wiki.read` (capability: `"wiki.read"`): Takes `{ path }` (allowed under `wiki/`, `raw/`, `purpose.md`, or `schema.md`). Returns `{ path, content, version }`. Save `version` and pass it back as `baseVersion` when updating an existing page.
+- `wiki.read` (capability: `"wiki.read"`): Takes `{ path }` (allowed under `wiki/`, `raw/`, `purpose.md`, or `schema.md`). Returns `{ path, content, version, recentChanges }`. Save `version` and pass it back as `baseVersion` when updating an existing page. `recentChanges` lists other authors' changes to the page in the last 30 days (`{ time, author, action, reason, activity }`); don't undo them without new evidence.
 - `wiki.search` (capability: `"wiki.search"`): Takes `{ query, topK, includeContent, method, types, folders, dateFrom, dateTo }`. Supported `method` values are `"hybrid"`, `"exact"`, `"bm25"`, `"fuzzy"`, `"phonetic"`, and `"vector"`.
 - `wiki.graph` (capability: `"wiki.graph"` or `"wiki.read"`): Takes `{ path }` and returns graph connections for that wiki page.
 - `wiki.readiness` (capability: `"wiki.readiness"` or `"wiki.read"`): Takes `{ paths }` and returns readiness metadata for those pages.
@@ -54,6 +54,13 @@ Every host service request requires the matching permission string in `capabilit
   - `mode` is `"apply"` (writes directly if safe), `"propose"` (sends to the Review queue), or `"discussion"` (opens a review discussion). If the plugin only declares `"changes.propose"`, `"apply"` is automatically downgraded to `"propose"`.
   - `reason` is required and must be a non-empty explanation of why the change is made.
   - `baseVersion` should match the `version` returned by `wiki.read` so stale writes are rejected if the page changed in the meantime.
+
+### Listing pages in `index.md` and `overview.md`
+
+- `index.register` (capability: `"index.register"`): Takes `{ entries }`, where each entry is `{ path, title, description, priority }`. The call replaces all entries this plugin registered before; send an empty list to remove them. Returns `{ pagesWritten }`.
+  - Plugins never write `index.md` or `overview.md` themselves. The worker keeps the entries in `.llm-wiki/index-entries.json` and writes them into two marked sections of `index.md`, so ingest keeps them.
+  - Entries with `priority` 50 or more (at most 15 in total) are listed right under the heading of `index.md` and `overview.md`, where ingest always sees them. The rest go further down in `index.md`.
+  - `path` must be a page under `wiki/`. Entries whose page does not exist are kept but not shown until the page exists. At most 50 entries per plugin.
 
 ### Submitting external sources
 

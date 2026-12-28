@@ -44,6 +44,7 @@ LLM Wiki keeps plugin configuration separate from your wiki content:
 Look at the working examples in `examples/plugins/` before starting a new plugin:
 
 - `examples/plugins/tag-index-node`: A small Node.js librarian that reads frontmatter tags and writes `wiki/lists/tags-index.md`.
+- `examples/plugins/overview-builder-node`: A Node.js librarian that keeps overview pages in `wiki/overviews/` up to date (a table computed from frontmatter, an optional AI summary), refreshes them only when their pages change, and lists them in `index.md` with `index.register`.
 - `examples/plugins/folder-importer-node`: A Node.js importer with a custom HTML preview panel.
 - `examples/plugins/teams-people-node` and `examples/plugins/teams-chats-node`: Node.js connectors that share helpers from `examples/plugins/shared/`.
 - `examples/plugins/outlook-mail-csharp`, `outlook-meetings-csharp`, and `outlook-people-csharp`: C# connectors using `plugins-dotnet/LlmWiki.PluginSdk`.

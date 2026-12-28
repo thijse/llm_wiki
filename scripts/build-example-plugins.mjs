@@ -9,6 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const pluginFolders = [
   "examples/plugins/tag-index-node",
   "examples/plugins/semantic-linker-node",
+  "examples/plugins/overview-builder-node",
   "examples/plugins/folder-importer-node",
   "examples/plugins/teams-people-node",
   "examples/plugins/teams-chats-node",

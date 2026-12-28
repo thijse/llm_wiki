@@ -65,7 +65,7 @@ function isProtectedFromAuthor(content: string, author: string): boolean {
 function authorOwnsSection(author: string, sectionKey: string): boolean {
   const owner = sectionKey.split(":")[0] ?? ""
   if (owner === "llm-wiki") return author === "ingest"
-  return author === `plugin:${owner}` || author === `librarian:${owner}`
+  return author === `plugin:${owner}` || author === `librarian:${owner}` || author === `maintenance:${owner}`
 }
 
 function modifiesForeignOwnedSection(

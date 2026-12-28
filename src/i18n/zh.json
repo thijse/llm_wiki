@@ -1434,7 +1434,11 @@
       "warnings": "警告",
       "info": "提示",
       "groups": "找到的组",
-      "changed": "新增、修改或删除"
+      "changed": "新增、修改或删除",
+      "overviews": "概览",
+      "refreshed": "已刷新",
+      "upToDate": "已是最新",
+      "failed": "失败"
     },
     "activities": {
       "ingest": {
@@ -1464,6 +1468,10 @@
       "people-name-resolver": {
         "name": "人名解析器",
         "description": "将全名、缩写、电子邮箱和简称链接到对应的人物页面。"
+      },
+      "index-entries": {
+        "name": "插件注册的索引条目",
+        "description": "在 index.md 和 overview.md 中列出插件注册的概览和列表。"
       }
     }
   },

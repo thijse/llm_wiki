@@ -1434,7 +1434,11 @@
       "warnings": "Warnings",
       "info": "Notes",
       "groups": "Groups found",
-      "changed": "New, changed or removed"
+      "changed": "New, changed or removed",
+      "overviews": "Overviews",
+      "refreshed": "Refreshed",
+      "upToDate": "Already up to date",
+      "failed": "Failed"
     },
     "activities": {
       "ingest": {
@@ -1464,6 +1468,10 @@
       "people-name-resolver": {
         "name": "People-name resolver",
         "description": "Links full names, initials, email addresses, and partial names to the right person pages."
+      },
+      "index-entries": {
+        "name": "Index entries from plugins",
+        "description": "Lists the overviews and lists that plugins register in index.md and overview.md."
       }
     }
   },
