@@ -49,7 +49,7 @@
     }
   ],
   "configuration": {
-    "presets": ["connector-common", "cursor-window"],
+    "presets": ["connector-common", "cursor-window", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "sourceMode": "auto",
@@ -57,6 +57,10 @@
       "lookbackDays": 30,
       "selfName": "",
       "digestMaxMessages": 2,
+      "processSharedFiles": true,
+      "sharedFilesFolder": "",
+      "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal"
     }
   }

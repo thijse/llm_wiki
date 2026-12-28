@@ -587,7 +587,14 @@
         "title": "Attività",
         "description": "Configura ogni connettore, bibliotecario e controllo di manutenzione e scegli quando avviarlo.",
         "builtInGroup": "Attività integrate",
-        "pluginsGroup": "Connettori e bibliotecari",
+        "pluginsGroup": "Attività dei plugin",
+        "builtInBadge": "Integrata",
+        "pluginBadge": "Plugin",
+        "groupBy": "Raggruppa per",
+        "sortBy": "Ordina per",
+        "origin": "Integrata o plugin",
+        "activityType": "Tipo di attività",
+        "activityName": "Nome",
         "managePlugins": "Installa o ricarica plugin",
         "triggersHeading": "Avvio automatico",
         "triggersHint": "Puoi combinare più condizioni qui sotto. L'orario dell'ultima esecuzione e i contatori cumulativi restano salvati tra i riavvii.",
@@ -1491,6 +1498,10 @@
       "people-name-resolver": {
         "name": "Risoluzione nomi persone",
         "description": "Collega nomi completi, iniziali, indirizzi email e nomi parziali alle pagine corrette delle persone."
+      },
+      "hub-review": {
+        "name": "Controllo pagine principali",
+        "description": "Una volta alla settimana il modello più potente legge le pagine di progetti, organizzazioni e persone che sono cambiate, e mette nella pagina Revisione le azioni aperte vecchie, i fatti in conflitto o i nomi sbagliati."
       }
     }
   },

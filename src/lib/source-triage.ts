@@ -452,7 +452,10 @@ export async function triageSourceCandidates(
       "Content:",
       triageBody,
       "",
-      'Reply with JSON only: {"scope":"work"|"personal"|"unsure","value":"high"|"low"|"none"|"unsure","knowledge":"one concise sentence","asks":[{"from":"","to":"","what":"","due":""}],"peopleRoles":{"Name":"Role"},"reason":"short reason"}',
+      'Reply with JSON only: {"scope":"work"|"personal"|"unsure","value":"high"|"low"|"none"|"unsure","knowledge":"one concise sentence","asks":[{"from":"","to":"","what":"","due":""}],"peopleRoles":{"Name":"Role"},"attachments":[{"name":"","keep":true,"gist":"one sentence"}],"reason":"short reason"}',
+      item.attachmentNames?.length
+        ? "For each attachment, say whether it is worth keeping and what it is about in one sentence."
+        : "",
     ]
       .filter(Boolean)
       .join("\n")
@@ -584,6 +587,18 @@ function mergeModelTriageResult(
     }
   }
 
+  const attachmentNotes: Array<{ name: string; keep: boolean; gist?: string }> = []
+  if (Array.isArray(parsed.attachments)) {
+    for (const a of parsed.attachments) {
+      if (!isRecord(a) || typeof a.name !== "string" || !a.name.trim()) continue
+      attachmentNotes.push({
+        name: a.name.trim(),
+        keep: a.keep !== false,
+        gist: typeof a.gist === "string" && a.gist.trim() ? a.gist.trim() : undefined,
+      })
+    }
+  }
+
   return {
     ...base,
     scope,
@@ -591,6 +606,7 @@ function mergeModelTriageResult(
     knowledge: typeof parsed.knowledge === "string" ? parsed.knowledge.trim() : base.knowledge,
     asks: asks.length > 0 ? asks : base.asks,
     peopleRoles: Object.keys(peopleRoles).length > 0 ? peopleRoles : base.peopleRoles,
+    attachmentNotes: attachmentNotes.length > 0 ? attachmentNotes : base.attachmentNotes,
     reason: typeof parsed.reason === "string" ? parsed.reason.trim() : base.reason,
     by,
     updatedAt: new Date().toISOString(),

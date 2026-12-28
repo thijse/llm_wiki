@@ -721,6 +721,12 @@ impl AgentRuntime {
                     .filter_map(|reference| {
                         tools::read_wiki_page(&self.project_path, &reference.path)
                             .ok()
+                            .filter(|content| {
+                                super::data_policy::content_allowed(
+                                    content,
+                                    self.restricted_allowed(),
+                                )
+                            })
                             .map(|content| {
                                 format!(
                                     "Excerpt from {}:\n{}",
@@ -2416,7 +2422,17 @@ impl AgentRuntime {
             embedding_config: self.embedding_config.clone(),
             web_search_config: self.web_search_config.clone(),
             anytxt_config: self.anytxt_config.clone(),
+            restricted_allowed: self.restricted_allowed(),
         }
+    }
+
+    fn restricted_allowed(&self) -> bool {
+        let provider = self
+            .llm_config
+            .as_ref()
+            .map(|cfg| cfg.provider.as_str())
+            .unwrap_or("");
+        super::data_policy::provider_allowed_for_class(&self.project_path, provider, "restricted")
     }
 
     async fn plan_tools_with_model(
@@ -4216,6 +4232,7 @@ mod tests {
             azure_model_family: None,
             api_mode: None,
             reasoning: None,
+            role_reasoning_explicit: false,
             max_tokens: None,
             max_context_size: Some(8_000),
             custom_headers: Default::default(),
@@ -4244,6 +4261,7 @@ mod tests {
             azure_model_family: None,
             api_mode: None,
             reasoning: None,
+            role_reasoning_explicit: false,
             max_tokens: None,
             max_context_size: Some(8_000),
             custom_headers: Default::default(),

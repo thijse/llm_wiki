@@ -24,6 +24,12 @@
       "supportsCancel": true
     },
     {
+      "id": "re-render",
+      "title": "Re-render from cache",
+      "description": "Rebuild the work item files from the local cache without contacting Azure DevOps.",
+      "supportsCancel": true
+    },
+    {
       "id": "preview",
       "title": "Preview work items",
       "description": "Count matching work items without writing files.",

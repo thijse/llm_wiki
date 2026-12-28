@@ -32,6 +32,7 @@ import { loadCombinedSchema } from "@/lib/schema-addenda"
 import { mergePageContent, type MergeFn } from "@/lib/page-merge"
 import { withProjectLock } from "@/lib/project-mutex"
 import { parseFrontmatter } from "@/lib/frontmatter"
+import { assertContentAllowedForProvider } from "@/lib/platform-services"
 import { makeQuerySlug } from "@/lib/wiki-filename"
 import type { FileNode } from "@/types/wiki"
 import {
@@ -832,6 +833,15 @@ async function autoIngestImpl(
     tryReadFile(`${pp}/wiki/index.md`),
     tryReadFile(`${pp}/wiki/overview.md`),
   ])
+  try {
+    await assertContentAllowedForProvider(pp, llmConfig.provider, sourceContent, `Source "${fileName}"`)
+  } catch (err) {
+    activity.updateItem(activityId, {
+      status: "error",
+      detail: err instanceof Error ? err.message : String(err),
+    })
+    throw err
+  }
   const schema = await loadCombinedSchema(rawSchema)
   if (settings().sourceWatchConfig.persistExtractedMarkdown) {
     try {
@@ -4249,6 +4259,7 @@ export async function startIngest(
     readProjectInstructionFile(pp, "purpose.md"),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
+  await assertContentAllowedForProvider(pp, llmConfig.provider, sourceContent, `Source "${getFileName(sp)}"`)
   const schema = await loadCombinedSchema(rawSchema)
 
   const systemPrompt = [

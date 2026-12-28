@@ -10,7 +10,7 @@ import { parseCommentedJson, stringifyCommentedJson } from "@/lib/commented-json
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { getFileStem, getRelativePath, normalizePath } from "@/lib/path-utils"
 import { generateWithModelRole } from "@/lib/platform-services"
-import { reviews } from "@/ports"
+import { reviews, runs } from "@/ports"
 import { isRecord } from "@/rpc/params"
 import type { FileNode } from "@/types/wiki"
 
@@ -234,6 +234,37 @@ export async function buildActivityRollups(projectPath: string): Promise<number>
  * Incremental `heavy`-model review of hub pages changed since the last check.
  * Flags stale open actions, conflicting statuses, or misattributions to Review.
  */
+/** Runs the hub review as the "hub-review" activity, so it shows on the Activity page. */
+export async function runHubReview(
+  projectPath: string,
+  options: { trigger?: string } = {},
+): Promise<{ checked: number; flagged: number }> {
+  const run = runs().start({
+    activity: "hub-review",
+    projectPath: normalizePath(projectPath),
+    trigger: options.trigger ?? "manual",
+    step: "Checking changed hub pages",
+  })
+  try {
+    const res = await reviewChangedHubPages(projectPath)
+    runs().update(run, { stats: { checked: res.checked, flagged: res.flagged } })
+    runs().finish(run, {
+      state: "done",
+      step: res.checked === 0
+        ? "No hub pages changed since the last review"
+        : `Checked ${res.checked} hub page(s); ${res.flagged} need a look on the Review page`,
+    })
+    return res
+  } catch (err) {
+    runs().finish(run, {
+      state: "failed",
+      step: "Hub review failed",
+      error: err instanceof Error ? err.message : String(err),
+    })
+    throw err
+  }
+}
+
 export async function reviewChangedHubPages(projectPath: string): Promise<{
   checked: number
   flagged: number
@@ -259,6 +290,7 @@ export async function reviewChangedHubPages(projectPath: string): Promise<{
   const wikiFiles = flattenMarkdown(wikiNodes)
   let checked = 0
   let flagged = 0
+  let modelError: string | null = null
 
   for (const full of wikiFiles) {
     const rel = getRelativePath(full, pp)
@@ -308,7 +340,10 @@ export async function reviewChangedHubPages(projectPath: string): Promise<{
         }
       }
       reviewedAtByPath[rel] = updated || new Date().toISOString().slice(0, 10)
-    } catch {
+    } catch (err) {
+      // Pages reviewed so far stay recorded; the rest are retried on the next run.
+      modelError = err instanceof Error ? err.message : String(err)
+      checked -= 1
       break
     }
     if (checked >= 5) break
@@ -322,6 +357,9 @@ export async function reviewChangedHubPages(projectPath: string): Promise<{
         defaultHeader: ["Tracks last hub-page review date per wiki page (.llm-wiki/hub-review-state.json)."],
       }),
     )
+  }
+  if (modelError !== null) {
+    throw new Error(`The heavy model could not review hub pages: ${modelError}`)
   }
 
   return { checked, flagged }

@@ -21,6 +21,18 @@ interface AdoWorkItem {
   parentId?: number
   description?: string
   tags?: string[]
+  /** Earlier states seen on previous runs, oldest first. */
+  stateHistory?: Array<{ state: string; date: string }>
+}
+
+/** Keeps a record of each state an item had: a change of state is news worth keeping. */
+export function mergeWorkItem(cached: AdoWorkItem | undefined, fresh: AdoWorkItem): AdoWorkItem {
+  const history = [...(cached?.stateHistory ?? [])]
+  if (cached && cached.state !== fresh.state) {
+    if (history.length === 0) history.push({ state: cached.state, date: cached.changedDate })
+    history.push({ state: fresh.state, date: fresh.changedDate })
+  }
+  return { ...fresh, ...(history.length > 0 ? { stateHistory: history } : {}) }
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -135,19 +147,23 @@ async function fetchFromAzureDevOps(
     throw new Error(`Azure DevOps WIQL query failed (HTTP ${wiqlRes.status})`)
   }
   const wiqlJson = (await wiqlRes.json()) as { workItems?: Array<{ id: number }> }
-  const ids = (wiqlJson.workItems ?? []).map((w) => w.id).slice(0, 200)
-  if (ids.length === 0) return []
-
-  const itemsRes = await fetch(
-    `${base}/${encodeURIComponent(projectName)}/_apis/wit/workitems?ids=${ids.join(",")}&$expand=relations&api-version=7.1`,
-    {
-      headers: { Authorization: `Basic ${auth}` },
-    },
-  )
-  if (!itemsRes.ok) {
-    throw new Error(`Azure DevOps workitems fetch failed (HTTP ${itemsRes.status})`)
+  const ids = (wiqlJson.workItems ?? []).map((w) => w.id)
+  const out: AdoWorkItem[] = []
+  // The work item API accepts at most 200 ids per request.
+  for (let i = 0; i < ids.length; i += 200) {
+    const batch = ids.slice(i, i + 200)
+    const itemsRes = await fetch(
+      `${base}/${encodeURIComponent(projectName)}/_apis/wit/workitems?ids=${batch.join(",")}&$expand=relations&api-version=7.1`,
+      {
+        headers: { Authorization: `Basic ${auth}` },
+      },
+    )
+    if (!itemsRes.ok) {
+      throw new Error(`Azure DevOps workitems fetch failed (HTTP ${itemsRes.status})`)
+    }
+    out.push(...parseWorkItems(await itemsRes.json()))
   }
-  return parseWorkItems(await itemsRes.json())
+  return out
 }
 
 async function syncAzureDevOps(ctx: PluginRunContext) {
@@ -157,20 +173,39 @@ async function syncAzureDevOps(ctx: PluginRunContext) {
   const pat = ctx.credentials.patSecret ?? ""
   const fixture = Array.isArray(ctx.input.fixtureWorkItems) ? ctx.input.fixtureWorkItems : null
 
-  const sinceIso = new Date(Date.now() - common.lookbackDays * 86_400_000).toISOString().slice(0, 10)
-  let items: AdoWorkItem[] = []
+  const prevState = await ctx.state.read()
+  const lastSynced = typeof prevState.lastSyncedDate === "string" ? prevState.lastSyncedDate : ""
+  // After the first run only items changed since the last run are fetched (with a day of overlap).
+  const sinceIso = lastSynced
+    ? new Date(Date.parse(lastSynced) - 86_400_000).toISOString().slice(0, 10)
+    : new Date(Date.now() - common.lookbackDays * 86_400_000).toISOString().slice(0, 10)
+  const noFetch = ctx.command === "re-render"
+  let fetched: AdoWorkItem[] = []
 
-  if (fixture) {
-    items = parseWorkItems(fixture)
+  if (noFetch) {
+    fetched = []
+  } else if (fixture) {
+    fetched = parseWorkItems(fixture)
   } else if (common.sourceFolder) {
-    items = await readFromExportFolder(common.sourceFolder)
+    fetched = await readFromExportFolder(common.sourceFolder)
   } else if (orgUrl && projectName && pat) {
-    items = await fetchFromAzureDevOps(orgUrl, projectName, pat, sinceIso)
+    fetched = await fetchFromAzureDevOps(orgUrl, projectName, pat, sinceIso)
   } else {
     throw new PluginConfigurationError(
       "Configure Azure DevOps organization URL, project name, and PAT (or pick an offline export folder) in Settings, Activity, Azure DevOps Work Items Connector.",
     )
   }
+
+  // A fetch returns only recently changed items; the cache holds everything seen so far.
+  const cached = new Map((await ctx.staging.list<AdoWorkItem>()).map((s) => [s.data.id, s.data]))
+  for (const item of fetched) {
+    const merged = mergeWorkItem(cached.get(item.id), item)
+    cached.set(item.id, merged)
+    if (!ctx.dryRun) {
+      await ctx.staging.write({ id: String(item.id), latestIso: merged.changedDate, data: merged })
+    }
+  }
+  const items = Array.from(cached.values()).sort((a, b) => a.id - b.id)
 
   const childrenByParent = new Map<number, AdoWorkItem[]>()
   for (const item of items) {
@@ -208,6 +243,9 @@ async function syncAzureDevOps(ctx: PluginRunContext) {
       `- State: **${item.state}**`,
       ...(item.assignedTo ? [`- Assigned to: ${item.assignedTo}`] : []),
       ...(item.description ? ["", item.description] : []),
+      ...(item.stateHistory && item.stateHistory.length > 0
+        ? ["", "## State changes", "", ...item.stateHistory.map((h) => `- ${h.date}: ${h.state}`)]
+        : []),
       ...(children.length > 0
         ? ["", "## Child items", "", ...children.map((c) => `- #${c.id} [${c.type}] ${c.title} (${c.state})`)]
         : []),
@@ -258,8 +296,14 @@ async function syncAzureDevOps(ctx: PluginRunContext) {
     confirmLargeDelete: common.confirmLargeDelete,
     itemLabel: "work item",
     totalSourceItems: items.length,
-    extraStats: { workItems: items.length },
-    nextState: { workItemsSynced: items.length, syncedAt: new Date().toISOString() },
+    extraStats: { workItems: items.length, fetched: fetched.length },
+    nextState: noFetch
+      ? undefined
+      : {
+          workItemsSynced: items.length,
+          syncedAt: new Date().toISOString(),
+          lastSyncedDate: new Date().toISOString().slice(0, 10),
+        },
   })
 }
 
@@ -268,6 +312,7 @@ startPluginWorker(
     healthCheck: () => ({ healthy: true }),
     commands: {
       run: syncAzureDevOps,
+      "re-render": syncAzureDevOps,
       preview: syncAzureDevOps,
     },
   }),

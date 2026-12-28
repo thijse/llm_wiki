@@ -2746,6 +2746,28 @@ async function submitConnectorBatch(ctx, options) {
 }
 //#endregion
 //#region examples/plugins/documents-importer-node/src/worker.ts
+var PLAIN_TEXT_EXTS = new Set([
+	".md",
+	".txt",
+	".csv",
+	".json",
+	".html",
+	".htm"
+]);
+/** Plain text is read directly; Word, Excel, PowerPoint and PDF go through the app's document reader. */
+async function readDocumentText(ctx, fullPath, dataClass) {
+	const ext = path.extname(fullPath).toLowerCase();
+	if (PLAIN_TEXT_EXTS.has(ext)) return fs.readFile(fullPath, "utf8").catch(() => "");
+	const bytes = await fs.readFile(fullPath).catch(() => null);
+	if (!bytes) return "";
+	const res = await ctx.attachments.process({
+		name: path.basename(fullPath),
+		base64: bytes.toString("base64"),
+		sizeBytes: bytes.length,
+		dataClass
+	});
+	return res.keep ? res.summary ?? "" : "";
+}
 var VERSION_SUFFIX_RE = /(?:[-_.\s]+(?:v\d+(?:\.\d+)*|draft\d*|rev\d*|final|copy(?:\s*\(\d+\))?))+$/i;
 function documentFamilyStem(fileName) {
 	const stem = path.basename(fileName, path.extname(fileName));
@@ -2761,7 +2783,7 @@ function classifyAuthorship(content, selfName) {
 async function syncDocuments(ctx) {
 	const folders = requireConfiguredFolders(ctx, "Documents & Versioned Files Connector", ["sourceFolders", "sourceFolder"]);
 	const common = readCommonConnectorConfig(ctx, ["sourceFolders", "sourceFolder"]);
-	const exts = new Set(splitCsvList(ctx.config.extensions, ".md, .txt, .csv").map((e) => e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`));
+	const exts = new Set(splitCsvList(ctx.config.extensions, ".md, .txt, .csv, .docx, .pptx, .xlsx, .pdf").map((e) => e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`));
 	const selfName = typeof ctx.config.selfName === "string" ? ctx.config.selfName.trim() : "";
 	const dirs = await discoverFoldersMatching(folders, () => true, { stopAtMatch: false });
 	const familyMap = /* @__PURE__ */ new Map();
@@ -2789,7 +2811,7 @@ async function syncDocuments(ctx) {
 	const records = [];
 	for (const entry of familyMap.values()) {
 		if (ctx.signal.aborted) return;
-		const raw = await fs.readFile(entry.fullPath, "utf8").catch(() => "");
+		const raw = ctx.dryRun ? "(preview)" : await readDocumentText(ctx, entry.fullPath, common.dataClass);
 		if (!raw.trim()) continue;
 		const authorship = classifyAuthorship(raw, selfName);
 		const dateStr = new Date(entry.mtimeMs).toISOString().slice(0, 10);

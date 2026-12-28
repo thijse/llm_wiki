@@ -2703,24 +2703,14 @@ function parseTeamsChatsArray(arr) {
 		const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : "";
 		if (!id) continue;
 		const rawType = item.chatType;
-		const chatType = rawType === "group" || rawType === "meeting" ? rawType : "oneOnOne";
+		const chatType = rawType === "group" || rawType === "meeting" || rawType === "channel" ? rawType : "oneOnOne";
 		const topic = typeof item.topic === "string" && item.topic.trim() ? item.topic.trim() : void 0;
 		const participants = Array.isArray(item.participants) ? item.participants.map((p) => normalizeDisplayName(String(p))).filter(Boolean) : [];
 		const rawMsgs = Array.isArray(item.messages) ? item.messages : [];
 		const messages = [];
 		for (const m of rawMsgs) {
-			if (!isRecord(m)) continue;
-			const body = cleanTeamsMessageHtml(typeof m.body === "string" ? m.body : isRecord(m.body) && typeof m.body.content === "string" ? m.body.content : "");
-			if (!body) continue;
-			const senderName = normalizeDisplayName(typeof m.senderName === "string" ? m.senderName : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string" ? m.from.user.displayName : "Participant");
-			const createdUtc = typeof m.createdDateTime === "string" ? m.createdDateTime : typeof m.createdUtc === "string" ? m.createdUtc : "2026-01-01T00:00:00Z";
-			messages.push({
-				id: typeof m.id === "string" ? m.id : `${id}-${messages.length + 1}`,
-				senderName,
-				senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : void 0,
-				createdUtc,
-				body
-			});
+			const parsed = parseTeamsMessage(m, `${id}-${messages.length + 1}`);
+			if (parsed) messages.push(parsed);
 		}
 		if (messages.length > 0) out.push({
 			id,
@@ -2728,6 +2718,154 @@ function parseTeamsChatsArray(arr) {
 			topic,
 			participants,
 			messages
+		});
+	}
+	return out;
+}
+function parseTeamsAttachments(raw) {
+	if (!Array.isArray(raw)) return void 0;
+	const out = [];
+	for (const a of raw) {
+		if (!isRecord(a)) continue;
+		const name = typeof a.name === "string" && a.name.trim() ? a.name.trim() : "";
+		if (!name) continue;
+		out.push({
+			name,
+			contentUrl: typeof a.contentUrl === "string" ? a.contentUrl : void 0,
+			textContent: typeof a.textContent === "string" ? a.textContent : void 0,
+			base64: typeof a.base64 === "string" ? a.base64 : void 0,
+			mimeType: typeof a.mimeType === "string" ? a.mimeType : typeof a.contentType === "string" ? a.contentType : void 0
+		});
+	}
+	return out.length > 0 ? out : void 0;
+}
+function parseTeamsMessage(m, fallbackId) {
+	if (!isRecord(m)) return null;
+	const body = cleanTeamsMessageHtml(typeof m.body === "string" ? m.body : isRecord(m.body) && typeof m.body.content === "string" ? m.body.content : "");
+	const attachments = parseTeamsAttachments(m.attachments);
+	if (!body && !attachments) return null;
+	const senderName = normalizeDisplayName(typeof m.senderName === "string" ? m.senderName : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string" ? m.from.user.displayName : "Participant");
+	const createdUtc = typeof m.createdDateTime === "string" ? m.createdDateTime : typeof m.createdUtc === "string" ? m.createdUtc : "2026-01-01T00:00:00Z";
+	const msgId = typeof m.id === "string" ? m.id : fallbackId;
+	const replies = [];
+	if (Array.isArray(m.replies)) for (const r of m.replies) {
+		const parsed = parseTeamsMessage(r, `${msgId}-r${replies.length + 1}`);
+		if (parsed) replies.push(parsed);
+	}
+	return {
+		id: msgId,
+		senderName,
+		senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : void 0,
+		createdUtc,
+		body: body || "(shared files)",
+		...replies.length > 0 ? { replies } : {},
+		...attachments ? { attachments } : {}
+	};
+}
+async function findLocalCopy(folders, name) {
+	const base = path.basename(name);
+	for (const folder of folders) {
+		const stack = [folder];
+		let visited = 0;
+		while (stack.length > 0 && visited < 5e3) {
+			const dir = stack.pop();
+			visited += 1;
+			const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+			for (const e of entries) {
+				const full = path.join(dir, e.name);
+				if (e.isDirectory()) stack.push(full);
+				else if (e.name.toLowerCase() === base.toLowerCase()) return full;
+			}
+		}
+	}
+	return null;
+}
+/**
+* Fills `summary` on each shared file of fresh messages. Tries the text the chat tool sent,
+* then a synced local copy (company file servers often refuse direct downloads), then a download.
+*/
+async function processSharedFiles(chats, sources) {
+	const handle = async (att) => {
+		if (att.summary !== void 0) return att;
+		let input = null;
+		if (att.textContent?.trim() || att.base64) input = {
+			textContent: att.textContent,
+			base64: att.base64,
+			mimeType: att.mimeType
+		};
+		else {
+			const local = await findLocalCopy(sources.localFolders, att.name);
+			if (local) input = {
+				base64: (await fs.readFile(local)).toString("base64"),
+				mimeType: att.mimeType
+			};
+			else if (sources.download && att.contentUrl) input = await sources.download(att);
+		}
+		if (!input) return att;
+		const res = await sources.process({
+			name: att.name,
+			...input
+		});
+		return {
+			name: att.name,
+			contentUrl: att.contentUrl,
+			mimeType: att.mimeType,
+			summary: res.keep ? res.summary ?? "" : ""
+		};
+	};
+	const out = [];
+	for (const chat of chats) {
+		const messages = [];
+		for (const m of chat.messages) {
+			const attachments = m.attachments ? await Promise.all(m.attachments.map(handle)) : void 0;
+			messages.push(attachments ? {
+				...m,
+				attachments
+			} : m);
+		}
+		out.push({
+			...chat,
+			messages
+		});
+	}
+	return out;
+}
+/** Adds newly fetched messages to a cached conversation; a message seen again replaces the cached copy. */
+function mergeConversation(cached, fresh) {
+	if (!cached) return fresh;
+	const byId = /* @__PURE__ */ new Map();
+	for (const m of cached.messages) byId.set(m.id, m);
+	for (const m of fresh.messages) byId.set(m.id, m);
+	const participants = Array.from(new Set([...cached.participants, ...fresh.participants]));
+	return {
+		...cached,
+		...fresh,
+		topic: fresh.topic ?? cached.topic,
+		participants,
+		messages: Array.from(byId.values()).sort((a, b) => a.createdUtc.localeCompare(b.createdUtc))
+	};
+}
+/**
+* Keeps, per conversation, every cached message of the weeks that received a fresh message.
+* Weekly files are rewritten whole, so they must be built from all messages of that week.
+*/
+function selectTouchedWeeks(merged, fresh) {
+	const touched = /* @__PURE__ */ new Set();
+	const touchedDigestWeeks = /* @__PURE__ */ new Set();
+	for (const chat of fresh) for (const m of chat.messages) {
+		const { weekKey } = isoWeekKey(m.createdUtc);
+		touched.add(`${chat.id}::${weekKey}`);
+		touchedDigestWeeks.add(weekKey);
+	}
+	const out = [];
+	for (const chat of merged) {
+		const msgs = chat.messages.filter((m) => {
+			const { weekKey } = isoWeekKey(m.createdUtc);
+			return touched.has(`${chat.id}::${weekKey}`) || touchedDigestWeeks.has(weekKey);
+		});
+		if (msgs.length > 0) out.push({
+			...chat,
+			messages: msgs
 		});
 	}
 	return out;
@@ -2797,7 +2935,10 @@ async function buildChatSourceRecords(chats, options) {
 			const stamp = m.createdUtc.slice(0, 16).replace("T", " ");
 			const mineTag = selfNorm && m.senderName.toLowerCase() === selfNorm ? " (me)" : "";
 			lines.push(`### ${stamp} — ${m.senderName}${mineTag}`, "", m.body, "");
-			if (m.attachments && m.attachments.length > 0) lines.push(`Shared files: ${m.attachments.map((a) => a.name).join(", ")}`, "");
+			if (m.attachments && m.attachments.length > 0) {
+				lines.push(`Shared files: ${m.attachments.map((a) => a.name).join(", ")}`, "");
+				for (const a of m.attachments) if (a.summary?.trim()) lines.push(`#### Shared file: ${a.name}`, "", a.summary.trim(), "");
+			}
 			if (m.replies && m.replies.length > 0) {
 				for (const r of m.replies) {
 					const rStamp = r.createdUtc.slice(0, 16).replace("T", " ");
@@ -3020,6 +3161,18 @@ function extractTextContent(content) {
 	if (!Array.isArray(content)) return typeof content === "string" ? content : "";
 	return content.filter((c) => isRecord(c) && c.type === "text" && typeof c.text === "string").map((c) => String(c.text)).join("\n").trim();
 }
+function extractImageContent(content) {
+	if (!Array.isArray(content)) return null;
+	for (const item of content) if (isRecord(item) && item.type === "image" && typeof item.data === "string" && item.data.trim()) {
+		const mime = typeof item.mimeType === "string" ? item.mimeType.toLowerCase() : "image/jpeg";
+		const ext = mime.includes("png") ? ".png" : mime.includes("webp") ? ".webp" : ".jpg";
+		return {
+			base64: item.data.trim(),
+			ext
+		};
+	}
+	return null;
+}
 function tryParseJsonFromToolResult(res) {
 	if (!isRecord(res)) return null;
 	const text = extractTextContent(res.content);
@@ -3130,8 +3283,33 @@ async function readTeamsChatsViaMcp(options) {
 				}
 			}
 		}
+		let recent = filterChatsSince(chats, overlapSinceIso(options.sinceIso));
+		if (options.sharedFiles && !options.signal?.aborted) {
+			const fileTool = [
+				"teams_get_file",
+				"teams_get_shared_file",
+				"teams_read_file"
+			].find((t) => client.hasTool(t));
+			recent = await processSharedFiles(recent, {
+				...options.sharedFiles,
+				download: fileTool ? async (att) => {
+					const res = await client.callReadOnlyTool(fileTool, {
+						url: att.contentUrl,
+						name: att.name
+					}).catch(() => null);
+					const image = isRecord(res) ? extractImageContent(res.content) : null;
+					if (image) return { base64: image.base64 };
+					const parsed = tryParseJsonFromToolResult(res);
+					if (isRecord(parsed) && typeof parsed.base64 === "string") return {
+						base64: parsed.base64,
+						mimeType: typeof parsed.mimeType === "string" ? parsed.mimeType : void 0
+					};
+					return null;
+				} : void 0
+			});
+		}
 		return {
-			chats: filterChatsSince(chats, overlapSinceIso(options.sinceIso)),
+			chats: recent,
 			detectedSelfName
 		};
 	} finally {
@@ -3164,45 +3342,58 @@ async function syncTeamsChats(ctx) {
 	const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto";
 	const fixtureChats = Array.isArray(ctx.input.fixtureChats) ? ctx.input.fixtureChats : null;
 	const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : void 0;
+	const sharedFolders = typeof ctx.config.sharedFilesFolder === "string" && ctx.config.sharedFilesFolder.trim() ? [ctx.config.sharedFilesFolder.trim()] : [];
+	const sharedFiles = ctx.dryRun || ctx.config.processSharedFiles === false ? void 0 : {
+		localFolders: sharedFolders,
+		process: (att) => ctx.attachments.process({
+			...att,
+			dataClass: common.dataClass
+		})
+	};
 	const prevState = await ctx.state.read();
 	const sinceIso = typeof prevState.lastMessageUtc === "string" && prevState.lastMessageUtc ? prevState.lastMessageUtc : (/* @__PURE__ */ new Date(Date.now() - common.lookbackDays * 864e5)).toISOString();
 	let chats = [];
 	let detectedSelfName = "";
 	const noFetch = ctx.command === "re-render" || ctx.input.noFetch === true;
 	if (noFetch) chats = (await ctx.staging.list()).map((s) => s.data);
-	else if (fixtureChats) chats = parseTeamsChatsArray(fixtureChats);
-	else if (sourceMode === "export-folder") {
+	else if (fixtureChats) {
+		chats = parseTeamsChatsArray(fixtureChats);
+		if (sharedFiles) chats = await processSharedFiles(chats, sharedFiles);
+	} else if (sourceMode === "export-folder" || sourceMode !== "msteams-mcp" && exportFolder) {
 		if (!exportFolder) throw new PluginConfigurationError("Choose a Teams export folder in Settings, Activity, Teams Chats Connector first.");
 		chats = await readTeamsChatsFromFolder(exportFolder);
-	} else if (sourceMode === "msteams-mcp") {
-		const live = await readTeamsChatsViaMcp({
-			mcpServerScript,
-			sinceIso,
-			pluginDisplayName: "Teams Chats Connector",
-			signal: ctx.signal
+		if (sharedFiles) chats = await processSharedFiles(chats, {
+			...sharedFiles,
+			localFolders: [...sharedFiles.localFolders, exportFolder]
 		});
-		chats = live.chats;
-		detectedSelfName = live.detectedSelfName;
-	} else if (exportFolder) chats = await readTeamsChatsFromFolder(exportFolder);
-	else {
+	} else {
 		const live = await readTeamsChatsViaMcp({
 			mcpServerScript,
 			sinceIso,
 			pluginDisplayName: "Teams Chats Connector",
-			signal: ctx.signal
+			signal: ctx.signal,
+			sharedFiles
 		});
 		chats = live.chats;
 		detectedSelfName = live.detectedSelfName;
 	}
 	const selfName = (typeof ctx.config.selfName === "string" ? ctx.config.selfName.trim() : "") || detectedSelfName;
 	const digestMaxMessages = typeof ctx.config.digestMaxMessages === "number" ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages))) : 2;
-	if (!noFetch && !ctx.dryRun) for (const chat of chats) await ctx.staging.write({
-		id: chat.id,
-		messageCount: chat.messages.length,
-		latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
-		data: chat
-	});
-	const rawRecords = await buildChatSourceRecords(chats, {
+	let renderChats = chats;
+	if (!noFetch) {
+		const staged = await ctx.staging.list();
+		const cachedById = new Map(staged.map((s) => [s.id, s.data]));
+		const merged = chats.map((chat) => mergeConversation(cachedById.get(chat.id), chat));
+		const mergedIds = new Set(merged.map((c) => c.id));
+		renderChats = selectTouchedWeeks([...merged, ...staged.filter((s) => !mergedIds.has(s.id)).map((s) => s.data)], chats);
+		if (!ctx.dryRun) for (const chat of merged) await ctx.staging.write({
+			id: chat.id,
+			messageCount: chat.messages.length,
+			latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
+			data: chat
+		});
+	}
+	const rawRecords = await buildChatSourceRecords(renderChats, {
 		selfName,
 		digestMaxMessages,
 		dataClass: common.dataClass
@@ -3225,7 +3416,7 @@ async function syncTeamsChats(ctx) {
 	const records = rawRecords.flatMap((rec) => {
 		const dec = decisionById.get(rec.id);
 		if (!dec) return [rec];
-		if (dec.action === "skip" || dec.action === "inbox") return [];
+		if (dec.action === "skip" || dec.action === "inbox" || dec.action === "low") return [];
 		const content = dec.inShortBlock ? `${dec.inShortBlock}\n\n${dec.redactedContent}` : dec.redactedContent;
 		return [{
 			...rec,

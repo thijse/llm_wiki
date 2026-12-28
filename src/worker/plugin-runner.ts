@@ -36,6 +36,7 @@ import {
   triageSourceCandidates,
   type TriageCandidateInput,
 } from "@/lib/source-triage"
+import { appendToTriageDigest, digestSummary } from "@/lib/triage-digest"
 import {
   assertSafePackageRelPath,
   checkNodeVersionRequirement,
@@ -862,6 +863,25 @@ export class PluginRunner {
           const decisions = await triageSourceCandidates(projectPath, summary.manifest.id, candidates, {
             useAi: p.useAi === true,
           })
+          if (!dryRun) {
+            const byId = new Map(candidates.map((c) => [c.id, c]))
+            await appendToTriageDigest(
+              projectPath,
+              summary.manifest.id,
+              decisions
+                .filter((d) => d.action === "low")
+                .map((d) => {
+                  const c = byId.get(d.id)
+                  return {
+                    id: d.id,
+                    title: c?.title ?? d.id,
+                    date: c?.date,
+                    dataClass: c?.dataClass,
+                    summary: digestSummary(d.verdict.knowledge, d.redactedContent),
+                  }
+                }),
+            )
+          }
           return { decisions }
         })
 

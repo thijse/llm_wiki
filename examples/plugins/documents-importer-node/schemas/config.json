@@ -13,8 +13,8 @@
       "type": "string",
       "title": "Allowed file extensions",
       "description": "Comma-separated file endings to read from the configured folders.",
-      "help": "Controls which text-readable document extensions are imported (default: '.md, .txt, .csv'). Files sharing the same base name with version tags like v1, v2, or final are grouped together so only the latest version is kept.",
-      "default": ".md, .txt, .csv"
+      "help": "Controls which kinds of files are imported (default: '.md, .txt, .csv, .docx, .pptx, .xlsx, .pdf'). Word, PowerPoint, Excel and PDF files are turned into text by the app first. Files sharing the same base name with version tags like v1, v2, or final are grouped together so only the latest version is kept.",
+      "default": ".md, .txt, .csv, .docx, .pptx, .xlsx, .pdf"
     },
     "selfName": {
       "type": "string",

@@ -6,6 +6,7 @@
  */
 import { fileExists, readFile } from "@/commands/fs"
 import { invoke } from "@/commands/host"
+import { parseFrontmatter } from "@/lib/frontmatter"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { resolveModelRoleConfig } from "@/lib/llm-task-routing"
@@ -131,6 +132,24 @@ async function loadProjectDataPolicy(projectPath: string): Promise<DataPolicy> {
   } catch {
     return {}
   }
+}
+
+/** Throws when `content` is marked `data_class: restricted` and the policy keeps it from `provider`. */
+export async function assertContentAllowedForProvider(
+  projectPath: string,
+  provider: string,
+  content: string,
+  label: string,
+): Promise<void> {
+  const raw = parseFrontmatter(content).frontmatter?.data_class
+  const dataClass = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+  if (dataClass !== "restricted") return
+  const policy = await loadProjectDataPolicy(projectPath)
+  if (isProviderAllowedForDataClass(provider, "restricted", policy)) return
+  throw new Error(
+    `${label} is marked restricted, and the project data policy does not allow sending it to "${provider}". ` +
+      "Use a local model, or allow this provider in Settings, Activity, Processing sources.",
+  )
 }
 
 export function isProviderAllowedForDataClass(

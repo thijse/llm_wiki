@@ -22,6 +22,7 @@ use walkdir::WalkDir;
 use crate::commands::external_search::file_url_for_path;
 use crate::commands::search::{self, SearchEmbeddingConfig};
 
+use super::data_policy;
 use super::types::{AgentKnowledgeContext, AgentReference, AgentVersionSummary};
 use super::workspace::{agent_workspace_path, AGENT_WORKSPACE_DIR};
 
@@ -98,6 +99,8 @@ pub struct ToolContext<'a> {
     pub embedding_config: Option<SearchEmbeddingConfig>,
     pub web_search_config: Option<WebSearchConfig>,
     pub anytxt_config: Option<AnyTxtConfig>,
+    /// False when the project data policy keeps `restricted` pages away from the chat model.
+    pub restricted_allowed: bool,
 }
 
 impl ToolRegistry for BuiltinToolRegistry {
@@ -182,18 +185,22 @@ impl ToolRegistry for BuiltinToolRegistry {
                             .and_then(Value::as_str)
                             .map(str::to_string),
                     };
-                    serde_json::to_value(
-                        run_wiki_search_with_options(
-                            context.project_path.to_string(),
-                            query,
-                            top_k,
-                            include_content,
-                            context.embedding_config,
-                            Some(search_opts),
-                        )
-                        .await?,
+                    let mut output = run_wiki_search_with_options(
+                        context.project_path.to_string(),
+                        query,
+                        top_k,
+                        include_content,
+                        context.embedding_config,
+                        Some(search_opts),
                     )
-                    .map_err(|err| format!("Failed to serialize wiki.search result: {err}"))
+                    .await?;
+                    output.references = data_policy::filter_references(
+                        context.project_path,
+                        output.references,
+                        context.restricted_allowed,
+                    );
+                    serde_json::to_value(output)
+                        .map_err(|err| format!("Failed to serialize wiki.search result: {err}"))
                 }
                 "wiki.read_page" => {
                     let path = input
@@ -203,6 +210,11 @@ impl ToolRegistry for BuiltinToolRegistry {
                         .filter(|path| !path.is_empty())
                         .ok_or_else(|| "wiki.read_page requires path".to_string())?;
                     let content = read_wiki_page(context.project_path, path)?;
+                    if !data_policy::content_allowed(&content, context.restricted_allowed) {
+                        return Err(format!(
+                            "{path} is marked restricted, and the project data policy does not allow this chat model to read it"
+                        ));
+                    }
                     let normalized_path = normalize_rel_path(path);
                     let mut knowledge_context = build_knowledge_context_index(context.project_path)
                         .remove(&normalized_path);
@@ -262,6 +274,11 @@ impl ToolRegistry for BuiltinToolRegistry {
                     })
                     .await
                     .map_err(|err| format!("source.search worker failed: {err}"))??;
+                    let references = data_policy::filter_references(
+                        context.project_path,
+                        references,
+                        context.restricted_allowed,
+                    );
                     serde_json::to_value(references)
                         .map_err(|err| format!("Failed to serialize source.search result: {err}"))
                 }
@@ -277,6 +294,11 @@ impl ToolRegistry for BuiltinToolRegistry {
                     })
                     .await
                     .map_err(|err| format!("graph.search worker failed: {err}"))??;
+                    let references = data_policy::filter_references(
+                        context.project_path,
+                        references,
+                        context.restricted_allowed,
+                    );
                     serde_json::to_value(references)
                         .map_err(|err| format!("Failed to serialize graph.search result: {err}"))
                 }
@@ -3253,6 +3275,7 @@ mod tests {
             embedding_config: None,
             web_search_config: None,
             anytxt_config: None,
+            restricted_allowed: true,
         };
         let read = registry
             .execute(
@@ -3283,6 +3306,7 @@ mod tests {
             embedding_config: None,
             web_search_config: None,
             anytxt_config: None,
+            restricted_allowed: true,
         };
         let output = registry
             .execute(

@@ -1,5 +1,6 @@
 import { loadSourceExclusions, readSourceExclusionsText, saveSourceExclusionsText } from "@/lib/source-exclusions"
 import { submitSourceBatch } from "@/lib/source-submission"
+import { appendToTriageDigest, digestSummary } from "@/lib/triage-digest"
 import {
   formatInShortBlock,
   loadTriageCache,
@@ -86,6 +87,16 @@ export async function resolveTriageInboxItem(
         },
       ],
     })
+  } else if (action === "work-low" && target) {
+    await appendToTriageDigest(projectPath, pluginId, [
+      {
+        id: target.id,
+        title: target.title,
+        date: target.date,
+        dataClass: target.dataClass,
+        summary: digestSummary(verdict.knowledge, target.content),
+      },
+    ])
   }
 
   return remaining

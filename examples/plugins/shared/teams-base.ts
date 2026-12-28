@@ -29,6 +29,8 @@ export interface TeamsChatAttachment {
   textContent?: string
   base64?: string
   mimeType?: string
+  /** Readable text or image description from the host; set once the file was processed. */
+  summary?: string
 }
 
 export interface TeamsChatMessage {
@@ -311,7 +313,7 @@ export function parseTeamsChatsArray(arr: readonly unknown[]): TeamsConversation
     if (!id) continue
     const rawType = item.chatType
     const chatType: TeamsConversation["chatType"] =
-      rawType === "group" || rawType === "meeting" ? rawType : "oneOnOne"
+      rawType === "group" || rawType === "meeting" || rawType === "channel" ? rawType : "oneOnOne"
     const topic = typeof item.topic === "string" && item.topic.trim() ? item.topic.trim() : undefined
     const participants = Array.isArray(item.participants)
       ? item.participants.map((p) => normalizeDisplayName(String(p))).filter(Boolean)
@@ -319,37 +321,189 @@ export function parseTeamsChatsArray(arr: readonly unknown[]): TeamsConversation
     const rawMsgs = Array.isArray(item.messages) ? item.messages : []
     const messages: TeamsChatMessage[] = []
     for (const m of rawMsgs) {
-      if (!isRecord(m)) continue
-      const bodyRaw = typeof m.body === "string"
-        ? m.body
-        : isRecord(m.body) && typeof m.body.content === "string"
-          ? m.body.content
-          : ""
-      const body = cleanTeamsMessageHtml(bodyRaw)
-      if (!body) continue
-      const senderName = normalizeDisplayName(
-        typeof m.senderName === "string"
-          ? m.senderName
-          : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string"
-            ? m.from.user.displayName
-            : "Participant",
-      )
-      const createdUtc = typeof m.createdDateTime === "string"
-        ? m.createdDateTime
-        : typeof m.createdUtc === "string"
-          ? m.createdUtc
-          : "2026-01-01T00:00:00Z"
-      messages.push({
-        id: typeof m.id === "string" ? m.id : `${id}-${messages.length + 1}`,
-        senderName,
-        senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : undefined,
-        createdUtc,
-        body,
-      })
+      const parsed = parseTeamsMessage(m, `${id}-${messages.length + 1}`)
+      if (parsed) messages.push(parsed)
     }
     if (messages.length > 0) {
       out.push({ id, chatType, topic, participants, messages })
     }
+  }
+  return out
+}
+
+function parseTeamsAttachments(raw: unknown): TeamsChatAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: TeamsChatAttachment[] = []
+  for (const a of raw) {
+    if (!isRecord(a)) continue
+    const name = typeof a.name === "string" && a.name.trim() ? a.name.trim() : ""
+    if (!name) continue
+    out.push({
+      name,
+      contentUrl: typeof a.contentUrl === "string" ? a.contentUrl : undefined,
+      textContent: typeof a.textContent === "string" ? a.textContent : undefined,
+      base64: typeof a.base64 === "string" ? a.base64 : undefined,
+      mimeType: typeof a.mimeType === "string"
+        ? a.mimeType
+        : typeof a.contentType === "string" ? a.contentType : undefined,
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseTeamsMessage(m: unknown, fallbackId: string): TeamsChatMessage | null {
+  if (!isRecord(m)) return null
+  const bodyRaw = typeof m.body === "string"
+    ? m.body
+    : isRecord(m.body) && typeof m.body.content === "string"
+      ? m.body.content
+      : ""
+  const body = cleanTeamsMessageHtml(bodyRaw)
+  const attachments = parseTeamsAttachments(m.attachments)
+  if (!body && !attachments) return null
+  const senderName = normalizeDisplayName(
+    typeof m.senderName === "string"
+      ? m.senderName
+      : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string"
+        ? m.from.user.displayName
+        : "Participant",
+  )
+  const createdUtc = typeof m.createdDateTime === "string"
+    ? m.createdDateTime
+    : typeof m.createdUtc === "string"
+      ? m.createdUtc
+      : "2026-01-01T00:00:00Z"
+  const msgId = typeof m.id === "string" ? m.id : fallbackId
+  const replies: TeamsChatMessage[] = []
+  if (Array.isArray(m.replies)) {
+    for (const r of m.replies) {
+      const parsed = parseTeamsMessage(r, `${msgId}-r${replies.length + 1}`)
+      if (parsed) replies.push(parsed)
+    }
+  }
+  return {
+    id: msgId,
+    senderName,
+    senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : undefined,
+    createdUtc,
+    body: body || "(shared files)",
+    ...(replies.length > 0 ? { replies } : {}),
+    ...(attachments ? { attachments } : {}),
+  }
+}
+
+export interface SharedFileSources {
+  /** Folders that hold synced copies of shared files (for example a local OneDrive folder). */
+  localFolders: readonly string[]
+  /** Downloads a file by its link; return null when it cannot be fetched. */
+  download?: (att: TeamsChatAttachment) => Promise<{ base64: string; mimeType?: string } | null>
+  /** Turns file bytes or text into readable text (the host's attachment processing). */
+  process: (att: { name: string; base64?: string; textContent?: string; mimeType?: string }) => Promise<{
+    keep: boolean
+    summary?: string
+  }>
+}
+
+async function findLocalCopy(folders: readonly string[], name: string): Promise<string | null> {
+  const base = path.basename(name)
+  for (const folder of folders) {
+    const stack = [folder]
+    let visited = 0
+    while (stack.length > 0 && visited < 5_000) {
+      const dir = stack.pop() as string
+      visited += 1
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const e of entries) {
+        const full = path.join(dir, e.name)
+        if (e.isDirectory()) stack.push(full)
+        else if (e.name.toLowerCase() === base.toLowerCase()) return full
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Fills `summary` on each shared file of fresh messages. Tries the text the chat tool sent,
+ * then a synced local copy (company file servers often refuse direct downloads), then a download.
+ */
+export async function processSharedFiles(
+  chats: readonly TeamsConversation[],
+  sources: SharedFileSources,
+): Promise<TeamsConversation[]> {
+  const handle = async (att: TeamsChatAttachment): Promise<TeamsChatAttachment> => {
+    if (att.summary !== undefined) return att
+    let input: { base64?: string; textContent?: string; mimeType?: string } | null = null
+    if (att.textContent?.trim() || att.base64) {
+      input = { textContent: att.textContent, base64: att.base64, mimeType: att.mimeType }
+    } else {
+      const local = await findLocalCopy(sources.localFolders, att.name)
+      if (local) {
+        input = { base64: (await fs.readFile(local)).toString("base64"), mimeType: att.mimeType }
+      } else if (sources.download && att.contentUrl) {
+        input = await sources.download(att)
+      }
+    }
+    if (!input) return att
+    const res = await sources.process({ name: att.name, ...input })
+    return { name: att.name, contentUrl: att.contentUrl, mimeType: att.mimeType, summary: res.keep ? res.summary ?? "" : "" }
+  }
+  const out: TeamsConversation[] = []
+  for (const chat of chats) {
+    const messages: TeamsChatMessage[] = []
+    for (const m of chat.messages) {
+      const attachments = m.attachments ? await Promise.all(m.attachments.map(handle)) : undefined
+      messages.push(attachments ? { ...m, attachments } : m)
+    }
+    out.push({ ...chat, messages })
+  }
+  return out
+}
+
+/** Adds newly fetched messages to a cached conversation; a message seen again replaces the cached copy. */
+export function mergeConversation(
+  cached: TeamsConversation | null | undefined,
+  fresh: TeamsConversation,
+): TeamsConversation {
+  if (!cached) return fresh
+  const byId = new Map<string, TeamsChatMessage>()
+  for (const m of cached.messages) byId.set(m.id, m)
+  for (const m of fresh.messages) byId.set(m.id, m)
+  const participants = Array.from(new Set([...cached.participants, ...fresh.participants]))
+  return {
+    ...cached,
+    ...fresh,
+    topic: fresh.topic ?? cached.topic,
+    participants,
+    messages: Array.from(byId.values()).sort((a, b) => a.createdUtc.localeCompare(b.createdUtc)),
+  }
+}
+
+/**
+ * Keeps, per conversation, every cached message of the weeks that received a fresh message.
+ * Weekly files are rewritten whole, so they must be built from all messages of that week.
+ */
+export function selectTouchedWeeks(
+  merged: readonly TeamsConversation[],
+  fresh: readonly TeamsConversation[],
+): TeamsConversation[] {
+  const touched = new Set<string>()
+  const touchedDigestWeeks = new Set<string>()
+  for (const chat of fresh) {
+    for (const m of chat.messages) {
+      const { weekKey } = isoWeekKey(m.createdUtc)
+      touched.add(`${chat.id}::${weekKey}`)
+      touchedDigestWeeks.add(weekKey)
+    }
+  }
+  const out: TeamsConversation[] = []
+  for (const chat of merged) {
+    // A digest file lists every small chat of its week, so a touched week needs all chats of that week.
+    const msgs = chat.messages.filter((m) => {
+      const { weekKey } = isoWeekKey(m.createdUtc)
+      return touched.has(`${chat.id}::${weekKey}`) || touchedDigestWeeks.has(weekKey)
+    })
+    if (msgs.length > 0) out.push({ ...chat, messages: msgs })
   }
   return out
 }
@@ -654,6 +808,9 @@ export async function buildChatSourceRecords(
       lines.push(`### ${stamp} — ${m.senderName}${mineTag}`, "", m.body, "")
       if (m.attachments && m.attachments.length > 0) {
         lines.push(`Shared files: ${m.attachments.map((a) => a.name).join(", ")}`, "")
+        for (const a of m.attachments) {
+          if (a.summary?.trim()) lines.push(`#### Shared file: ${a.name}`, "", a.summary.trim(), "")
+        }
       }
       if (m.replies && m.replies.length > 0) {
         for (const r of m.replies) {

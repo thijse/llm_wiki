@@ -587,7 +587,14 @@
         "title": "活动",
         "description": "配置每个导入器、整理器和维护任务，并选择它们的运行方式。",
         "builtInGroup": "内置活动",
-        "pluginsGroup": "连接器与整理器插件",
+        "pluginsGroup": "插件活动",
+        "builtInBadge": "内置",
+        "pluginBadge": "插件",
+        "groupBy": "分组方式",
+        "sortBy": "排序方式",
+        "origin": "内置或插件",
+        "activityType": "活动类型",
+        "activityName": "名称",
         "managePlugins": "安装或重新加载插件",
         "triggersHeading": "自动运行条件",
         "triggersHint": "可自由组合下方任意触发条件。上次运行时间与累计计数会在重启应用后继续保留。",
@@ -1491,6 +1498,10 @@
       "people-name-resolver": {
         "name": "人名解析器",
         "description": "将全名、缩写、电子邮箱和简称链接到对应的人物页面。"
+      },
+      "hub-review": {
+        "name": "核心页面检查",
+        "description": "每周由最强的模型阅读有变化的项目、组织和人物页面，把过时的待办事项、相互矛盾的事实或写错的人名放到审阅页面。"
       }
     }
   },

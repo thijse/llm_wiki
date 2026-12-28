@@ -4,6 +4,13 @@ using LlmWiki.PluginSdk;
 
 namespace LlmWiki.Mail;
 
+public sealed record MailTriageFacts(
+    IReadOnlyDictionary<string, string>? Headers,
+    int RecipientCount,
+    int MessageCount,
+    int AttachmentCount,
+    IReadOnlyList<string> AttachmentNames);
+
 public static class MailGrouping
 {
     public const string DefaultTriagePrompt =
@@ -11,6 +18,12 @@ public static class MailGrouping
         "Decide whether it contains durable project knowledge ('thread'), low-priority background ('digest'), or noise ('skip').";
 
     public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
+        IEnumerable<MailMessageItem> messages,
+        MailFilterRules rules) =>
+        BuildSourceRecordsWithMessages(messages, rules).Select(r => r.Record).ToList();
+
+    /// <summary>Like <see cref="BuildSourceRecords"/>, with the messages each record was built from.</summary>
+    public static IReadOnlyList<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)> BuildSourceRecordsWithMessages(
         IEnumerable<MailMessageItem> messages,
         MailFilterRules rules)
     {
@@ -35,7 +48,7 @@ public static class MailGrouping
             }
         }
 
-        var results = new List<PluginSourceRecord>();
+        var results = new List<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)>();
 
         // 1. Group conversation threads into monthly buckets (splits long threads cleanly by month).
         var byConvMonth = threadItems
@@ -76,7 +89,7 @@ public static class MailGrouping
                 var markdown = FormatThreadMarkdown(title, firstDate, rules.DataClass, chunk);
 
                 var people = CollectParticipants(chunk);
-                results.Add(new PluginSourceRecord(
+                results.Add((new PluginSourceRecord(
                     Id: stableId,
                     Title: title,
                     Content: markdown,
@@ -84,7 +97,7 @@ public static class MailGrouping
                     RelativePath: relPath,
                     DataClass: rules.DataClass,
                     Tags: new[] { "mail" },
-                    People: people));
+                    People: people), chunk));
             }
         }
 
@@ -108,17 +121,59 @@ public static class MailGrouping
             var relPath = $"mail/digests/mail-digest-{weekKey.ToLowerInvariant()}.md";
             var markdown = FormatDigestMarkdown(title, lastDate, rules.DataClass, ordered);
 
-            results.Add(new PluginSourceRecord(
+            results.Add((new PluginSourceRecord(
                 Id: stableId,
                 Title: title,
                 Content: markdown,
                 Date: lastDate,
                 RelativePath: relPath,
                 DataClass: rules.DataClass,
-                Tags: new[] { "mail", "digest" }));
+                Tags: new[] { "mail", "digest" }), ordered));
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// Thread files are rewritten whole, so they must be built from every cached message of each
+    /// thread-month (and digest week) that received fresh mail, not only from the fresh messages.
+    /// </summary>
+    public static IReadOnlyList<MailMessageItem> SelectAffectedMessages(
+        IEnumerable<MailMessageItem> allCached,
+        IEnumerable<MailMessageItem> fresh,
+        MailFilterRules rules)
+    {
+        var touchedThreads = new HashSet<string>(StringComparer.Ordinal);
+        var touchedWeeks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var m in fresh)
+        {
+            if (MatchesAny(m.Subject, rules.DigestSubjectPatterns))
+                touchedWeeks.Add(IsoWeekKey(m.ReceivedUtc.UtcDateTime));
+            else
+                touchedThreads.Add(ThreadMonthKey(m));
+        }
+
+        var byId = new Dictionary<string, MailMessageItem>(StringComparer.Ordinal);
+        foreach (var m in allCached.Concat(fresh))
+        {
+            var isDigest = MatchesAny(m.Subject, rules.DigestSubjectPatterns);
+            var hit = isDigest
+                ? touchedWeeks.Contains(IsoWeekKey(m.ReceivedUtc.UtcDateTime))
+                : touchedThreads.Contains(ThreadMonthKey(m));
+            if (hit) byId[MessageKey(m)] = m;
+        }
+        return byId.Values.ToList();
+    }
+
+    public static string MessageKey(MailMessageItem m) =>
+        !string.IsNullOrWhiteSpace(m.InternetMessageId) ? m.InternetMessageId! : m.EntryId;
+
+    private static string ThreadMonthKey(MailMessageItem m)
+    {
+        var convKey = !string.IsNullOrWhiteSpace(m.ConversationId)
+            ? m.ConversationId.Trim()
+            : MailCleaner.NormalizeSubject(m.Subject).ToLowerInvariant();
+        return $"{convKey}|{m.ReceivedUtc.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture)}";
     }
 
     private static List<List<MailMessageItem>> SplitIntoBoundedParts(
@@ -177,6 +232,7 @@ public static class MailGrouping
         sb.AppendLine($"title: \"{EscapeYaml(title)}\"");
         sb.AppendLine($"date: {date}");
         sb.AppendLine($"data_class: {dataClass}");
+        sb.AppendLine($"role: {MailRole(messages)}");
         sb.AppendLine($"message_ids: [{string.Join(", ", msgIds.Select(id => $"\"{EscapeYaml(id)}\""))}]");
         if (people.Count > 0)
         {
@@ -194,7 +250,7 @@ public static class MailGrouping
             var sender = string.IsNullOrWhiteSpace(m.SenderEmail)
                 ? m.SenderName
                 : $"{m.SenderName} <{m.SenderEmail}>";
-            sb.AppendLine($"## {stamp} — {sender}");
+            sb.AppendLine($"## {stamp} — {sender}{(m.IsMine ? " (me)" : string.Empty)}");
             if (m.Recipients.Count > 0)
             {
                 sb.AppendLine($"To: {string.Join(", ", m.Recipients)}");
@@ -203,9 +259,43 @@ public static class MailGrouping
             var cleaned = MailCleaner.CleanBody(m.BodyText);
             sb.AppendLine(string.IsNullOrEmpty(cleaned) ? "(Empty message body)" : cleaned);
             sb.AppendLine();
+            foreach (var att in m.Attachments ?? Array.Empty<MailAttachmentItem>())
+            {
+                if (string.IsNullOrWhiteSpace(att.Summary)) continue;
+                sb.AppendLine($"### Attachment: {att.Name}");
+                sb.AppendLine();
+                sb.AppendLine(att.Summary.Trim());
+                sb.AppendLine();
+            }
         }
 
         return sb.ToString().TrimEnd() + "\n";
+    }
+
+    /// <summary>"output" when only you wrote, "input" when only others did, otherwise "both".</summary>
+    public static string MailRole(IReadOnlyList<MailMessageItem> messages)
+    {
+        var mine = messages.Count(m => m.IsMine);
+        if (mine == 0) return "input";
+        return mine == messages.Count ? "output" : "both";
+    }
+
+    /// <summary>Facts triage needs per thread file: bulk-mail headers, widest recipient list, counts.</summary>
+    public static MailTriageFacts TriageFacts(IReadOnlyList<MailMessageItem> list)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in list)
+        {
+            foreach (var (k, v) in m.Headers ?? new Dictionary<string, string>()) headers[k] = v;
+        }
+        // Your own messages are never bulk mail, so a thread you wrote in is not dropped by headers.
+        if (list.Any(m => m.IsMine)) headers.Clear();
+        return new MailTriageFacts(
+            headers.Count > 0 ? headers : null,
+            list.Count == 0 ? 0 : list.Max(m => m.Recipients.Count),
+            list.Count,
+            list.Sum(m => m.Attachments?.Count ?? 0),
+            list.SelectMany(m => m.Attachments ?? Array.Empty<MailAttachmentItem>()).Select(a => a.Name).Distinct().ToList());
     }
 
     private static string FormatDigestMarkdown(

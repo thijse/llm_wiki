@@ -1,4 +1,4 @@
-# LLM Wiki
+# LLM Wiki Frontier
 
 <p align="center">
   <img src="logo.jpg" width="128" height="128" style="border-radius: 22%;" alt="LLM Wiki Logo">
@@ -9,10 +9,12 @@
   LLM reads your documents, builds a structured wiki, and keeps it current.
 </p>
 
+> **About this fork.** LLM Wiki Frontier is a community fork of [LLM Wiki](https://github.com/nashsu/llm_wiki) by nash_su. It is more than one person's changes. It combines 37 pull requests that other contributors sent to the original project with new work such as plugins. It is a place to try the newest features early. It is **not** meant as an alternative to LLM Wiki. This version is less tested, things may break, and nobody promises support, so you use it at your own risk. If you want something stable and well tested, please use the [original LLM Wiki](https://github.com/nashsu/llm_wiki).
+
 <p align="center">
   <a href="#what-is-this">What is this?</a> •
   <a href="#plugins-bring-in-your-own-sources">Plugins</a> •
-  <a href="#what-we-changed--added">Features</a> •
+  <a href="#features">Features</a> •
   <a href="#tech-stack">Tech Stack</a> •
   <a href="#installation">Installation</a> •
   <a href="#credits">Credits</a> •
@@ -70,12 +72,11 @@ The working plugins in [examples/plugins](examples/plugins/README.md) are a good
 
 ## Features
 
+### From the original LLM Wiki
+
 - **Two-Step Chain-of-Thought Ingest** — LLM analyzes first, then generates wiki pages with source traceability and incremental cache
 - **Multimodal Image Ingestion** — extract embedded images from PDFs, generate factual captions with a vision LLM, surface them in image-aware search results with lightbox preview and jump-to-source
 - **Multi-format Document Parsing** — ingest PDF, Office documents, EPUB/MOBI, Org mode, images, media, web clips, and batches of URLs, with built-in, cloud, or local MinerU PDF processing
-- **Plugins and connectors**: bring in mail, chats, meetings, tasks, documents, and code from other tools with plugins written in TypeScript, C#, or Python. See [Plugins](#plugins-bring-in-your-own-sources)
-- **Model roles**: give fast, medium, deep, and image tasks each their own model and thinking level, then choose which role Chat, Ingest, and each plugin use
-- **Triage of incoming sources**: hide passwords and similar secrets, drop newsletters and noise, and ask you about the items the app is unsure of on a Triage tab
 - **Flexible Model Configuration** — configure models per project, route Chat and Ingest independently, and manage custom providers, headers, and streaming output
 - **Source-grounded Retrieval** — use Read Sources Only mode to answer exclusively from original imported material
 - **Project Management & Migration** — export and import complete project archives across devices, and rebuild the Wiki index from existing pages
@@ -91,11 +92,21 @@ The working plugins in [examples/plugins](examples/plugins/README.md) are a good
 - **Agent Skills** — scan and enable local `SKILL.md` folders, select skills with `/skill`, and let the Agent read skill instructions on demand
 - **Generated Outputs Preview** — Agent-created Markdown, HTML, images, and other workspace files appear as outputs with preview and quick folder access
 - **Mermaid Diagram Rendering** — render Mermaid code blocks directly in chat and preview, with compact syntax-error cards instead of raw parser output
-- **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries, plus People and Triage tabs for name matches and uncertain sources
+- **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries
 - **Chrome Web Clipper** — one-click web page capture with auto-ingest into knowledge base
-- **Background worker and write gate**: Node.js background process for ingest, folder watching, librarians, and plugins, with atomic page version checks, owned sections, and per-page change history
-- **Built-in librarians and plugin host**: list builders, dated source links, people-name matching, weekly and monthly activity lists, and plugins in TypeScript, Python, or C# with secrets kept in the OS password store and optional custom settings screens
 - **Local HTTP API + MCP Server + AI Agent Skill** — built-in `127.0.0.1:19828` JSON API and bundled MCP server for hybrid search, file read, graph traversal, source rescan, and ingest queue control; ready-made [agent skill](https://github.com/nashsu/llm_wiki_skill) installs into Claude Code / Codex with one command (`npx skills add …`)
+
+### Added in this fork
+
+- **Plugins and connectors**: bring in mail, chats, meetings, tasks, documents, and code from other tools with plugins written in TypeScript, C#, or Python. See [Plugins](#plugins-bring-in-your-own-sources).
+- **Activities and triggers**: every automatic job has a card on the Activity page and can run by hand, on a timer, at a set time, or after another job finishes. See [section 21](#21-activities-and-when-they-run).
+- **Model roles**: give fast, medium, deep, and image tasks each their own model and thinking level, then choose which role Chat, Ingest, and each plugin use.
+- **Triage of incoming sources**: hide passwords and similar secrets, drop newsletters and noise, and ask you about the items the app is unsure of on a Triage tab.
+- **People and Triage tabs on the Review page**: settle unclear name matches and unclear sources once, and the app remembers your answer.
+- **Background worker and write gate**: a separate background program does ingest, folder watching, librarians, and plugins. Every automatic change checks that the page did not change in the meantime, keeps your own sections, and is recorded in a change history.
+- **Built-in librarians**: list builders, dated source links, people-name matching, and weekly and monthly activity lists.
+- **Pull requests sent to the original project** by other contributors, including: drag and drop of files and folders onto Sources, freely resizable side panels, a Clear queue button, section-by-section writing for long sources, support for Claude 5.x models and GLM thinking controls, instant switching of the app language, Hungarian as an output language, AI scoring of review items, duplicate detection, and pause, resume, and retry of ingest through the MCP server.
+- **Quality checks**: quick, standard, and full levels of tests and linters. See [scripts/quality/README.md](scripts/quality/README.md).
 
 ## What is this?
 
@@ -462,15 +473,18 @@ Connectors can bring in a lot of material, and much of it does not belong in a w
 4. It asks the light model, and then the medium model for items that are still unclear.
 5. Whatever is still unclear goes to the **Triage** tab on the Review page. There you decide whether it is work, personal, or something to leave out. The app remembers your choice for next time.
 
-It also caches what it already decided, so unchanged items are not sent to a model again. Attachments get the same care: HR and salary files are skipped, spreadsheet exports are tidied, and images are described by the vision model, except small decorations such as logos.
+Items that matter get a source file of their own. Items that are worth a mention but not a page become one line in a weekly digest file, so the wiki still knows they happened.
 
-You can keep things out of your wiki on purpose. Under **Settings → Activity → Processing sources** you can edit two files. The exclude list (`.llm-wiki/exclude.txt`) skips senders, titles, or paths you never want imported. The data policy (`.llm-wiki/data-policy.json`) decides which AI providers may see sources marked as restricted. By default, only a model running on your own computer may.
+It also caches what it already decided, so unchanged items are not sent to a model again. Attachments get the same care: HR and salary files are skipped, Word, Excel, PowerPoint and PDF files are turned into text, spreadsheet exports are tidied, and images are described by the vision model, except small decorations such as logos.
+
+You can keep things out of your wiki on purpose. Under **Settings → Activity → Processing sources** you can edit two files. The exclude list (`.llm-wiki/exclude.txt`) skips senders, titles, or paths you never want imported. The data policy (`.llm-wiki/data-policy.json`) decides which AI providers may see sources and pages marked as restricted. By default, only a model running on your own computer may. This holds for plugins, for ingest, and for chat: ingest stops with a message instead of sending a restricted source, and chat leaves restricted pages out of its search results.
 
 ### 24. Other recent additions
 
 - **Start minimized**: under **Settings → General**, the app can start hidden in the system tray.
 - **Failed saves show up**: if saving the review list, a chat, or a setting fails, the Activity panel says so instead of losing the change without a word.
 - **Code quality checks**: the repository has quick, standard, and full check levels with tests, linters, and checks for error handlers that hide errors. See [scripts/quality/README.md](scripts/quality/README.md).
+- **Weekly hub page review**: once a week the heavy model reads the project, organization, and person pages that changed, and puts old open actions, conflicting facts, or wrong names on the Review page.
 
 ## Tech Stack
 

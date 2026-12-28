@@ -134,11 +134,11 @@ describe("ActivityPageContent", () => {
     const allHtml = renderToStaticMarkup(
       <ActivityPageContent projectPath="C:/Wiki/P" runs={[]} plugins={plugins} />,
     )
-    expect(allHtml).toContain("All (10)")
+    expect(allHtml).toContain("All (11)")
     expect(allHtml).toContain("Connector (3)")
     expect(allHtml).toContain("Content generation (3)")
-    expect(allHtml).toContain("Librarian (4)")
-    expect(allHtml).toContain("Maintenance (3)")
+    expect(allHtml).toContain("Librarian (5)")
+    expect(allHtml).toContain("Maintenance (4)")
 
     const connectorsOnly = renderToStaticMarkup(
       <ActivityPageContent

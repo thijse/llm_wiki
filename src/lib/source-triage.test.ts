@@ -17,6 +17,9 @@ import {
 import { resolveTriageInboxItem } from "./triage-inbox-service"
 
 const mockGenerateWithModelRole = vi.hoisted(() => vi.fn())
+const mockSubmitSourceBatch = vi.hoisted(() => vi.fn(async () => ({ receipts: [], deletedPaths: [], heldDeletions: [], warnings: [] })))
+
+vi.mock("@/lib/source-submission", () => ({ submitSourceBatch: mockSubmitSourceBatch }))
 
 vi.mock("@/lib/platform-services", async () => {
   const actual = await vi.importActual<typeof import("@/lib/platform-services")>(
@@ -64,6 +67,7 @@ describe("raw staging cache, triage engine, exclusions, and alias catalog", () =
 
   beforeEach(async () => {
     mockGenerateWithModelRole.mockReset()
+    mockSubmitSourceBatch.mockClear()
     projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-triage-"))
     await fs.mkdir(path.join(projectDir, ".llm-wiki"), { recursive: true })
   })
@@ -182,9 +186,13 @@ describe("raw staging cache, triage engine, exclusions, and alias catalog", () =
     expect(resCached[0].action).toBe("inbox")
     expect(mockGenerateWithModelRole).toHaveBeenCalledTimes(2)
 
-    // User resolves in Triage Inbox as work-low -> locks by: "user" and clears inbox.
+    // User resolves in Triage Inbox as work-low -> locks by: "user", clears inbox, adds a digest line.
     const remaining = await resolveTriageInboxItem(projectDir, "teams-chats", "chat-ambig", "work-low")
     expect(remaining).toEqual([])
+    expect(mockSubmitSourceBatch).toHaveBeenCalledTimes(1)
+    const digestBatch = (mockSubmitSourceBatch.mock.calls[0] as unknown as [{ records: Array<{ id: string; content: string }> }])[0]
+    expect(digestBatch.records[0].id).toMatch(/^triage-digest:\d{4}-w\d{2}$/)
+    expect(digestBatch.records[0].content).toContain("Friday Meetup: Still ambiguous planning thread.")
     const cache = await loadTriageCache(projectDir)
     expect(cache["teams-chats::chat-ambig"].by).toBe("user")
     expect(cache["teams-chats::chat-ambig"].value).toBe("low")

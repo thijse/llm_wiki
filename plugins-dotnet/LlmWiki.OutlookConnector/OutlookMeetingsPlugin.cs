@@ -30,12 +30,46 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         var sinceUtc = await context.ReadCursorUtcAsync("lastStartUtc", common.LookbackDays, cancellationToken)
             .ConfigureAwait(false);
 
-        context.Progress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
-        var meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
-                       ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
-
         var rules = new CalendarFilterRules(skipSubjects, includeDeclined, common.DataClass);
-        var records = CalendarGrouping.BuildSourceRecords(meetings, rules);
+        var noFetch = context.Command.Equals("re-render", StringComparison.OrdinalIgnoreCase);
+        var cached = new List<CalendarMeetingItem>();
+        foreach (var item in await context.Staging.ListAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var m = item.Data.Deserialize<CalendarMeetingItem>(PluginJson.Options);
+            if (m is not null) cached.Add(m);
+        }
+
+        IReadOnlyList<CalendarMeetingItem> meetings;
+        IReadOnlyList<CalendarMeetingItem> renderMeetings;
+        if (noFetch)
+        {
+            context.Progress("Re-rendering Outlook meetings from local staging cache");
+            meetings = cached;
+            renderMeetings = cached;
+        }
+        else
+        {
+            context.Progress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
+            meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
+                       ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
+            // Months before the previous one are closed: a late calendar edit there does not rewrite them.
+            var now = DateTimeOffset.UtcNow;
+            var closedBefore = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(-1);
+            renderMeetings = CalendarGrouping.SelectAffectedMeetings(cached, meetings, closedBefore);
+            if (!context.DryRun)
+            {
+                foreach (var m in meetings)
+                {
+                    await context.Staging.WriteAsync(
+                        m.EntryId,
+                        m,
+                        latestIso: m.StartUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                        ct: cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        var records = CalendarGrouping.BuildSourceRecords(renderMeetings, rules);
 
         var nextCursorUtc = meetings.Count > 0 ? meetings.Max(m => m.StartUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
@@ -48,7 +82,7 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
             emptyLabel: "Outlook meeting",
             totalSourceItems: meetings.Count,
             listingMode: "cursor",
-            nextState: meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
+            nextState: !noFetch && meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
             ct: cancellationToken).ConfigureAwait(false);
     }
 

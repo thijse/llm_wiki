@@ -252,5 +252,21 @@ describe("Phase 4 hub maintenance, activity rollups, and submitChangeset re-embe
     })
     const rev = await reviewChangedHubPages(projectDir)
     expect(rev).toEqual({ checked: 1, flagged: 1 })
+
+    // Unchanged since the last review: not sent to the model again.
+    mockGenerateWithModelRole.mockClear()
+    expect(await reviewChangedHubPages(projectDir)).toEqual({ checked: 0, flagged: 0 })
+    expect(mockGenerateWithModelRole).not.toHaveBeenCalled()
+  })
+
+  it("reports a model failure instead of finishing quietly", async () => {
+    await fs.mkdir(path.join(projectDir, "wiki/people"), { recursive: true })
+    await fs.writeFile(
+      path.join(projectDir, "wiki/people/sam.md"),
+      "---\ntype: person\ntitle: Sam\nupdated: 2026-11-20\n---\n# Sam\n",
+      "utf8",
+    )
+    mockGenerateWithModelRole.mockRejectedValueOnce(new Error("No AI model is configured for role \"heavy\""))
+    await expect(reviewChangedHubPages(projectDir)).rejects.toThrow(/could not review hub pages/)
   })
 })

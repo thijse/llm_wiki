@@ -127,8 +127,8 @@ function withRoleReasoning(
 ): LlmConfig {
   if (!roleReasoning || roleReasoning.mode === "auto") return config
   return task === "ingest"
-    ? { ...config, ingestReasoning: roleReasoning }
-    : { ...config, reasoning: roleReasoning }
+    ? { ...config, ingestReasoning: roleReasoning, roleReasoningExplicit: true }
+    : { ...config, reasoning: roleReasoning, roleReasoningExplicit: true }
 }
 
 /** Resolve against one atomic Zustand snapshot for imperative/background code. */

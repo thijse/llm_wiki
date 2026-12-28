@@ -8,7 +8,10 @@ import {
 } from "@/plugin-sdk"
 import {
   buildChatSourceRecords,
+  mergeConversation,
   parseTeamsChatsArray,
+  processSharedFiles,
+  selectTouchedWeeks,
   readTeamsChatsFromFolder,
   type TeamsConversation,
 } from "../../shared/teams-base"
@@ -20,6 +23,17 @@ async function syncTeamsChats(ctx: PluginRunContext) {
   const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto"
   const fixtureChats = Array.isArray(ctx.input.fixtureChats) ? ctx.input.fixtureChats : null
   const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : undefined
+
+  const sharedFolders = typeof ctx.config.sharedFilesFolder === "string" && ctx.config.sharedFilesFolder.trim()
+    ? [ctx.config.sharedFilesFolder.trim()]
+    : []
+  const sharedFiles = ctx.dryRun || ctx.config.processSharedFiles === false
+    ? undefined
+    : {
+        localFolders: sharedFolders,
+        process: (att: { name: string; base64?: string; textContent?: string; mimeType?: string }) =>
+          ctx.attachments.process({ ...att, dataClass: common.dataClass }),
+      }
 
   const prevState = await ctx.state.read()
   const sinceIso = typeof prevState.lastMessageUtc === "string" && prevState.lastMessageUtc
@@ -35,30 +49,24 @@ async function syncTeamsChats(ctx: PluginRunContext) {
     chats = staged.map((s) => s.data)
   } else if (fixtureChats) {
     chats = parseTeamsChatsArray(fixtureChats)
-  } else if (sourceMode === "export-folder") {
+    if (sharedFiles) chats = await processSharedFiles(chats, sharedFiles)
+  } else if (sourceMode === "export-folder" || (sourceMode !== "msteams-mcp" && exportFolder)) {
     if (!exportFolder) {
       throw new PluginConfigurationError(
         "Choose a Teams export folder in Settings, Activity, Teams Chats Connector first.",
       )
     }
     chats = await readTeamsChatsFromFolder(exportFolder)
-  } else if (sourceMode === "msteams-mcp") {
-    const live = await readTeamsChatsViaMcp({
-      mcpServerScript,
-      sinceIso,
-      pluginDisplayName: "Teams Chats Connector",
-      signal: ctx.signal,
-    })
-    chats = live.chats
-    detectedSelfName = live.detectedSelfName
-  } else if (exportFolder) {
-    chats = await readTeamsChatsFromFolder(exportFolder)
+    if (sharedFiles) {
+      chats = await processSharedFiles(chats, { ...sharedFiles, localFolders: [...sharedFiles.localFolders, exportFolder] })
+    }
   } else {
     const live = await readTeamsChatsViaMcp({
       mcpServerScript,
       sinceIso,
       pluginDisplayName: "Teams Chats Connector",
       signal: ctx.signal,
+      sharedFiles,
     })
     chats = live.chats
     detectedSelfName = live.detectedSelfName
@@ -70,18 +78,28 @@ async function syncTeamsChats(ctx: PluginRunContext) {
     ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages)))
     : 2
 
-  if (!noFetch && !ctx.dryRun) {
-    for (const chat of chats) {
-      await ctx.staging.write({
-        id: chat.id,
-        messageCount: chat.messages.length,
-        latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
-        data: chat,
-      })
+  let renderChats = chats
+  if (!noFetch) {
+    // Fetches only return recent messages; weekly files must be rebuilt from everything cached.
+    const staged = await ctx.staging.list<TeamsConversation>()
+    const cachedById = new Map(staged.map((s) => [s.id, s.data]))
+    const merged = chats.map((chat) => mergeConversation(cachedById.get(chat.id), chat))
+    const mergedIds = new Set(merged.map((c) => c.id))
+    const allChats = [...merged, ...staged.filter((s) => !mergedIds.has(s.id)).map((s) => s.data)]
+    renderChats = selectTouchedWeeks(allChats, chats)
+    if (!ctx.dryRun) {
+      for (const chat of merged) {
+        await ctx.staging.write({
+          id: chat.id,
+          messageCount: chat.messages.length,
+          latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
+          data: chat,
+        })
+      }
     }
   }
 
-  const rawRecords = await buildChatSourceRecords(chats, {
+  const rawRecords = await buildChatSourceRecords(renderChats, {
     selfName,
     digestMaxMessages,
     dataClass: common.dataClass,
@@ -105,7 +123,8 @@ async function syncTeamsChats(ctx: PluginRunContext) {
   const records = rawRecords.flatMap((rec) => {
     const dec = decisionById.get(rec.id)
     if (!dec) return [rec]
-    if (dec.action === "skip" || dec.action === "inbox") return []
+    // "low" items were added to the weekly triage digest by the host.
+    if (dec.action === "skip" || dec.action === "inbox" || dec.action === "low") return []
     const content = dec.inShortBlock
       ? `${dec.inShortBlock}\n\n${dec.redactedContent}`
       : dec.redactedContent

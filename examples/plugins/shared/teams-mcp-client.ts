@@ -5,6 +5,8 @@ import {
   normalizeDisplayName,
   parseTeamsChatsArray,
   parseTeamsPeopleArray,
+  processSharedFiles,
+  type SharedFileSources,
   type TeamsChatMessage,
   type TeamsConversation,
   type TeamsPersonProfile,
@@ -24,6 +26,8 @@ function isAllowedReadOnlyTool(name: string): boolean {
 }
 
 export interface TeamsMcpOptions {
+  /** When set, shared files of fresh messages are turned into text before the session closes. */
+  sharedFiles?: Omit<SharedFileSources, "download">
   /** Optional path to a custom Node MCP server script (used by automated tests). */
   mcpServerScript?: string
   /** Earliest timestamp ISO string to include. */
@@ -390,10 +394,26 @@ export async function readTeamsChatsViaMcp(
       }
     }
 
-    return {
-      chats: filterChatsSince(chats, overlapSinceIso(options.sinceIso)),
-      detectedSelfName,
+    let recent = filterChatsSince(chats, overlapSinceIso(options.sinceIso))
+    if (options.sharedFiles && !options.signal?.aborted) {
+      const fileTool = ["teams_get_file", "teams_get_shared_file", "teams_read_file"].find((t) => client.hasTool(t))
+      recent = await processSharedFiles(recent, {
+        ...options.sharedFiles,
+        download: fileTool
+          ? async (att) => {
+              const res = await client.callReadOnlyTool(fileTool, { url: att.contentUrl, name: att.name }).catch(() => null)
+              const image = isRecord(res) ? extractImageContent(res.content) : null
+              if (image) return { base64: image.base64 }
+              const parsed = tryParseJsonFromToolResult(res)
+              if (isRecord(parsed) && typeof parsed.base64 === "string") {
+                return { base64: parsed.base64, mimeType: typeof parsed.mimeType === "string" ? parsed.mimeType : undefined }
+              }
+              return null
+            }
+          : undefined,
+      })
     }
+    return { chats: recent, detectedSelfName }
   } finally {
     await client.close()
   }

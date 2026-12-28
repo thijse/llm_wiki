@@ -10,7 +10,14 @@
  */
 import * as path from "node:path"
 import { createHash } from "node:crypto"
-import { createDirectory, fileExists, readFile, writeFileAtomic } from "@/commands/fs"
+import {
+  createDirectory,
+  deleteFile,
+  fileExists,
+  readFile,
+  writeFileAtomic,
+  writeFileBase64,
+} from "@/commands/fs"
 import { normalizePath } from "@/lib/path-utils"
 import { describeImageWithModelRole, type DataClass } from "@/lib/platform-services"
 
@@ -21,6 +28,44 @@ const BLOCKED_FILENAME_RE =
   /\b(?:salary|salaries|compensation|payroll|bonus|appraisal|performance[-_ ]review|pip[-_ ]plan|disciplinary|termination|severance|medical[-_ ]leave|passport|ssn|tax[-_ ]return)\b/i
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"])
+
+/** Formats the app's own document reader turns into text (same list as Rust `read_file`). */
+const DOCUMENT_EXTENSIONS = new Set([
+  ".pdf", ".doc", ".docx", ".docm", ".ppt", ".pptx", ".pptm", ".xls", ".xlsx", ".xlsm", ".xlsb",
+  ".odt", ".ods", ".odp", ".rtf",
+])
+
+/**
+ * Writes the attachment to a temporary file in the attachment cache, reads it with the
+ * app's document reader, and removes the file again. Returns "" when the reader fails.
+ */
+async function extractDocumentText(projectPath: string, ext: string, base64: string): Promise<string> {
+  const hash = createHash("sha256").update(base64).digest("hex").slice(0, 20)
+  const dir = `${normalizePath(projectPath)}/.llm-wiki/staging/attachments/docs`
+  const textCache = `${dir}/${hash}.txt`
+  if (await fileExists(textCache).catch(() => false)) {
+    return readFile(textCache).catch(() => "")
+  }
+  const tmp = `${dir}/${hash}${ext}`
+  await createDirectory(dir)
+  await writeFileBase64(tmp, base64)
+  let text = ""
+  try {
+    text = await readFile(tmp, { extractImages: false })
+  } catch (err) {
+    console.warn(`[attachments] Could not read ${ext} attachment:`, err instanceof Error ? err.message : err)
+  } finally {
+    // The document reader also leaves its own text copy in `.cache/` next to the file.
+    for (const leftover of [tmp, `${dir}/.cache/${hash}${ext}.txt`]) {
+      if (!(await fileExists(leftover).catch(() => false))) continue
+      await deleteFile(leftover).catch((err: unknown) => {
+        console.warn("[attachments] Could not remove temporary file:", err instanceof Error ? err.message : err)
+      })
+    }
+  }
+  if (text.trim()) await writeFileAtomic(textCache, text)
+  return text
+}
 
 export interface AttachmentInput {
   name: string
@@ -157,6 +202,8 @@ export async function processAttachment(
     const cleanB64 = att.base64.replace(/\s+/g, "")
     if (ext === ".txt" || ext === ".md" || ext === ".csv" || ext === ".json" || ext === ".html" || ext === ".htm") {
       rawText = Buffer.from(cleanB64, "base64").toString("utf8")
+    } else if (DOCUMENT_EXTENSIONS.has(ext)) {
+      rawText = await extractDocumentText(projectPath, ext, cleanB64)
     }
   }
   if (!rawText.trim()) {

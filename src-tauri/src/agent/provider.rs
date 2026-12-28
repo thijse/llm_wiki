@@ -44,6 +44,10 @@ pub struct LlmConfig {
     pub api_mode: Option<String>,
     #[serde(default)]
     pub reasoning: Option<LlmReasoningConfig>,
+    /// Set by the app when the thinking level comes from a model role the user chose;
+    /// custom OpenAI-compatible gateways then receive it as `reasoning_effort`.
+    #[serde(default)]
+    pub role_reasoning_explicit: bool,
     #[serde(default)]
     pub max_tokens: Option<u32>,
     // Mirrors the app's existing `maxContextSize` setting. It is treated as a
@@ -996,7 +1000,9 @@ fn apply_openai_reasoning(body: &mut Value, config: &LlmConfig) {
         }
         return;
     }
-    if config.provider == "ollama" {
+    if config.provider == "ollama"
+        || (config.provider == "custom" && config.role_reasoning_explicit)
+    {
         match reasoning.mode.as_deref() {
             Some("off") => body["reasoning_effort"] = Value::String("none".to_string()),
             Some("low" | "medium" | "high") => {
@@ -1211,6 +1217,7 @@ mod tests {
             azure_model_family: None,
             api_mode: None,
             reasoning: None,
+            role_reasoning_explicit: false,
             max_tokens: None,
             max_context_size: None,
             custom_headers: BTreeMap::new(),
@@ -1597,6 +1604,19 @@ mod tests {
         let client = LlmClient::new(cfg).unwrap();
         let body = client.openai_like_body("system", "user", &[], true, false);
         assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn custom_gateway_receives_reasoning_chosen_on_a_model_role() {
+        let mut cfg = config("custom");
+        cfg.reasoning = Some(LlmReasoningConfig {
+            mode: Some("medium".to_string()),
+            budget_tokens: None,
+        });
+        cfg.role_reasoning_explicit = true;
+        let client = LlmClient::new(cfg).unwrap();
+        let body = client.openai_like_body("system", "user", &[], true, false);
+        assert_eq!(body["reasoning_effort"], "medium");
     }
 
     #[test]

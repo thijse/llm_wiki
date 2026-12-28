@@ -23,7 +23,7 @@ import {
 } from "@/lib/people-rules"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 
-export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
+export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "hub-review" | "all"
 export type { PeopleResolverConfig, PeopleResolverSnapshot, PeopleReviewDecision }
 
 export async function runLibrarian(
@@ -48,6 +48,10 @@ export async function runLibrarian(
   }
   if (id === "people-name-resolver" || id === "all") {
     out.peopleNameResolver = await runPeopleNameResolver(projectPath, { trigger })
+  }
+  if (id === "hub-review") {
+    const { runHubReview } = await import("@/lib/hub-maintenance")
+    await runHubReview(projectPath, { trigger })
   }
   return out
 }

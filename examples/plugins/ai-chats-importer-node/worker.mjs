@@ -2720,6 +2720,7 @@ async function syncAiChats(ctx) {
 	const minTurns = typeof ctx.config.minTurns === "number" ? Math.max(1, Math.floor(ctx.config.minTurns)) : 1;
 	const kept = conversations.filter((c) => c.turns.filter((t) => t.role === "user").length >= minTurns);
 	const records = [];
+	const triageTextById = /* @__PURE__ */ new Map();
 	for (const conv of kept) {
 		const hash = (await contentVersionHex(conv.id)).slice(0, 6);
 		const slug = slugify(conv.title);
@@ -2739,8 +2740,10 @@ async function syncAiChats(ctx) {
 			""
 		];
 		for (const turn of conv.turns) lines.push(`## ${turn.role === "user" ? "User" : "Assistant"}`, "", turn.text, "");
+		const id = `ai-chat:${conv.dateOnly}:${hash}`;
+		triageTextById.set(id, [`Title: ${conv.title}`, ...conv.turns.filter((t) => t.role === "user").map((t) => `Question: ${t.text}`)].join("\n"));
 		records.push({
-			id: `ai-chat:${conv.dateOnly}:${hash}`,
+			id,
 			title: conv.title,
 			date: conv.dateOnly,
 			relativePath: `ai-chats/ai-chat-${conv.dateOnly}-${slug}-${hash}.md`,
@@ -2749,8 +2752,35 @@ async function syncAiChats(ctx) {
 			content: `${lines.join("\n").trimEnd()}\n`
 		});
 	}
+	let kept2 = records;
+	if (records.length > 0 && !ctx.dryRun) {
+		const triage = await ctx.sources.triage({
+			useAi: common.useAiTriage,
+			candidates: records.map((r) => ({
+				id: r.id,
+				title: r.title,
+				content: r.content,
+				triageText: triageTextById.get(r.id),
+				date: r.date,
+				relativePath: r.relativePath,
+				dataClass: r.dataClass,
+				tags: r.tags,
+				messageCount: Number(/^questions: (\d+)$/m.exec(r.content)?.[1] ?? 1)
+			}))
+		});
+		const byId = new Map(triage.decisions.map((d) => [d.id, d]));
+		kept2 = records.flatMap((r) => {
+			const dec = byId.get(r.id);
+			if (!dec) return [r];
+			if (dec.action !== "high") return [];
+			return [{
+				...r,
+				content: dec.inShortBlock ? `${dec.inShortBlock}\n\n${dec.redactedContent}` : dec.redactedContent
+			}];
+		});
+	}
 	return submitConnectorBatch(ctx, {
-		records,
+		records: kept2,
 		checkpoint: `ai-chats:${records.length}`,
 		listingMode: "cursor",
 		itemLabel: "conversation",

@@ -13,6 +13,27 @@ import {
   type PluginSourceRecord,
 } from "@/plugin-sdk"
 
+const PLAIN_TEXT_EXTS = new Set([".md", ".txt", ".csv", ".json", ".html", ".htm"])
+
+/** Plain text is read directly; Word, Excel, PowerPoint and PDF go through the app's document reader. */
+async function readDocumentText(
+  ctx: PluginRunContext,
+  fullPath: string,
+  dataClass: "public" | "internal" | "restricted",
+): Promise<string> {
+  const ext = path.extname(fullPath).toLowerCase()
+  if (PLAIN_TEXT_EXTS.has(ext)) return fs.readFile(fullPath, "utf8").catch(() => "")
+  const bytes = await fs.readFile(fullPath).catch(() => null)
+  if (!bytes) return ""
+  const res = await ctx.attachments.process({
+    name: path.basename(fullPath),
+    base64: bytes.toString("base64"),
+    sizeBytes: bytes.length,
+    dataClass,
+  })
+  return res.keep ? res.summary ?? "" : ""
+}
+
 const VERSION_SUFFIX_RE = /(?:[-_.\s]+(?:v\d+(?:\.\d+)*|draft\d*|rev\d*|final|copy(?:\s*\(\d+\))?))+$/i
 
 export function documentFamilyStem(fileName: string): string {
@@ -39,7 +60,7 @@ async function syncDocuments(ctx: PluginRunContext) {
   ])
   const common = readCommonConnectorConfig(ctx, ["sourceFolders", "sourceFolder"])
   const exts = new Set(
-    splitCsvList(ctx.config.extensions, ".md, .txt, .csv").map((e) =>
+    splitCsvList(ctx.config.extensions, ".md, .txt, .csv, .docx, .pptx, .xlsx, .pdf").map((e) =>
       e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`,
     ),
   )
@@ -70,7 +91,9 @@ async function syncDocuments(ctx: PluginRunContext) {
   const records: PluginSourceRecord[] = []
   for (const entry of familyMap.values()) {
     if (ctx.signal.aborted) return
-    const raw = await fs.readFile(entry.fullPath, "utf8").catch(() => "")
+    const raw = ctx.dryRun
+      ? "(preview)"
+      : await readDocumentText(ctx, entry.fullPath, common.dataClass)
     if (!raw.trim()) continue
     const authorship = classifyAuthorship(raw, selfName)
     const dateStr = new Date(entry.mtimeMs).toISOString().slice(0, 10)

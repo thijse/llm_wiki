@@ -1,3 +1,4 @@
+import { runHubReview } from "@/lib/hub-maintenance"
 import { runListBuilder } from "@/lib/list-builder"
 import { normalizePath } from "@/lib/path-utils"
 import { runPeopleNameResolver } from "@/lib/people-name-resolver"
@@ -31,6 +32,19 @@ const BUILTIN_INGEST_SUBSCRIPTION: PluginSubscriptionSpec = {
   ignoreAuthors: [],
   debounceMs: 2_000,
   minIntervalMs: 5_000,
+  useDecisionStep: false,
+  enabledByDefault: true,
+}
+
+const HUB_REVIEW_WEEKLY: PluginSubscriptionSpec = {
+  id: "weekly-hub-review",
+  events: ["timer.fired"],
+  command: "run",
+  pathPrefixes: [],
+  ignoreAuthors: [],
+  debounceMs: 0,
+  minIntervalMs: 0,
+  everySeconds: 7 * 24 * 3600,
   useDecisionStep: false,
   enabledByDefault: true,
 }
@@ -88,6 +102,16 @@ export function createWorkerAutomation(options?: {
         authorId: "librarian:people-name-resolver",
         baseSubs: [],
         run: async (projectPath, trigger) => (await runPeopleNameResolver(projectPath, { trigger })).updatedPages,
+      },
+      {
+        id: "hub-review",
+        authorId: "librarian:hub-review",
+        // Uses the heavy model, so weekly rather than after every ingest.
+        baseSubs: [HUB_REVIEW_WEEKLY],
+        run: async (projectPath, trigger) => {
+          await runHubReview(projectPath, { trigger })
+          return 0
+        },
       },
     ]
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { resolveIngestReasoning } from "./reasoning-capabilities"
 import { getProviderConfig } from "./llm-providers"
+import { resolveTaskLlmConfig } from "./llm-task-routing"
 import { resolveConfig } from "@/lib/preset-resolver"
 import type { LlmConfig } from "@/stores/wiki-store"
 
@@ -49,6 +50,30 @@ describe("ingest reasoning is settable instead of hardcoded off", () => {
       { reasoning: resolveIngestReasoning(withLow) },
     ) as Record<string, unknown>
     expect(body.reasoning_effort).toBe("low")
+  })
+
+  it("sends a role's thinking level to a custom gateway, and nothing when no role set one", () => {
+    const custom: LlmConfig = { ...openAiConfig, provider: "custom", customEndpoint: "https://gateway.example/v1" }
+    const plain = getProviderConfig(custom).buildBody(
+      [{ role: "user", content: "hi" }],
+      { reasoning: { mode: "low" } },
+    ) as Record<string, unknown>
+    expect(plain.reasoning_effort).toBeUndefined()
+
+    const routed = resolveTaskLlmConfig(
+      "ingest",
+      custom,
+      {},
+      { chatPresetId: null, ingestPresetId: null, roleProfiles: { light: { reasoning: { mode: "medium" } } } },
+    )
+    expect(routed.roleReasoningExplicit).toBe(true)
+    const body = getProviderConfig(routed).buildBody(
+      [{ role: "user", content: "hi" }],
+      { reasoning: resolveIngestReasoning(routed) },
+    ) as Record<string, unknown>
+    expect(body.reasoning_effort).toBe("medium")
+    expect(body.forceReasoningEffort).toBeUndefined()
+    expect(body.roleReasoningExplicit).toBeUndefined()
   })
 
   it("survives the preset resolver, which drops fields it does not carry", () => {

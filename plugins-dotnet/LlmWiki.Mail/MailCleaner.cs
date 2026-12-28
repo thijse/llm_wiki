@@ -7,7 +7,9 @@ public sealed record MailAttachmentItem(
     string Name,
     byte[]? Bytes = null,
     string? TextContent = null,
-    string? MimeType = null);
+    string? MimeType = null,
+    /// <summary>Readable text or image description from the host; null when the attachment was dropped.</summary>
+    string? Summary = null);
 
 public sealed record MailMessageItem(
     string EntryId,

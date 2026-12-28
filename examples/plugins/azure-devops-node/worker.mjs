@@ -2631,6 +2631,24 @@ async function submitConnectorBatch(ctx, options) {
 }
 //#endregion
 //#region examples/plugins/azure-devops-node/src/worker.ts
+/** Keeps a record of each state an item had: a change of state is news worth keeping. */
+function mergeWorkItem(cached, fresh) {
+	const history = [...cached?.stateHistory ?? []];
+	if (cached && cached.state !== fresh.state) {
+		if (history.length === 0) history.push({
+			state: cached.state,
+			date: cached.changedDate
+		});
+		history.push({
+			state: fresh.state,
+			date: fresh.changedDate
+		});
+	}
+	return {
+		...fresh,
+		...history.length > 0 ? { stateHistory: history } : {}
+	};
+}
 function isRecord(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -2688,11 +2706,15 @@ async function fetchFromAzureDevOps(orgUrl, projectName, pat, sinceIso) {
 		body: JSON.stringify({ query: `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${projectName.replace(/'/g, "''")}' AND [System.ChangedDate] >= '${sinceIso}' ORDER BY [System.ChangedDate] DESC` })
 	});
 	if (!wiqlRes.ok) throw new Error(`Azure DevOps WIQL query failed (HTTP ${wiqlRes.status})`);
-	const ids = ((await wiqlRes.json()).workItems ?? []).map((w) => w.id).slice(0, 200);
-	if (ids.length === 0) return [];
-	const itemsRes = await fetch(`${base}/${encodeURIComponent(projectName)}/_apis/wit/workitems?ids=${ids.join(",")}&$expand=relations&api-version=7.1`, { headers: { Authorization: `Basic ${auth}` } });
-	if (!itemsRes.ok) throw new Error(`Azure DevOps workitems fetch failed (HTTP ${itemsRes.status})`);
-	return parseWorkItems(await itemsRes.json());
+	const ids = ((await wiqlRes.json()).workItems ?? []).map((w) => w.id);
+	const out = [];
+	for (let i = 0; i < ids.length; i += 200) {
+		const batch = ids.slice(i, i + 200);
+		const itemsRes = await fetch(`${base}/${encodeURIComponent(projectName)}/_apis/wit/workitems?ids=${batch.join(",")}&$expand=relations&api-version=7.1`, { headers: { Authorization: `Basic ${auth}` } });
+		if (!itemsRes.ok) throw new Error(`Azure DevOps workitems fetch failed (HTTP ${itemsRes.status})`);
+		out.push(...parseWorkItems(await itemsRes.json()));
+	}
+	return out;
 }
 async function syncAzureDevOps(ctx) {
 	const common = readCommonConnectorConfig(ctx, ["exportFolder", "sourceFolder"]);
@@ -2700,12 +2722,27 @@ async function syncAzureDevOps(ctx) {
 	const projectName = typeof ctx.config.projectName === "string" ? ctx.config.projectName.trim() : "";
 	const pat = ctx.credentials.patSecret ?? "";
 	const fixture = Array.isArray(ctx.input.fixtureWorkItems) ? ctx.input.fixtureWorkItems : null;
-	const sinceIso = (/* @__PURE__ */ new Date(Date.now() - common.lookbackDays * 864e5)).toISOString().slice(0, 10);
-	let items = [];
-	if (fixture) items = parseWorkItems(fixture);
-	else if (common.sourceFolder) items = await readFromExportFolder(common.sourceFolder);
-	else if (orgUrl && projectName && pat) items = await fetchFromAzureDevOps(orgUrl, projectName, pat, sinceIso);
+	const prevState = await ctx.state.read();
+	const lastSynced = typeof prevState.lastSyncedDate === "string" ? prevState.lastSyncedDate : "";
+	const sinceIso = lastSynced ? (/* @__PURE__ */ new Date(Date.parse(lastSynced) - 864e5)).toISOString().slice(0, 10) : (/* @__PURE__ */ new Date(Date.now() - common.lookbackDays * 864e5)).toISOString().slice(0, 10);
+	const noFetch = ctx.command === "re-render";
+	let fetched = [];
+	if (noFetch) fetched = [];
+	else if (fixture) fetched = parseWorkItems(fixture);
+	else if (common.sourceFolder) fetched = await readFromExportFolder(common.sourceFolder);
+	else if (orgUrl && projectName && pat) fetched = await fetchFromAzureDevOps(orgUrl, projectName, pat, sinceIso);
 	else throw new PluginConfigurationError("Configure Azure DevOps organization URL, project name, and PAT (or pick an offline export folder) in Settings, Activity, Azure DevOps Work Items Connector.");
+	const cached = new Map((await ctx.staging.list()).map((s) => [s.data.id, s.data]));
+	for (const item of fetched) {
+		const merged = mergeWorkItem(cached.get(item.id), item);
+		cached.set(item.id, merged);
+		if (!ctx.dryRun) await ctx.staging.write({
+			id: String(item.id),
+			latestIso: merged.changedDate,
+			data: merged
+		});
+	}
+	const items = Array.from(cached.values()).sort((a, b) => a.id - b.id);
 	const childrenByParent = /* @__PURE__ */ new Map();
 	for (const item of items) if (item.parentId) {
 		const list = childrenByParent.get(item.parentId) ?? [];
@@ -2735,6 +2772,12 @@ async function syncAzureDevOps(ctx) {
 			`- State: **${item.state}**`,
 			...item.assignedTo ? [`- Assigned to: ${item.assignedTo}`] : [],
 			...item.description ? ["", item.description] : [],
+			...item.stateHistory && item.stateHistory.length > 0 ? [
+				"",
+				"## State changes",
+				"",
+				...item.stateHistory.map((h) => `- ${h.date}: ${h.state}`)
+			] : [],
 			...children.length > 0 ? [
 				"",
 				"## Child items",
@@ -2786,10 +2829,14 @@ async function syncAzureDevOps(ctx) {
 		confirmLargeDelete: common.confirmLargeDelete,
 		itemLabel: "work item",
 		totalSourceItems: items.length,
-		extraStats: { workItems: items.length },
-		nextState: {
+		extraStats: {
+			workItems: items.length,
+			fetched: fetched.length
+		},
+		nextState: noFetch ? void 0 : {
 			workItemsSynced: items.length,
-			syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+			syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+			lastSyncedDate: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
 		}
 	});
 }
@@ -2797,8 +2844,9 @@ startPluginWorker(definePlugin({
 	healthCheck: () => ({ healthy: true }),
 	commands: {
 		run: syncAzureDevOps,
+		"re-render": syncAzureDevOps,
 		preview: syncAzureDevOps
 	}
 }));
 //#endregion
-export {};
+export { mergeWorkItem };

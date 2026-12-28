@@ -154,6 +154,45 @@ public static class CalendarGrouping
         return results;
     }
 
+    /// <summary>
+    /// Meeting files are rewritten whole, so they are built from every cached meeting of each group
+    /// (series quarter, or month of short meetings) that received a fresh meeting. Groups whose
+    /// newest month ended before <paramref name="closedBefore"/> are left as they are.
+    /// </summary>
+    public static IReadOnlyList<CalendarMeetingItem> SelectAffectedMeetings(
+        IEnumerable<CalendarMeetingItem> allCached,
+        IEnumerable<CalendarMeetingItem> fresh,
+        DateTimeOffset closedBefore)
+    {
+        var closedMonth = closedBefore.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        var cachedList = allCached.ToList();
+        // A closed month that was never imported is still written once.
+        var writtenGroups = new HashSet<string>(cachedList.Select(GroupKey), StringComparer.Ordinal);
+        var touched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var m in fresh)
+        {
+            var key = GroupKey(m);
+            if (string.CompareOrdinal(Month(m), closedMonth) < 0 && writtenGroups.Contains(key)) continue;
+            touched.Add(key);
+        }
+        var byId = new Dictionary<string, CalendarMeetingItem>(StringComparer.Ordinal);
+        foreach (var m in cachedList.Concat(fresh))
+        {
+            if (touched.Contains(GroupKey(m))) byId[m.EntryId] = m;
+        }
+        return byId.Values.ToList();
+    }
+
+    private static string Month(CalendarMeetingItem m) =>
+        m.StartUtc.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    // One-off meetings with an agenda have their own file, so only their own entry matters.
+    private static string GroupKey(CalendarMeetingItem m) => m.IsRecurring
+        ? $"series|{(!string.IsNullOrWhiteSpace(m.SeriesKey) ? m.SeriesKey!.Trim() : MailCleaner.NormalizeSubject(m.Subject).ToLowerInvariant())}|{QuarterKey(m.StartUtc.UtcDateTime)}"
+        : MailCleaner.CleanBody(m.BodyText).Length < 40
+            ? $"short|{Month(m)}"
+            : $"single|{m.EntryId}";
+
     private static string QuarterKey(DateTime dt)
     {
         var q = ((dt.Month - 1) / 3) + 1;

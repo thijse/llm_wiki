@@ -587,7 +587,14 @@
         "title": "Activity",
         "description": "Configure each importer, librarian, and maintenance task, and choose when it runs.",
         "builtInGroup": "Built-in activities",
-        "pluginsGroup": "Connectors and librarians",
+        "pluginsGroup": "Plugin activities",
+        "builtInBadge": "Built-in",
+        "pluginBadge": "Plugin",
+        "groupBy": "Group by",
+        "sortBy": "Sort by",
+        "origin": "Built-in or plugin",
+        "activityType": "Activity type",
+        "activityName": "Name",
         "managePlugins": "Install or reload plugins",
         "triggersHeading": "When to run automatically",
         "triggersHint": "Combine any triggers below. Last-run times and cumulative counters stay saved across app restarts.",
@@ -1491,6 +1498,10 @@
       "people-name-resolver": {
         "name": "People-name resolver",
         "description": "Links full names, initials, email addresses, and partial names to the right person pages."
+      },
+      "hub-review": {
+        "name": "Hub page review",
+        "description": "Once a week, the strongest model reads project, organization, and person pages that changed, and puts old open actions, conflicting facts, or wrong names on the Review page."
       }
     }
   },

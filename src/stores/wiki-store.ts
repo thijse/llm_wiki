@@ -46,6 +46,11 @@ interface LlmConfig {
    */
   ingestReasoning?: ReasoningConfig
   /**
+   * True when the thinking level came from a model role the user set on purpose. Custom
+   * OpenAI-compatible gateways then receive it as `reasoning_effort`; otherwise they get none.
+   */
+  roleReasoningExplicit?: boolean
+  /**
    * Local CLI providers only. When true, LLM Wiki asks Claude/Codex CLI
    * to ignore user-level rules/config/MCP/tool state where the CLI exposes
    * such controls. Default false preserves existing advanced-user setups.

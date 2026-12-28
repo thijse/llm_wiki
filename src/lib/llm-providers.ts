@@ -342,8 +342,10 @@ function buildOpenAiBody(
   return { messages: translated, stream: streaming, ...stripWireAgnosticOverrides(overrides) }
 }
 
-function stripWireAgnosticOverrides(overrides?: RequestOverrides): Omit<RequestOverrides, "reasoning"> {
-  const { reasoning: _reasoning, ...rest } = overrides ?? {}
+function stripWireAgnosticOverrides(
+  overrides?: RequestOverrides,
+): Omit<RequestOverrides, "reasoning" | "forceReasoningEffort"> {
+  const { reasoning: _reasoning, forceReasoningEffort: _force, ...rest } = overrides ?? {}
   return rest
 }
 
@@ -572,14 +574,9 @@ function buildOpenAiCompatibleBody(
     } else if (reasoning.mode === "max") {
       body.reasoning_effort = "xhigh"
     }
-  } else if (
-    config.provider === "custom" &&
-    overrides?.forceReasoningEffort &&
-    overrides?.reasoning &&
-    overrides.reasoning.mode !== "auto"
-  ) {
-    // Allow explicit per-role thinking overrides on custom OpenAI-compatible gateways (e.g. LiteLLM).
-    const requested = overrides.reasoning.mode
+  } else if (config.provider === "custom" && (overrides?.forceReasoningEffort || config.roleReasoningExplicit)) {
+    // A thinking level set on a model role is sent to custom OpenAI-compatible gateways (e.g. LiteLLM).
+    const requested = (overrides?.reasoning ?? config.reasoning ?? { mode: "auto" }).mode
     if (requested === "off") {
       body.reasoning_effort = "none"
     } else if (requested === "low" || requested === "medium" || requested === "high") {
