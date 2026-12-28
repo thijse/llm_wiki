@@ -208,6 +208,12 @@ pub struct AgentKnowledgeContext {
     pub link_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_version: Option<AgentVersionSummary>,
+    /// The page's current version, to send back as `baseVersion` with `wiki.write_page`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Other authors' recent changes with their reasons, as a note for the model.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recent_changes: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

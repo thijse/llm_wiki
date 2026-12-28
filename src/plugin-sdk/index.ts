@@ -152,10 +152,21 @@ export interface PluginMediaWriteResult {
   dryRun?: boolean
 }
 
+/** A recent change to a page by another author. Don't undo it without new evidence. */
+export interface PluginRecentChange {
+  time: string
+  author: string
+  action: string
+  reason?: string
+  activity?: string
+}
+
 export interface PluginPageRead {
   path: string
   content: string
   version: string
+  /** Changes by other authors in the last 30 days, newest first. */
+  recentChanges: PluginRecentChange[]
 }
 
 export type SearchMethod = "hybrid" | "exact" | "bm25" | "fuzzy" | "phonetic" | "vector"
@@ -422,6 +433,15 @@ export function startPluginWorker(definition: PluginDefinition): void {
             path: typeof res.path === "string" ? res.path : relPath,
             content: res.content,
             version: res.version,
+            recentChanges: Array.isArray(res.recentChanges)
+              ? res.recentChanges.filter(isRecord).map((r) => ({
+                time: String(r.time ?? ""),
+                author: String(r.author ?? ""),
+                action: String(r.action ?? ""),
+                reason: typeof r.reason === "string" ? r.reason : undefined,
+                activity: typeof r.activity === "string" ? r.activity : undefined,
+              }))
+              : [],
           }
         },
         search: (query, opts) =>

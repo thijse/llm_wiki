@@ -21,7 +21,16 @@ public sealed record CommonConnectorConfigDto(
 public sealed record WikiPageReadDto(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("content")] string Content,
-    [property: JsonPropertyName("version")] string Version);
+    [property: JsonPropertyName("version")] string Version,
+    [property: JsonPropertyName("recentChanges")] IReadOnlyList<RecentChangeDto>? RecentChanges = null);
+
+/// <summary>A recent change to a page by another author. Don't undo it without new evidence.</summary>
+public sealed record RecentChangeDto(
+    [property: JsonPropertyName("time")] string Time,
+    [property: JsonPropertyName("author")] string Author,
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("activity")] string? Activity = null);
 
 public sealed record HealthStatus(
     [property: JsonPropertyName("healthy")] bool Healthy,

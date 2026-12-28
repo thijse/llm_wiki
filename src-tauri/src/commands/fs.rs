@@ -1451,6 +1451,8 @@ pub struct WriteAuthor {
     pub reason: Option<String>,
     pub evidence: Option<Vec<String>>,
     pub run: Option<String>,
+    /// The Activity the change belongs to, for example `list-builder` or `plugin:tag-index`.
+    pub activity: Option<String>,
     /// The content version the writer read; a different file now means a conflict.
     pub base_version: Option<String>,
 }
@@ -1470,6 +1472,7 @@ fn gate_write(
         reason: who.reason,
         evidence: who.evidence.unwrap_or_default(),
         run: who.run,
+        activity: who.activity,
         tool: tool.to_string(),
     })?;
     match outcome {
@@ -1588,6 +1591,7 @@ fn apply_text_selection_edit_inner(
         ),
         evidence: Vec::new(),
         run: None,
+        activity: Some("chat".to_string()),
         tool: "agent.selection_edit".to_string(),
     })
     .map_err(|err| format!("Failed to apply Agent selection edit: {err}"))?;

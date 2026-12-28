@@ -498,7 +498,7 @@ export function scanAndImport(
   options: ScanOptions = {},
 ): Promise<ScanResult> {
   return withWriteAuthor(
-    { author: "maintenance:watched-folder", reason: `Files changed in the watched folder ${importPath}` },
+    { author: "maintenance:watched-folder", activity: "scheduled-import", reason: `Files changed in the watched folder ${importPath}` },
     () => scanAndImportAsAuthor(project, importPath, options),
   )
 }

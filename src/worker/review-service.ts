@@ -2,6 +2,7 @@ import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { applyReviewOps, type ReviewItem, type ReviewOp } from "@/lib/review-items"
 import { normalizePath } from "@/lib/path-utils"
 import { scorePendingReviews } from "@/lib/review-scorer"
+import { applyProposedChange } from "@/lib/change-service"
 import type { RpcPeer } from "@/rpc/peer"
 import { RpcError } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -98,5 +99,16 @@ export function registerReviewService(peer: RpcPeer, service: ReviewService): vo
       (item) => !item.resolved && item.aiScore === undefined && (!ids || ids.has(item.id)),
     )
     return scorePendingReviews(projectPath, unscored)
+  })
+  // Uses the proposal stored in review.json, never one sent by the caller.
+  peer.handle("reviews.applyProposal", async (params) => {
+    const projectPath = stringParam(params, "projectPath")
+    const id = stringParam(params, "id")
+    const item = (await service.list(projectPath)).find((candidate) => candidate.id === id)
+    if (!item?.proposedChange) throw new RpcError(INVALID_PARAMS, `Review item "${id}" has no proposed change`)
+    if (item.resolved) throw new RpcError(INVALID_PARAMS, `Review item "${id}" is already resolved`)
+    await applyProposedChange(projectPath, item.proposedChange)
+    await service.apply(projectPath, [{ kind: "resolve", ids: [id], action: "Applied" }])
+    return { applied: true, path: item.proposedChange.path }
   })
 }

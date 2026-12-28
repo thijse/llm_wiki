@@ -32,6 +32,7 @@ vi.mock("@/commands/host", () => ({
 
 vi.mock("@/commands/change-records", () => ({
   getChangeRecords: async () => [],
+  getRecentChanges: async () => ({ records: [], note: "" }),
 }))
 
 vi.mock("@/lib/ingest-queue", () => ({

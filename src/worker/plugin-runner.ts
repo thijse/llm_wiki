@@ -10,6 +10,7 @@ import {
   readFileAsBase64,
   writeFileBase64,
 } from "@/commands/fs"
+import { getRecentChanges } from "@/commands/change-records"
 import { invoke } from "@/commands/host"
 import { submitChangeset } from "@/lib/change-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -565,8 +566,11 @@ export class PluginRunner {
         peer.handle("wiki.read", async (params) => {
           requireCapability(summary.manifest, "wiki.read")
           const rel = assertSafeProjectRelPath(stringParam(params, "path"))
-          const content = await readFile(`${projectPath}/${rel}`)
-          return { path: rel, content, version: versionOfText(content) }
+            const fullPath = `${projectPath}/${rel}`
+            const content = await readFile(fullPath)
+            const recent = await getRecentChanges(projectPath, fullPath, `plugin:${summary.manifest.id}`)
+              .catch(() => ({ records: [], note: "" }))
+            return { path: rel, content, version: versionOfText(content), recentChanges: recent.records }
         })
 
         peer.handle("wiki.search", async (params) => {

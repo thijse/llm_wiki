@@ -99,7 +99,7 @@ export async function ensureBrokenLinkStub(
     "",
   ].join("\n")
   await withWriteAuthor(
-    { author: "maintenance:lint-fix", reason: `Created stub page for missing link [[${brokenTarget}]]` },
+    { author: "maintenance:lint-fix", activity: "lint", reason: `Created stub page for missing link [[${brokenTarget}]]` },
     () => writeFile(fullPath, content),
   )
   return { fullPath, relativePath, created: true }

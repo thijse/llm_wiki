@@ -41,6 +41,7 @@ pub const WORKER_COMMANDS: &[&str] = &[
     "get_page_links",
     "get_change_records",
     "move_change_records",
+    "get_recent_changes",
     "embedding_fetch",
     "embedding_fetch_batch",
     "vector_upsert_chunks",
@@ -183,6 +184,14 @@ pub async fn host_invoke<R: Runtime>(
         "get_change_records" => to_json(
             crate::write_gate::get_change_records(arg(a, "projectPath")?, arg(a, "filePath")?)
                 .await,
+        ),
+        "get_recent_changes" => to_json(
+            crate::write_gate::get_recent_changes(
+                arg(a, "projectPath")?,
+                arg(a, "filePath")?,
+                arg(a, "reader")?,
+            )
+            .await,
         ),
         "move_change_records" => {
             let mut who: Option<crate::write_gate::RecordMover> = arg(a, "who")?;

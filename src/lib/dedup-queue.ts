@@ -390,6 +390,7 @@ async function processNext(projectId: string): Promise<void> {
     await withWriteAuthor(
       {
         author: "maintenance:dedup-merge",
+        activity: "duplicate-scan",
         reason: `Merged duplicate pages ${next.group.slugs.join(", ")} into ${next.canonicalSlug}`,
         run: next.id,
       },

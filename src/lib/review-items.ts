@@ -34,6 +34,20 @@ export interface PeopleReviewMeta {
   aiReason?: string
 }
 
+/** A page change an automated author proposed instead of making it; applied only when the user accepts. */
+export interface ProposedChange {
+  /** Project-relative page path under wiki/. */
+  path: string
+  action: "write" | "delete"
+  content?: string
+  /** The page version the proposal was based on; accepting fails if the page changed since. */
+  baseVersion?: string
+  author: string
+  activity?: string
+  reason: string
+  evidence?: string[]
+}
+
 export interface ReviewItem {
   id: string
   type: "contradiction" | "duplicate" | "missing-page" | "confirm" | "suggestion" | "discussion"
@@ -54,6 +68,8 @@ export interface ReviewItem {
   origin?: string
   /** Structured payload for interactive resolution in the People review tab. */
   peopleMeta?: PeopleReviewMeta
+  /** For proposals: the change to apply when the user accepts. */
+  proposedChange?: ProposedChange
 }
 
 const LEGACY_AMBIGUOUS_PERSON_RE = /^Ambiguous person mention "([^"]+)" in (.+)$/i
@@ -231,6 +247,8 @@ function addReviewItems(current: ReviewItem[], incoming: NewReviewItem[], now: n
         sourcePath: item.sourcePath ?? old.sourcePath,
         affectedPages: unionField(old.affectedPages, item.affectedPages),
         searchQueries: unionField(old.searchQueries, item.searchQueries),
+        // A newer proposal for the same page replaces the older one while it is still open.
+        proposedChange: !old.resolved && item.proposedChange ? item.proposedChange : old.proposedChange,
       }
     } else {
       result.push({ ...item, id, resolved: false, createdAt: now })

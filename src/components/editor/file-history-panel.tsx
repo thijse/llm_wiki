@@ -54,6 +54,9 @@ export function FileHistoryButton({ filePath, currentContent }: { filePath: stri
               <span className="truncate">{rec.author}</span>
               <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{rec.action}</span>
             </div>
+            {rec.activity && rec.activity !== rec.author && <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+              {t(`activityPage.activities.${rec.activity}.name`, { defaultValue: rec.activity })}
+            </p>}
             {rec.reason && <p className="mt-1 text-[11px] text-foreground/90">{rec.reason}</p>}
             {rec.evidence && rec.evidence.length > 0 && <p className="mt-1 truncate text-[10px] text-muted-foreground">{rec.evidence.join(", ")}</p>}
             <div className="mt-1 text-[10px] text-muted-foreground">{new Date(rec.time).toLocaleString()}</div>

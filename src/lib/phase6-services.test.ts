@@ -2,8 +2,8 @@ import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { currentWriteAuthor, setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
-import { submitChangeset } from "@/lib/change-service"
+import { currentWriteAuthor, setWriteContextStore, textVersion, type WriteAuthor } from "@/commands/write-context"
+import { applyProposedChange, submitChangeset } from "@/lib/change-service"
 import {
   generateWithModelRole,
   getWikiReadiness,
@@ -54,6 +54,13 @@ vi.mock("@/commands/fs", () => ({
   writeFile: async (p: string, content: string) => {
     if (heldWrites.has(p.replace(/\\/g, "/"))) {
       throw new Error(`Held (re-revert): "plugin:linker" tried to undo a change just made by "user"`)
+    }
+    const base = currentWriteAuthor()?.baseVersion
+    if (base) {
+      const current = await fs.readFile(p, "utf8").catch(() => null)
+      if (current === null || (await textVersion(current)) !== base) {
+        throw new Error(`Conflict: '${p}' changed since it was read`)
+      }
     }
     await fs.mkdir(path.dirname(p), { recursive: true })
     await fs.writeFile(p, content, "utf8")
@@ -305,6 +312,36 @@ describe("Phase 6 shared platform services", () => {
     })
     expect(receipts3[0]).toMatchObject({ outcome: "discussion", note: expect.stringContaining("tried to undo") })
     expect(addedReviews.some((r) => r.title === "Edit conflict (re-revert) on wiki/concepts/three.md")).toBe(true)
+  })
+
+  it("stores a proposal with its content and applies it only if the page did not change since", async () => {
+    const page = path.join(projectDir, "wiki/concepts/four.md")
+    await fs.mkdir(path.dirname(page), { recursive: true })
+    await fs.writeFile(page, "# Four\n", "utf8")
+    await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:compressor",
+      changes: [{ path: "wiki/concepts/four.md", mode: "propose", content: "# 4\n", reason: "Shorter title" }],
+    })
+    const proposal = addedReviews.find((r) => r.proposedChange?.path === "wiki/concepts/four.md")
+    expect(proposal?.options.map((o) => o.action)).toEqual(["__apply_proposal__", "dismiss"])
+    expect(proposal?.proposedChange).toMatchObject({
+      content: "# 4\n",
+      author: "plugin:compressor",
+      baseVersion: await textVersion("# Four\n"),
+    })
+    // Nothing is written until the user accepts.
+    expect(await fs.readFile(page, "utf8")).toBe("# Four\n")
+
+    const change = proposal?.proposedChange
+    if (!change) throw new Error("no proposal stored")
+    await fs.writeFile(page, "# Four, edited\n", "utf8")
+    await expect(applyProposedChange(projectDir, change)).rejects.toThrow(/changed since it was read/)
+    expect(await fs.readFile(page, "utf8")).toBe("# Four, edited\n")
+
+    await fs.writeFile(page, "# Four\n", "utf8")
+    await applyProposedChange(projectDir, change)
+    expect(await fs.readFile(page, "utf8")).toBe("# 4\n")
   })
 
   it("submits source batches with receipts, skips unchanged items, enforces stable paths, and holds back bulk deletes", async () => {

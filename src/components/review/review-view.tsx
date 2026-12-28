@@ -31,6 +31,8 @@ import { useResearchStore } from "@/stores/research-store"
 import { reviewResearchQueries, reviewResearchTopic, selectedResearchReviews } from "@/lib/review-batch-research"
 import { itemsInTier, selectedVisibleIds } from "@/lib/review-scorer"
 import { scoreReviews } from "@/lib/review-scorer-client"
+import { applyProposal } from "@/lib/review-proposal-client"
+import { APPLY_PROPOSAL_ACTION } from "@/lib/review-actions"
 import type { ReviewTier } from "@/stores/review-store"
 
 const typeConfig: Record<ReviewItem["type"], { icon: typeof AlertTriangle; color: string }> = {
@@ -118,6 +120,21 @@ export function ReviewView() {
         )
       } else {
         resolveItem(id, action)
+      }
+      return
+    }
+
+    if (action === APPLY_PROPOSAL_ACTION && project) {
+      try {
+        setReviewWorking(id, true)
+        setReviewError(id, null)
+        await applyProposal(pp, id)
+        await refreshProjectFileTree(pp, { projectId: project.id, bumpDataVersion: true })
+      } catch (err) {
+        console.error("Failed to apply the proposed change:", err)
+        setReviewError(id, err)
+      } finally {
+        setReviewWorking(id, false)
       }
       return
     }

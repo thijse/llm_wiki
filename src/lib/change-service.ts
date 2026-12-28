@@ -8,11 +8,12 @@
  *   becomes a discussion here.
  */
 import { createDirectory, deleteFile, parseHeldWrite, readFile, writeFile } from "@/commands/fs"
-import { withWriteAuthor } from "@/commands/write-context"
+import { textVersion, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { extractOwnedSections, isProtectedFromIngest } from "@/lib/owned-sections"
 import { normalizePath } from "@/lib/path-utils"
-import { reviewIdFor, type ReviewItem } from "@/lib/review-items"
+import { APPLY_PROPOSAL_ACTION } from "@/lib/review-actions"
+import { reviewIdFor, type ProposedChange, type ReviewItem } from "@/lib/review-items"
 import { reviews } from "@/ports"
 
 export type ChangeMode = "apply" | "propose" | "discussion"
@@ -88,6 +89,7 @@ async function addReviewEntry(
   description: string,
   relPath: string,
   evidence?: string[],
+  proposedChange?: ProposedChange,
 ): Promise<string> {
   const item: ReviewItem = {
     id: reviewIdFor({ type, title }),
@@ -96,15 +98,43 @@ async function addReviewEntry(
     description,
     sourcePath: evidence?.[0],
     affectedPages: [relPath],
-    options: [
-      { label: "Accept", action: "accept" },
-      { label: "Keep current page", action: "dismiss" },
-    ],
+    options: proposedChange
+      ? [
+        { label: "Apply change", action: APPLY_PROPOSAL_ACTION },
+        { label: "Keep current page", action: "dismiss" },
+      ]
+      : [{ label: "Mark as settled", action: "dismiss" }],
     resolved: false,
     createdAt: Date.now(),
+    ...(proposedChange ? { proposedChange } : {}),
   }
   await reviews().apply(projectPath, [{ kind: "add", items: [item] }])
   return item.id
+}
+
+/**
+ * Applies a proposal the user accepted. The change is written as its original author (so the
+ * page history stays truthful), with the version the proposal was based on: if the page changed
+ * since, nothing is written and an error explains why.
+ */
+export async function applyProposedChange(projectPath: string, change: ProposedChange): Promise<void> {
+  const pp = normalizePath(projectPath)
+  const rel = assertWikiPagePath(change.path)
+  const fullPath = `${pp}/${rel}`
+  const who = {
+    author: change.author,
+    activity: change.activity,
+    reason: `${change.reason} (proposal accepted by the user)`,
+    evidence: change.evidence,
+    baseVersion: change.baseVersion,
+  }
+  if (change.action === "delete") {
+    await withWriteAuthor(who, () => deleteFile(fullPath))
+    return
+  }
+  if (typeof change.content !== "string") throw new Error(`The proposal for "${rel}" has no content`)
+  await createDirectory(fullPath.split("/").slice(0, -1).join("/"))
+  await withWriteAuthor(who, () => writeFile(fullPath, change.content ?? ""))
 }
 
 export async function submitChangeset(options: {
@@ -155,7 +185,16 @@ export async function submitChangeset(options: {
       ]
         .filter(Boolean)
         .join("\n")
-      const reviewId = await addReviewEntry(pp, "suggestion", title, desc, rel, change.evidence)
+      const current = await readFile(`${pp}/${rel}`).catch(() => null)
+      const reviewId = await addReviewEntry(pp, "suggestion", title, desc, rel, change.evidence, {
+        path: rel,
+        action,
+        content: change.content,
+        baseVersion: change.baseVersion ?? (current === null ? undefined : await textVersion(current)),
+        author: options.author,
+        reason,
+        evidence: change.evidence,
+      })
       receipts.push({ path: rel, outcome: "proposed", reviewId })
       continue
     }

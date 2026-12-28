@@ -56,14 +56,14 @@ When API unauthenticated mode is enabled, omit `LLM_WIKI_API_TOKEN`. If MCP acce
 - `llm_wiki_projects`: known projects and active project.
 - `llm_wiki_set_project`: pin the MCP process session to a project. Once pinned, other project tools reject attempts to access a different project.
 - `llm_wiki_files`: list project files. `project_id` can be a project UUID, a project filesystem path, or `current`.
-- `llm_wiki_read_file`: read an allowed text file such as `wiki/index.md`.
+- `llm_wiki_read_file`: read an allowed text file such as `wiki/index.md`. For wiki pages it also shows the page version and the recent changes other authors made, with their reasons. Don't undo those changes without new evidence.
 - `llm_wiki_reviews`: list Review tab items. Defaults to unresolved items and supports `status`, `type`, and `limit` filters.
 - `llm_wiki_search`: search a project using selectable retrieval methods (`hybrid`, `exact`, `bm25`, `fuzzy`, `phonetic`, or `vector`) with optional `types`, `folders`, `date_from`, and `date_to` filters.
 - `llm_wiki_chat`: ask the backend Agent chat endpoint and receive answer text, references, usage, and tool events. `mode: deep` broadens backend evidence collection; full Deep Research workflows still live in the desktop app.
 - `llm_wiki_graph`: query the app's knowledge graph endpoint.
 - `llm_wiki_rescan_sources`: trigger a Source Watch rescan using the user's configured rules.
 - `llm_wiki_embed_page`: create or replace the vector index for one Markdown page under `wiki/`.
-- `llm_wiki_write_page`: create or explicitly overwrite one Markdown page under `wiki/` through the write gate with persistence verification.
+- `llm_wiki_write_page`: create or explicitly overwrite one Markdown page under `wiki/` through the write gate with persistence verification. Pass `reason` (shown in the page history), `base_version` (from `llm_wiki_read_file`, so a page someone changed in the meantime is not overwritten) and `client`.
 - `llm_wiki_page_links`: the pages one page links to, the pages that link to it, and links to pages that do not exist.
 - `llm_wiki_page_changes`: who changed a page, when and why, newest first. Read this before editing so you don't undo someone else's recent work.
 - `llm_wiki_readiness`: whether pages are written, linked and searchable yet.
@@ -72,6 +72,7 @@ When API unauthenticated mode is enabled, omit `LLM_WIKI_API_TOKEN`. If MCP acce
 - `llm_wiki_runs`: recent runs with status and log.
 - `llm_wiki_run_librarians` / `llm_wiki_run_plugin`: start the built-in librarians or an installed plugin and wait for the result.
 - `llm_wiki_resolve_reviews` / `llm_wiki_dismiss_review`: resolve or dismiss Review tab items.
+- `llm_wiki_apply_proposal`: apply the page change stored in a proposal item. It is refused if the page changed since the proposal was made.
 - `llm_wiki_ingest_status`: ingest queue counts, paused state, and up to 100 unfinished tasks (the rest are counted).
 - `llm_wiki_ingest_pause` / `llm_wiki_ingest_resume`: pause or resume ingest. Pausing aborts the running task, which goes back to pending; the pause does not survive an app restart.
 - `llm_wiki_ingest_retry_failed`: move all failed ingest tasks back to pending.

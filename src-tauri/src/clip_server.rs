@@ -654,6 +654,7 @@ fn handle_clip(body: &str) -> String {
         reason: Some(format!("Saved web clip from {url}")),
         evidence: Vec::new(),
         run: None,
+        activity: Some("web-clip".to_string()),
         tool: "clip_server.save_clip".to_string(),
     });
     match write_result {

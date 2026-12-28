@@ -213,6 +213,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           path: { type: "string", description: "Canonical project-relative Markdown path under wiki/." },
           content: { type: "string", description: "Exact UTF-8 page content to persist." },
           allow_overwrite: { type: "boolean", description: "Defaults to false. Must be true to replace an existing page." },
+          reason: { type: "string", description: "Why this change is made, in one sentence. Shown in the page history and to other authors." },
+          base_version: { type: "string", description: "The version from llm_wiki_read_file. The write is refused if the page changed since you read it." },
+          client: CLIENT_PROPERTY,
         },
         required: ["path", "content"],
         additionalProperties: false,
@@ -391,6 +394,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: "llm_wiki_apply_proposal",
+      description: "Apply the page change stored in a proposal review item (a 'Proposed write' item). Refused if the page changed since the proposal was made.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: PROJECT_ID_PROPERTY,
+          id: { type: "string", description: "Review item id." },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+    {
       name: "llm_wiki_dismiss_review",
       description: "Dismiss one Review tab item without acting on it.",
       inputSchema: {
@@ -457,8 +473,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         await assertMcpEnabled()
         const relPath = stringArg(args.path, "path")
         const scope = await resolveProjectScope(args)
-        const { path, content } = await client.fileContent(scope.id, relPath)
-        return textResult(withActiveProject(`# ${path}\n\n${truncateText(content, MAX_TEXT_BYTES)}`, scope.project, scope.id))
+        const { path, content, version, recentChanges } = await client.fileContent(scope.id, relPath)
+        const header = [
+          `# ${path}`,
+          version ? `Version (pass as base_version when writing): ${version}` : null,
+          recentChanges ?? null,
+        ].filter(Boolean).join("\n")
+        return textResult(withActiveProject(`${header}\n\n${truncateText(content, MAX_TEXT_BYTES)}`, scope.project, scope.id))
       }
       case "llm_wiki_reviews": {
         await assertMcpEnabled()
@@ -538,6 +559,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content,
           scope.id,
           boolArg(args.allow_overwrite, false),
+          {
+            reason: optionalStringArg(args.reason),
+            baseVersion: optionalStringArg(args.base_version),
+            client: clientArg(args.client),
+          },
         )
         return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
       }
@@ -613,6 +639,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (ids.length === 0) throw new McpError(ErrorCode.InvalidParams, "ids must be a non-empty array")
         const scope = await resolveProjectScope(args)
         return jsonResult(await client.resolveReviews(scope.id, ids, optionalStringArg(args.action)), scope)
+      }
+      case "llm_wiki_apply_proposal": {
+        await assertMcpEnabled()
+        const id = stringArg(args.id, "id")
+        const scope = await resolveProjectScope(args)
+        return jsonResult(await client.applyProposal(scope.id, id), scope)
       }
       case "llm_wiki_dismiss_review": {
         await assertMcpEnabled()

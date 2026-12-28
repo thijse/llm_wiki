@@ -377,6 +377,9 @@ fn handle_request(
         (&Method::Delete, ["projects", project_id, "reviews", review_id]) => {
             handle_delete_review(app, project_id, review_id)
         }
+        (&Method::Post, ["projects", project_id, "reviews", review_id, "apply"]) => {
+            handle_apply_proposal(app, project_id, review_id)
+        }
         (&Method::Post, ["projects", project_id, "search"]) => handle_search(app, project_id, body),
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
         (&Method::Get, ["projects", project_id, "pages", "links"]) => {
@@ -485,6 +488,7 @@ fn is_token_required_request(method: &Method, path: &str) -> bool {
                 | ["projects", _, "plugins", "run"]
                 | ["projects", _, "changes"]
                 | ["projects", _, "sources", "submit"]
+                | ["projects", _, "reviews", _, "apply"]
         )
 }
 
@@ -1022,13 +1026,28 @@ fn handle_file_content(app: &AppHandle, project_id: &str, query: &str) -> ApiRes
         return err(413, "File is too large to return via API");
     }
     match fs::read_to_string(&path) {
-        Ok(content) => ok(json!({
-            "ok": true,
-            "projectId": project.id,
-            "path": rel,
-            "content": content,
-            "version": crate::write_gate::version_of(&content),
-        })),
+        Ok(content) => {
+            let norm = normalize_path(rel);
+            let recent = if norm.starts_with("wiki/") {
+                crate::write_gate::recent_changes_note(
+                    &crate::write_gate::recent_changes_by_others(
+                        Path::new(&project.path),
+                        norm.trim_start_matches('/'),
+                        "api:*",
+                    ),
+                )
+            } else {
+                String::new()
+            };
+            ok(json!({
+                "ok": true,
+                "projectId": project.id,
+                "path": rel,
+                "content": content,
+                "version": crate::write_gate::version_of(&content),
+                "recentChanges": recent,
+            }))
+        }
         Err(_) => err(415, "File is not valid UTF-8 text"),
     }
 }
@@ -3088,6 +3107,13 @@ fn call_worker_with_timeout(
 fn worker_error_status(error: &crate::worker::WorkerCallError) -> u16 {
     match error.code {
         Some(-32600) | Some(-32602) => 400,
+        // The write gate refused: the page changed since it was read, or the change was held back.
+        Some(_)
+            if error.message.contains("changed since it was read")
+                || error.message.contains("Held (") =>
+        {
+            409
+        }
         Some(_) => 500,
         None => 504,
     }
@@ -3123,6 +3149,27 @@ fn wiki_page_param(
     }
     let full = safe_join(project_path, &rel).map_err(|e| err(400, e))?;
     Ok((rel, full))
+}
+
+/// `POST /projects/{id}/reviews/{reviewId}/apply`: applies the change stored in a proposal.
+fn handle_apply_proposal(app: &AppHandle, project_id: &str, review_id: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let params = json!({ "projectPath": project.path, "id": review_id });
+    match call_worker_with_timeout(
+        app,
+        "reviews.applyProposal",
+        params,
+        Duration::from_secs(60),
+    ) {
+        Ok(result) => {
+            invalidate_graph_cache(&project.path);
+            ok(json!({ "ok": true, "projectId": project.id, "result": result }))
+        }
+        Err(response) => response,
+    }
 }
 
 /// `GET /projects/{id}/pages/links?path=wiki/...`: the pages this page links to, the pages
@@ -3473,6 +3520,11 @@ mod tests {
         assert_eq!(worker_error_status(&error(Some(-32600))), 400);
         assert_eq!(worker_error_status(&error(Some(-32602))), 400);
         assert_eq!(worker_error_status(&error(Some(-32000))), 500);
+        let conflict = crate::worker::WorkerCallError {
+            code: Some(-32000),
+            message: "Conflict: 'wiki/a.md' changed since it was read".to_string(),
+        };
+        assert_eq!(worker_error_status(&conflict), 409);
         assert_eq!(worker_error_status(&error(None)), 504);
     }
 

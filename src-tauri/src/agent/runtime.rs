@@ -82,6 +82,10 @@ struct ModelToolCall {
     // the tool defaults to create-only when the field is absent.
     #[serde(default)]
     allow_overwrite: Option<bool>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    base_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -388,6 +392,8 @@ impl AgentRuntime {
                         "path": path,
                         "content": content,
                         "allowOverwrite": write_call.allow_overwrite.unwrap_or(false),
+                        "reason": write_call.reason,
+                        "baseVersion": write_call.base_version,
                     }),
                     tool_context,
                 ),

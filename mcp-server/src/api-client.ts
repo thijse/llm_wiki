@@ -233,12 +233,17 @@ export class LlmWikiApiClient {
     }
   }
 
-  async fileContent(projectId = "current", path: string): Promise<{ path: string; content: string }> {
+  async fileContent(
+    projectId = "current",
+    path: string,
+  ): Promise<{ path: string; content: string; version?: string; recentChanges?: string }> {
     const params = new URLSearchParams({ path })
     const json = await this.request(`/projects/${encodeURIComponent(projectId)}/files/content?${params.toString()}`)
     return {
       path: typeof json.path === "string" ? json.path : path,
       content: typeof json.content === "string" ? json.content : "",
+      version: typeof json.version === "string" ? json.version : undefined,
+      recentChanges: typeof json.recentChanges === "string" && json.recentChanges ? json.recentChanges : undefined,
     }
   }
 
@@ -384,10 +389,15 @@ export class LlmWikiApiClient {
     content: string,
     projectId = "current",
     allowOverwrite = false,
+    options: { reason?: string; baseVersion?: string; client?: string } = {},
   ): Promise<ApiPageWriteResult> {
+    const body: Record<string, unknown> = { path, content, allowOverwrite }
+    if (options.reason) body.reason = options.reason
+    if (options.baseVersion) body.baseVersion = options.baseVersion
+    if (options.client) body.client = options.client
     const json = await this.request(`/projects/${encodeURIComponent(projectId)}/pages/write`, {
       method: "POST",
-      body: { path, content, allowOverwrite },
+      body,
     })
     const result = requireObject(json.result, "page write result")
     if (result.verified !== true) {
@@ -429,6 +439,13 @@ export class LlmWikiApiClient {
       method: "POST",
       body: action ? { ids, action } : { ids },
     })
+  }
+
+  async applyProposal(projectId = "current", reviewId: string): Promise<Record<string, unknown>> {
+    return this.request(
+      `/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(reviewId)}/apply`,
+      { method: "POST" },
+    )
   }
 
   async dismissReview(projectId = "current", reviewId: string): Promise<Record<string, unknown>> {

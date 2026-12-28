@@ -20,6 +20,20 @@ const baseOpts = {
   today: FIXED_TODAY,
 }
 
+describe("mergePageContent — other authors' recent changes", () => {
+  it("passes the note about recent edits to the merger", async () => {
+    const merger = vi.fn(async () => PAGE("type: entity\ntitle: Foo", "Merged body that is long enough."))
+    const note = "Recent changes to this page by other authors (newest first).\n- 2026-12-01, user, update: Fixed the name\n"
+    await mergePageContent(
+      PAGE("type: entity\ntitle: Foo", "New body that is long enough."),
+      PAGE("type: entity\ntitle: Foo", "Old body that is long enough."),
+      merger,
+      { ...baseOpts, recentChanges: note },
+    )
+    expect(merger).toHaveBeenCalledWith(expect.any(String), expect.any(String), "doc-B.pdf", undefined, note)
+  })
+})
+
 // ──────────────────────────────────────────────────────────────────
 // Fast paths — no LLM call should happen
 // ──────────────────────────────────────────────────────────────────

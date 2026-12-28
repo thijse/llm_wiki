@@ -68,6 +68,8 @@ export interface MergeFn {
     incomingContent: string,
     sourceFileName: string,
     signal?: AbortSignal,
+    /** Other authors' recent changes to this page, as a note the model must respect. */
+    recentChanges?: string,
   ): Promise<string>
 }
 
@@ -93,6 +95,8 @@ export interface MergePageOptions {
    * retaining union fields, locked metadata, and a recovery backup.
    */
   replaceExistingBody?: boolean
+  /** Other authors' recent changes to the page (from `getRecentChanges`), passed to the merger. */
+  recentChanges?: string
 }
 
 export async function mergePageContent(
@@ -153,6 +157,7 @@ export async function mergePageContent(
       arrayMerged,
       opts.sourceFileName,
       opts.signal,
+      opts.recentChanges,
     )
   } catch (err) {
     console.warn(

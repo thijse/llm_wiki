@@ -10,7 +10,20 @@ export interface ChangeRecord {
   reason?: string
   evidence?: string[]
   run?: string
+  /** The Activity that made the change (ingest, list-builder, plugin:<id>, chat, api:<client>). */
+  activity?: string
   version?: string
+}
+
+export interface RecentChanges {
+  records: ChangeRecord[]
+  /** The same records as a note for a model prompt; empty when there are none. */
+  note: string
+}
+
+/** Changes to a page by authors other than `reader` in the last 30 days: what an AI author must respect. */
+export function getRecentChanges(projectPath: string, filePath: string, reader: string): Promise<RecentChanges> {
+  return invoke<RecentChanges>("get_recent_changes", { projectPath, filePath, reader })
 }
 
 /** A page's change records, newest first. */

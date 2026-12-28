@@ -132,12 +132,18 @@ impl ToolRegistry for BuiltinToolRegistry {
                         .and_then(Value::as_str)
                         .filter(|reason| !reason.trim().is_empty())
                         .unwrap_or("Written by the chat agent during a conversation");
+                    let base_version = input
+                        .get("baseVersion")
+                        .or_else(|| input.get("base_version"))
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.trim().is_empty())
+                        .map(str::to_string);
                     serde_json::to_value(write_wiki_page_with_activity(
                         context.project_path,
                         path,
                         content,
                         allow_overwrite,
-                        &PageWriter::new("agent:chat", reason, None),
+                        &PageWriter::new("agent:chat", reason, base_version),
                     )?)
                     .map_err(|err| format!("Failed to serialize wiki.write_page result: {err}"))
                 }
@@ -593,6 +599,14 @@ pub fn builtin_tool_specs() -> Vec<ToolSpec> {
                     "allowOverwrite": {
                         "type": "boolean",
                         "description": "Defaults to false. Set true only when the user explicitly asks to overwrite an existing wiki page."
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "One sentence on why this change is made; it is shown in the page history."
+                    },
+                    "baseVersion": {
+                        "type": "string",
+                        "description": "The page version from wiki.read_page; the write is refused if the page changed since."
                     }
                 },
                 "required": ["path", "content"]
@@ -815,6 +829,7 @@ fn write_wiki_page_with_activity(
         reason: Some(writer.reason.clone()),
         evidence: Vec::new(),
         run: None,
+        activity: None,
         tool: "wiki.write_page".to_string(),
     })?;
     match outcome {
@@ -2427,6 +2442,8 @@ fn build_knowledge_graph_snapshot(
                     backlinks: page_backlinks,
                     link_count,
                     latest_version: None,
+                    version: None,
+                    recent_changes: String::new(),
                 },
             )
         })
@@ -2442,8 +2459,15 @@ fn attach_latest_version(
     let Some(context) = context else {
         return;
     };
+    let root = Path::new(project_path);
+    context.version = fs::read_to_string(root.join(relative_path))
+        .ok()
+        .map(|content| crate::write_gate::version_of(&content));
+    context.recent_changes = crate::write_gate::recent_changes_note(
+        &crate::write_gate::recent_changes_by_others(root, relative_path, "agent:chat"),
+    );
     context.latest_version = crate::commands::file_history::latest_file_version(
-        &Path::new(project_path).join(relative_path),
+        &root.join(relative_path),
     )
     .map(|(timestamp, author, tool)| AgentVersionSummary {
         timestamp,

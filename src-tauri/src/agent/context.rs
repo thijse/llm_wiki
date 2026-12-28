@@ -257,6 +257,10 @@ fn build_user_context(input: AgentContextInput<'_>) -> String {
                         version.author, version.tool, version.timestamp
                     ));
                 }
+                if let Some(version) = context.version.as_ref() {
+                    rendered.push_str(&format!("Page version (baseVersion): {version}\n"));
+                }
+                rendered.push_str(&context.recent_changes);
             }
         }
         out.push_str(&trim_chars(&rendered, MAX_REFERENCE_CHARS));
@@ -406,6 +410,8 @@ mod tests {
                     author: "agent".to_string(),
                     tool: "wiki.write_page".to_string(),
                 }),
+                version: Some("abc123".to_string()),
+                recent_changes: "Recent changes to this page by other authors (newest first).\n- 2026-12-01, user, update: Fixed the name\n".to_string(),
             }),
         }];
         let rendered = build_user_context(AgentContextInput {
@@ -423,6 +429,8 @@ mod tests {
         assert!(rendered.contains("Links to: Beta"));
         assert!(rendered.contains("Backlinks: wiki/gamma.md"));
         assert!(rendered.contains("Latest version: agent via wiki.write_page at 123"));
+        assert!(rendered.contains("Page version (baseVersion): abc123"));
+        assert!(rendered.contains("- 2026-12-01, user, update: Fixed the name"));
     }
 
     #[tokio::test]

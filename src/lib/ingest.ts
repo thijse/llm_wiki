@@ -9,8 +9,8 @@ import {
   writeFile,
   listDirectory,
 } from "@/commands/fs"
-import { basedOn } from "@/commands/write-context"
-import { moveChangeRecords } from "@/commands/change-records"
+import { basedOn, currentWriteAuthor, withWriteAuthor } from "@/commands/write-context"
+import { getRecentChanges, moveChangeRecords } from "@/commands/change-records"
 import { streamChat } from "@/lib/llm-client"
 import { streamIngestChat } from "@/lib/ingest-llm-stream"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
@@ -655,9 +655,11 @@ export async function autoIngest(
   const run = runs().start({ activity: "ingest", projectPath: pp, trigger: fileName, step: `Processing ${fileName}` })
   if (options?.onStop) runs().onStop(run, options.onStop)
   try {
+    // Change records point at this run, so the history panel can link a change to the Activity run.
+    const who = { author: "ingest", reason: `Merged new information from ${fileName}`, ...currentWriteAuthor(), run, activity: "ingest" }
     const written = await withProjectLock(
       `ingest-source\0${pp}\0${sp}`,
-      () => autoIngestImpl(
+      () => withWriteAuthor(who, () => autoIngestImpl(
         projectPath,
         sourcePath,
         llmConfig,
@@ -665,7 +667,7 @@ export async function autoIngest(
         folderContext,
         onFileWritten,
         options,
-      ),
+      )),
     )
     if (written.length > 0) {
       runs().log(run, `Wrote ${written.length} page(s) from ${fileName}`, {
@@ -2599,6 +2601,9 @@ async function writeFileBlocks(
         const replaceExistingBody = Boolean(
           sourceChanged && existing && isOwnedOnlyBySource(existing, sourceFileName),
         )
+        const recentChanges = existing
+          ? (await getRecentChanges(projectPath, fullPath, "ingest").catch(() => null))?.note
+          : undefined
         const merged = await mergePageContent(
           content,
           existing || null,
@@ -2609,6 +2614,7 @@ async function writeFileBlocks(
             signal,
             backup: (oldContent) => backupExistingPage(projectPath, relativePath, oldContent),
             replaceExistingBody,
+            recentChanges,
           },
         )
         // The merge unions existing frontmatter arrays, so sanitize again to
@@ -3982,7 +3988,7 @@ async function analyzeLongSourceInChunks(
  * this is just the "stream the LLM" wrapper.
  */
 function buildPageMerger(llmConfig: LlmConfig): MergeFn {
-  return async (existingContent, incomingContent, sourceFileName, signal) => {
+  return async (existingContent, incomingContent, sourceFileName, signal, recentChanges) => {
     const systemPrompt = buildPageMergeSystemPrompt()
     const sanitizeProvenance = (value: string) => value
       .replace(/[\r\n#`]+/g, " ")
@@ -4014,6 +4020,7 @@ function buildPageMerger(llmConfig: LlmConfig): MergeFn {
       "",
       "---",
       "",
+      ...(recentChanges ? ["## Why the page looks the way it does", "", recentChanges, "---", ""] : []),
       "Now output the merged file. Start with `---` on the first line.",
     ].join("\n")
 
@@ -4076,6 +4083,9 @@ export function buildPageMergeSystemPrompt(): string {
     "- No preamble (no \"Here is the merged version:\"), no analysis prose",
     "- The caller will overwrite `sources`/`tags`/`related`/`updated` with",
     "  deterministic values — your job is the body and any other fields",
+    "- If a \"Why the page looks the way it does\" section lists recent edits by other",
+    "  authors, keep the result of those edits (corrected names, removed claims,",
+    "  added links) unless the additional material clearly contradicts them",
   ].join("\n")
 }
 

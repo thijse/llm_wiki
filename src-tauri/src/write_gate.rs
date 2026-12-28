@@ -49,8 +49,25 @@ pub struct WriteRequest {
     pub reason: Option<String>,
     pub evidence: Vec<String>,
     pub run: Option<String>,
+    /// The Activity the change belongs to (see `activity_for`); derived from the author when `None`.
+    pub activity: Option<String>,
     /// The operation, for the file history (for example `ui.write_file`).
     pub tool: String,
+}
+
+/// The Activity a change belongs to, as shown on the Activity page: `ingest`, `lint-fix`,
+/// `list-builder`, `plugin:<id>`, `chat`, `api:<client>`. `None` for the user and outside edits.
+pub fn activity_for(author: &str, explicit: Option<&str>) -> Option<String> {
+    if let Some(activity) = explicit.map(str::trim).filter(|a| !a.is_empty()) {
+        return Some(activity.chars().take(80).collect());
+    }
+    match author.split_once(':') {
+        _ if author == "ingest" => Some("ingest".to_string()),
+        Some(("librarian" | "maintenance", name)) => Some(name.to_string()),
+        Some(("agent", name)) => Some(name.to_string()),
+        Some(("plugin" | "api", _)) => Some(author.to_string()),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -126,6 +143,8 @@ pub struct ChangeRecord {
     pub evidence: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }
@@ -373,6 +392,7 @@ pub fn move_records(
         reason,
         evidence: vec![from.to_string()],
         run: None,
+        activity: activity_for(author, None),
         version,
     });
     if records.len() > MAX_RECORDS_PER_PAGE {
@@ -396,6 +416,71 @@ pub fn move_records(
         }
     }
     Ok(())
+}
+
+/// How far back an AI author is told about other authors' changes (design section 8.4).
+const RECENT_CHANGE_DAYS: i64 = 30;
+const RECENT_CHANGE_LIMIT: usize = 10;
+
+/// The most recent changes to a page by authors other than `reader`, newest first: what an AI
+/// author must know before it edits the page, so it does not undo deliberate work.
+pub fn recent_changes_by_others(root: &Path, relative: &str, reader: &str) -> Vec<ChangeRecord> {
+    let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(RECENT_CHANGE_DAYS);
+    let mut records = change_records(root, relative);
+    records.reverse();
+    records
+        .into_iter()
+        .filter(|r| r.author != reader && r.action != "delete")
+        .filter(|r| chrono::DateTime::parse_from_rfc3339(&r.time).is_ok_and(|t| t >= cutoff))
+        .take(RECENT_CHANGE_LIMIT)
+        .collect()
+}
+
+/// Renders recent changes as plain text for a model prompt; empty when there are none.
+pub fn recent_changes_note(records: &[ChangeRecord]) -> String {
+    if records.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "Recent changes to this page by other authors (newest first). These were deliberate. \
+         Do not undo or remove them unless you have new evidence; if you disagree, keep them.\n",
+    );
+    for r in records {
+        let who = match &r.activity {
+            Some(activity) if activity != &r.author => format!("{} ({activity})", r.author),
+            _ => r.author.clone(),
+        };
+        let date = r.time.get(..10).unwrap_or(&r.time);
+        let why = r.reason.as_deref().unwrap_or("no reason given");
+        out.push_str(&format!("- {date}, {who}, {}: {why}\n", r.action));
+    }
+    out
+}
+
+/// Other authors' recent changes to a page, newest first, and the same as a prompt note.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentChanges {
+    pub records: Vec<ChangeRecord>,
+    pub note: String,
+}
+
+/// What an AI author (`reader`) must know about a page before it edits it.
+#[tauri::command]
+pub async fn get_recent_changes(
+    project_path: String,
+    file_path: String,
+    reader: String,
+) -> Result<RecentChanges, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(&project_path);
+        let relative = relative_path(&root, &PathBuf::from(&file_path));
+        let records = recent_changes_by_others(&root, &relative, &reader);
+        let note = recent_changes_note(&records);
+        Ok(RecentChanges { records, note })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Who moved a page, for [`move_change_records`].
@@ -827,6 +912,7 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
             reason,
             evidence: request.evidence.clone(),
             run: request.run.clone(),
+            activity: activity_for(&request.author, request.activity.as_deref()),
             version: new_version.clone(),
         };
         if let Err(e) = append_record(root, &record) {
@@ -888,6 +974,7 @@ mod tests {
             reason: reason.map(str::to_string),
             evidence: vec!["raw/sources/a.md".to_string()],
             run: Some("run-1".to_string()),
+            activity: None,
             tool: "test.write".to_string(),
         }
     }
@@ -1185,6 +1272,62 @@ Also known as: J. Jansen
     }
 
     #[test]
+    fn records_the_activity_and_tells_ai_authors_about_others_recent_changes() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        let mut by_lister = request(
+            page.clone(),
+            "# Cat\n",
+            BaseVersion::Any,
+            "librarian:list-builder",
+            Some("Added list"),
+        );
+        by_lister.activity = Some("list-builder".to_string());
+        write(by_lister).unwrap();
+        write(request(
+            page.clone(),
+            "# Cat\nFixed\n",
+            BaseVersion::Any,
+            "user",
+            None,
+        ))
+        .unwrap();
+        write(request(
+            page.clone(),
+            "# Cat\nFixed\nMore\n",
+            BaseVersion::Any,
+            "agent:chat",
+            Some("Answered a question"),
+        ))
+        .unwrap();
+
+        let records = change_records(dir.path(), "wiki/cat.md");
+        assert_eq!(records[0].activity.as_deref(), Some("list-builder"));
+        assert_eq!(records[1].activity, None);
+        assert_eq!(records[2].activity.as_deref(), Some("chat"));
+        assert_eq!(activity_for("ingest", None).as_deref(), Some("ingest"));
+        assert_eq!(
+            activity_for("plugin:tag-index", None).as_deref(),
+            Some("plugin:tag-index")
+        );
+        assert_eq!(
+            activity_for("maintenance:lint-fix", None).as_deref(),
+            Some("lint-fix")
+        );
+
+        let others = recent_changes_by_others(dir.path(), "wiki/cat.md", "agent:chat");
+        assert_eq!(
+            others.iter().map(|r| r.author.as_str()).collect::<Vec<_>>(),
+            vec!["user", "librarian:list-builder"]
+        );
+        let note = recent_changes_note(&others);
+        assert!(note.contains("Do not undo"));
+        assert!(note.contains("librarian:list-builder (list-builder), create: Added list"));
+        assert!(note.contains("user, update: no reason given"));
+        assert!(recent_changes_note(&[]).is_empty());
+    }
+
+    #[test]
     fn version_matches_the_typescript_text_version() {
         // `textVersion` in src/commands/write-context.ts pins the same value.
         assert_eq!(version_of("# A\n"), "aa1237b773c38dbddef583c4868aaea7");
@@ -1230,6 +1373,7 @@ Also known as: J. Jansen
             reason: None,
             evidence: Vec::new(),
             run: None,
+            activity: None,
             version: Some(version.to_string()),
         };
         // Newest first; the same author flips, so it is not a re-revert.
