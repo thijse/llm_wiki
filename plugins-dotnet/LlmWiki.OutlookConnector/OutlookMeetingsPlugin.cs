@@ -14,23 +14,23 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         _reader = reader ?? new OutlookComCalendarReader();
     }
 
-    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken)
+    public Task<PluginHealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken)
     {
         return Task.FromResult(_reader.CheckHealth());
     }
 
-    public async Task<PluginRunResult> ExecuteAsync(
+    public async Task<PluginCommandOutput> ExecuteAsync(
         PluginRunContext context,
         CancellationToken cancellationToken)
     {
-        var common = context.GetCommonConnectorConfig();
-        var skipSubjects = PluginRunContext.SplitCsvList(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
+        var common = ConnectorHelpers.ReadCommonConnectorConfig(context);
+        var skipSubjects = ConnectorHelpers.SplitCsvList(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
         var includeDeclined = context.GetConfigBool("includeDeclined", false);
 
         var sinceUtc = await context.ReadCursorUtcAsync("lastStartUtc", common.LookbackDays, cancellationToken)
             .ConfigureAwait(false);
 
-        context.ReportProgress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
+        context.Progress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
         var meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
                        ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
 
@@ -40,7 +40,8 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         var nextCursorUtc = meetings.Count > 0 ? meetings.Max(m => m.StartUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
-        return await context.SubmitConnectorBatchAsync(
+        return await ConnectorHelpers.SubmitConnectorBatchAsync(
+            context,
             records: records,
             checkpoint: checkpointIso,
             itemLabel: "meeting",

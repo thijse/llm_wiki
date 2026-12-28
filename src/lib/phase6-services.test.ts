@@ -6,6 +6,7 @@ import { currentWriteAuthor, setWriteContextStore, type WriteAuthor } from "@/co
 import { detectEditConflictPattern, submitChangeset } from "@/lib/change-service"
 import {
   contentVersionHex,
+  describeImageWithModelRole,
   generateWithModelRole,
   getWikiReadiness,
   isProviderAllowedForDataClass,
@@ -14,7 +15,7 @@ import type { NewReviewItem } from "@/lib/review-items"
 import { loadCombinedSchema, setSchemaAddendaProvider } from "@/lib/schema-addenda"
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { getSourceSubmissionStatus, submitSourceBatch } from "@/lib/source-submission"
-import { installWorkflowPorts } from "@/ports"
+import { installWorkflowPorts, settings } from "@/ports"
 import { createWorkerPorts } from "@/worker/ports"
 import { createReviewService } from "@/worker/review-service"
 import { createRunStops } from "@/lib/runs"
@@ -229,6 +230,47 @@ describe("Phase 6 shared platform services", () => {
     })
     expect(res.text).toBe("Approved answer")
     expect(res.provider).toBe("openai")
+
+    // Role profile routing ("medium") with thinking multiplier and describeImageWithModelRole ("vision").
+    const s = settings()
+    s.taskModelRouting = {
+      chatPresetId: null,
+      ingestPresetId: null,
+      roleProfiles: {
+        medium: { model: "gpt-5-mini", reasoning: { mode: "medium" } },
+        vision: { model: "gpt-4.1-mini", reasoning: { mode: "off" } },
+      },
+    }
+    mockStreamChat.mockImplementationOnce(async (cfg, _msgs, cb, _sig, overrides) => {
+      expect(cfg.model).toBe("gpt-5-mini")
+      expect(overrides?.max_tokens).toBe(1000) // 500 * 2x for medium reasoning
+      expect(overrides?.reasoning).toEqual({ mode: "medium" })
+      cb.onToken("Medium second look")
+      cb.onDone()
+    })
+    const medRes = await generateWithModelRole({
+      projectPath: projectDir,
+      role: "medium",
+      userPrompt: "Re-evaluate",
+      maxTokens: 500,
+    })
+    expect(medRes.role).toBe("medium")
+    expect(medRes.text).toBe("Medium second look")
+
+    mockStreamChat.mockImplementationOnce(async (cfg, msgs, cb) => {
+      expect(cfg.model).toBe("gpt-4.1-mini")
+      expect(Array.isArray(msgs[0].content)).toBe(true)
+      cb.onToken("Diagram of system layers")
+      cb.onDone()
+    })
+    const imgRes = await describeImageWithModelRole({
+      projectPath: projectDir,
+      imageBase64: "iVBORw0KGgo=",
+      mimeType: "image/png",
+      dataClass: "internal",
+    })
+    expect(imgRes.role).toBe("vision")
+    expect(imgRes.text).toBe("Diagram of system layers")
   })
 
   it("checks wiki readiness (written, linked, searchable)", async () => {

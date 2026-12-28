@@ -117,3 +117,40 @@ describe("project-store custom LLM preset normalization", () => {
     ])
   })
 })
+
+describe("project-store model role routing", () => {
+  it("migrates older provider-based chat and ingest selections into roles", () => {
+    expect(__projectStoreTest.normalizeTaskModelRouting({
+      chatPresetId: "openai",
+      ingestPresetId: "anthropic",
+    })).toEqual({
+      chatPresetId: "openai",
+      ingestPresetId: "anthropic",
+      chatRole: "heavy",
+      ingestRole: "light",
+      roleProfiles: {
+        light: { presetId: "anthropic" },
+        heavy: { presetId: "openai" },
+      },
+    })
+  })
+
+  it("keeps valid role choices and removes malformed role profile values", () => {
+    expect(__projectStoreTest.normalizeTaskModelRouting({
+      chatRole: "medium",
+      ingestRole: "not-a-role",
+      roleProfiles: {
+        medium: { presetId: " custom-team ", model: "  model-x  ", reasoning: { mode: "high" } },
+        unknown: { presetId: "ignored" },
+      },
+    })).toEqual({
+      chatPresetId: null,
+      ingestPresetId: null,
+      chatRole: "medium",
+      ingestRole: "light",
+      roleProfiles: {
+        medium: { presetId: "custom-team", model: "model-x", reasoning: { mode: "high" } },
+      },
+    })
+  })
+})

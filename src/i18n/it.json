@@ -460,8 +460,20 @@
     "issues": "{{count}} problema",
     "issues_plural": "{{count}} problemi"
   },
+  "triageReview": {
+    "title": "Posta da classificare",
+    "description": "Elementi incerti tenuti fuori da raw/sources/ dopo i controlli automatici. La tua scelta blocca il giudizio e istruisce le esecuzioni future.",
+    "empty": "Nessun elemento in attesa di classificazione.",
+    "suggestedSummary": "Sintesi proposta",
+    "actions": {
+      "workHigh": "Lavoro (Fonte completa)",
+      "workLow": "Lavoro (Solo riepilogo)",
+      "personal": "Personale (Escludi)",
+      "skip": "Escludi"
+    }
+  },
   "review": {
-    "tabs": { "items": "Da revisionare ({{count}})", "people": "Persone ({{count}})", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
+    "tabs": { "items": "Da revisionare ({{count}})", "people": "Persone ({{count}})", "triage": "Classificazione", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
     "title": "Revisione",
     "clearResolved": "Rimuovi i risolti",
     "refresh": "Aggiorna",
@@ -698,6 +710,12 @@
         "dedupFileEditorTitle": "File coppie non duplicate",
         "dedupFileEditorDesc": "Modifica le coppie di pagine che devono restare separate nelle scansioni duplicati.",
         "dedupFileEditorHover": "File del progetto (.llm-wiki/dedup-not-duplicates.json) con i gruppi di pagine segnati come distinti (predefinito: []).",
+        "excludeFileEditorTitle": "Elenco fonti escluse",
+        "excludeFileEditorDesc": "Salta mittenti, titoli o percorsi corrispondenti prima dell'importazione e rimuovili se già importati.",
+        "excludeFileEditorHover": "Elenco di testo (.llm-wiki/exclude.txt) con un modello per riga. Le righe che iniziano con # sono commenti.",
+        "dataPolicyEditorTitle": "Criterio modelli per dati riservati",
+        "dataPolicyEditorDesc": "Controlla quali provider IA possono elaborare fonti contrassegnate come restricted.",
+        "dataPolicyEditorHover": "File dei criteri (.llm-wiki/data-policy.json). Per impostazione predefinita è consentito solo Ollama locale; aggiungi provider autorizzati in allowedRestrictedProviders.",
         "peopleRulesTab": "File regole (people-rules.json)",
         "browseFolder": "Sfoglia",
         "addFolder": "Aggiungi cartella",
@@ -734,18 +752,29 @@
         "title": "Modelli LLM",
         "description": "Configura i provider integrati oppure aggiungi più endpoint personalizzati. Attivandone uno gli altri vengono disattivati automaticamente, ma ogni provider conserva le proprie credenziali e impostazioni del modello.",
         "taskRouting": {
-          "chat": "Modello per la chat",
-          "ingest": "Modello per l'elaborazione",
+          "chat": "Ruolo della chat",
+          "ingest": "Ruolo per l'elaborazione",
           "activeDefault": "Usa il modello attivo",
-          "hint": "Scegli modelli distinti per la chat interattiva e per l'elaborazione dei documenti. Il modello attivo resta il fallback."
+          "hint": "Scegli un ruolo per la chat interattiva e l'elaborazione dei documenti. Ogni ruolo usa provider, modello e livello di ragionamento configurati qui sotto.",
+          "rolesTitle": "Ruoli del modello",
+          "rolesHint": "Imposta provider, modello e livello di ragionamento per ogni ruolo. Plugin come Semantic Linker scelgono uno di questi ruoli.",
+          "roleDefault": "Usa il modello attivo",
+          "roleModelPlaceholder": "Modello predefinito del provider",
+          "roleThinking": "Ragionamento",
+          "roles": {
+            "light": "Light (valutazione rapida e sintesi)",
+            "medium": "Medium (seconda verifica)",
+            "heavy": "Heavy (analisi approfondita)",
+            "vision": "Vision (immagini e schermate)"
+          }
         },
       "projectOverride": {
-          "enabled": "Usa un modello specifico per il progetto",
+          "enabled": "Usa ruoli specifici per il progetto",
           "provider": "Provider del progetto",
           "selectProvider": "Seleziona un provider",
           "model": "Modello del progetto",
           "modelPlaceholder": "Usa il modello configurato nel provider",
-          "hint": "Se attivo, questo progetto usa il provider e il modello selezionati sia per la Chat sia per l'elaborazione. Le credenziali restano nelle impostazioni globali del provider."
+          "hint": "Se attivo, scegli ruoli condivisi separati per Chat ed elaborazione del progetto. Le credenziali del provider restano nelle impostazioni globali dei ruoli del modello."
         },
         "customProfiles": {
           "add": "Aggiungi un provider personalizzato",
@@ -1002,14 +1031,14 @@
         "acceptInvalidCertsHelp": "Usa questa opzione solo con un proxy aziendale attendibile. Disabilita la verifica dei certificati per le richieste in uscita e può esporre il traffico cifrato a intercettazioni."
       },
       "sourceWatch": {
-        "title": "Monitoraggio automatico della cartella fonti",
-        "description": "Controlla raw/sources per intercettare modifiche esterne e scegli quali file possono entrare nell'elaborazione automatica.",
-        "enable": "Monitora la cartella fonti del progetto",
-        "enableDescription": "Aggiorna la vista Fonti e indicizza i file consentiti nuovi o modificati sotto raw/sources.",
+        "title": "Cartella delle fonti",
+        "description": "Tiene aggiornata la wiki quando nella sua cartella delle fonti (raw/sources) vengono aggiunti, modificati, spostati o rimossi file fuori dall'app, per esempio con Esplora file o con uno strumento di sincronizzazione. I file aggiunti dagli importatori e dai connettori dell'app vengono messi in coda direttamente da loro.",
+        "enable": "Controlla la cartella delle fonti di questo progetto",
+        "enableDescription": "Nota subito i file nuovi, modificati, spostati e rimossi sotto raw/sources. Per i file rimossi elimina anche le pagine wiki create da essi.",
         "allProjects": "Monitora tutti i progetti recenti",
         "allProjectsDescription": "Controlla le cartelle delle fonti di tutti i progetti recenti con il monitoraggio attivo. Le modifiche in background vengono accodate nel progetto corrispondente ed eseguite quando viene aperto.",
-        "autoIngest": "Elabora automaticamente i file sorgente consentiti",
-        "autoIngestDescription": "Se disattivo, le modifiche esterne aggiornano comunque l'albero dei file ma non creano attività di elaborazione.",
+        "autoIngest": "Metti in coda i file nuovi e modificati",
+        "autoIngestDescription": "Se disattivo, le modifiche aggiornano comunque l'elenco delle fonti, ma nulla viene messo in coda. I file rimossi vengono comunque ripuliti.",
         "persistExtractedMarkdown": "Conserva il Markdown estratto",
         "persistExtractedMarkdownDescription": "Salva il testo estratto dai documenti sotto raw/parsed con la stessa struttura di cartelle di raw/sources.",
         "parsingConcurrency": "Parser di documenti in parallelo",
@@ -1020,7 +1049,7 @@
         "fileTypes": "Tipi di file consentiti",
         "fileTypesDescription": "I tipi documento sono attivi per impostazione predefinita. Media, binari, codice sorgente e formati di configurazione restano disattivi se non selezionati.",
         "exclusions": "Esclusioni e limiti",
-        "maxSize": "Dimensione massima dei file per l'elaborazione automatica (MB)",
+        "maxSize": "Dimensione massima dei file (MB)",
         "excludeDirs": "Cartelle escluse",
         "excludeDirsPlaceholder": ".git, node_modules, drafts, subdir/drafts",
         "excludeDirsHint": "I nomi delle cartelle corrispondono a qualsiasi segmento del percorso. Percorsi come subdir/drafts corrispondono a quella cartella annidata.",
@@ -1029,6 +1058,7 @@
         "excludeExtensionsHint": "Usa le estensioni senza il punto. Hanno la precedenza sulle caselle dei tipi di file consentiti.",
         "excludeGlobs": "Pattern di nomi file esclusi",
         "excludeGlobsHint": "Usa pattern separati da virgola come *.draft.*, ~$*, .~lock.*#.",
+        "filtersScope": "Questi filtri decidono quali file della cartella delle fonti vengono messi in coda da soli. Anche l'importazione di file o di una cartella che avvii tu nella pagina Fonti usa le esclusioni e il limite di dimensione. La cartella monitorata ha filtri propri.",
         "groups": {
           "documents": "Documenti",
           "presentations": "Presentazioni",
@@ -1040,14 +1070,19 @@
           "code": "Codice sorgente"
         }
       },
+      "sourceProcessing": {
+        "title": "Elaborazione delle fonti",
+        "description": "Impostazioni per ogni fonte in coda, da qualunque parte arrivi: la cartella delle fonti, la cartella monitorata, un connettore o un'importazione avviata da te."
+      },
       "scheduledImport": {
-        "title": "Importazione pianificata",
-        "description": "Monitora automaticamente una cartella e importa i file nuovi o modificati a intervalli regolari.",
-        "enable": "Attiva l'importazione pianificata",
+        "title": "Cartella monitorata",
+        "description": "Copia a intervalli i file nuovi e modificati da una cartella fuori dalla wiki nelle fonti della wiki.",
+        "enable": "Controlla questa cartella a intervalli",
         "directory": "Cartella da monitorare",
-        "directoryHelp": "Scegli una cartella esterna al progetto LLM Wiki attuale. Le cartelle di progetto come raw, raw/sources, wiki e .llm-wiki vengono saltate perché già gestite dal monitoraggio della cartella fonti.",
-        "managedPathWarning": "Questo percorso è dentro il progetto LLM Wiki attuale ed è già gestito dal monitoraggio della cartella fonti. Scegli una cartella esterna per evitare scansioni duplicate.",
-        "privacyNotice": "I file della cartella selezionata possono essere copiati in questo progetto e inviati all'LLM configurato durante l'elaborazione. I file rimossi non vengono eliminati automaticamente dal progetto.",
+        "directoryHelp": "Scegli una cartella fuori da questa wiki. Le cartelle dentro la wiki, come raw/sources, vengono saltate: l'attività Cartella delle fonti le controlla già.",
+        "managedPathWarning": "Questa cartella è dentro questa wiki e l'attività Cartella delle fonti la controlla già. Scegli una cartella fuori dalla wiki, così i file non vengono analizzati due volte.",
+        "privacyNotice": "I file di questa cartella vengono copiati nella wiki e inviati al tuo modello di IA quando vengono elaborati. Quando dei file spariscono dalla cartella, l'app rimuove da sola alcune delle loro fonti e chiede prima di rimuoverne di più.",
+        "filtersScope": "Questi filtri decidono quali file vengono copiati dalla cartella monitorata. All'inizio sono una copia dei filtri della cartella delle fonti; cambiarli qui non cambia quelli.",
         "browse": "Sfoglia",
         "selectDirectory": "Seleziona la cartella da monitorare",
         "interval": "Intervallo di scansione (minuti)",
@@ -1368,6 +1403,8 @@
     "paused": "in pausa",
     "timerOn": "Controlla ogni {{minutes}} minuti.",
     "timerOff": "Il timer è spento; la cartella viene controllata solo con Esegui ora.",
+    "watchOn": "Controlla le modifiche.",
+    "watchOff": "Il controllo è spento; solo Controlla ora cerca le modifiche.",
     "needsFolder": "Scegli prima una cartella in Impostazioni, Attività, Cartella monitorata.",
     "needsModel": "Configura prima un modello di IA nelle Impostazioni.",
     "preview": "Anteprima",
@@ -1384,7 +1421,7 @@
     "otherProjects": "In corso in altri progetti",
     "workerDown": {
       "title": "Il programma in background non è in esecuzione",
-      "explanation": "L'elaborazione delle fonti, la cartella monitorata e il salvataggio delle revisioni attendono che riparta. Non si perde nulla; l'app continua a provare ad avviarlo.",
+      "explanation": "L'elaborazione delle fonti, la cartella delle fonti, la cartella monitorata e il salvataggio delle revisioni attendono che riparta. Non si perde nulla; l'app continua a provare ad avviarlo.",
       "nextTry": "Prossimo tentativo alle {{time}}.",
       "restart": "Avvialo ora"
     },
@@ -1406,9 +1443,13 @@
       "changed": "Nuovi, modificati o rimossi"
     },
     "activities": {
+      "source-folder": {
+        "name": "Cartella delle fonti",
+        "description": "Controlla la cartella delle fonti della wiki per i file aggiunti, modificati, spostati o rimossi fuori dall'app. Mette in coda i file nuovi e modificati e ripulisce dopo quelli rimossi."
+      },
       "ingest": {
         "name": "Elaborazione delle fonti",
-        "description": "Legge le fonti nuove e modificate e da esse scrive o aggiorna le pagine wiki."
+        "description": "Prende le fonti in coda, da qualunque parte arrivino, e da esse scrive o aggiorna le pagine wiki."
       },
       "scheduled-import": {
         "name": "Cartella monitorata",

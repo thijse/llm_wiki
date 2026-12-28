@@ -210,6 +210,8 @@ interface ScheduledImportConfig {
   path: string // 监控目录的相对路径（相对于项目根目录），空字符串表示使用默认的 "raw"
   interval: number // 扫描间隔（分钟）
   lastScan: number | null // 上次扫描时间戳
+  /** Which files are copied in; missing in older settings, which then use the sources folder's filters. */
+  filters?: SourceFileFilters
 }
 
 /**
@@ -285,6 +287,11 @@ interface SourceWatchConfig {
   excludeGlobs: string[]
   maxFileSizeMb: number
 }
+
+export type SourceFileFilters = Pick<
+  SourceWatchConfig,
+  "includeExtensions" | "excludeExtensions" | "excludeDirs" | "excludeGlobs" | "maxFileSizeMb"
+>
 
 export type MineruModelVersion = "pipeline" | "vlm"
 export type MineruLocalBackend =
@@ -364,18 +371,40 @@ export interface CustomLlmPreset {
   label: string
 }
 
+export type ModelRole = "light" | "medium" | "heavy" | "vision"
+
+export interface RoleModelProfile {
+  /** Null or omitted falls back to the role's default task preset. */
+  presetId?: string | null
+  /** Optional model override on top of the chosen preset. */
+  model?: string
+  /** Optional thinking/reasoning level override for this role. */
+  reasoning?: ReasoningConfig
+}
+
 export interface TaskModelRoutingConfig {
-  /** Null keeps chat on the globally active provider preset. */
+  /** @deprecated Used only to migrate older provider-based Chat routing. */
   chatPresetId: string | null
-  /** Null keeps ingest on the globally active provider preset. */
+  /** @deprecated Used only to migrate older provider-based Ingest routing. */
   ingestPresetId: string | null
+  /** Role used for interactive Chat. */
+  chatRole?: ModelRole
+  /** Role used for document ingest. */
+  ingestRole?: ModelRole
+  /** Per-role provider, model, and thinking-level configuration. */
+  roleProfiles?: Partial<Record<ModelRole, RoleModelProfile>>
 }
 
 export interface ProjectLlmOverride {
   enabled: boolean
+  /** @deprecated Used only to migrate older provider/model project overrides. */
   presetId: string | null
-  /** Empty uses the selected preset/global provider model. */
+  /** @deprecated Used only to migrate older provider/model project overrides. */
   model: string
+  /** Role used for Chat in this project. */
+  chatRole?: ModelRole
+  /** Role used for Ingest in this project. */
+  ingestRole?: ModelRole
   /**
    * Resolved provider metadata for native/API callers. The API key is
    * deliberately omitted: Rust merges the current credential from
@@ -430,7 +459,7 @@ interface WikiState {
    * one wiki-relative) still works.
    */
   pendingScrollImageSrc: string | null
-  activeView: "chat" | "wiki" | "sources" | "search" | "graph" | "activity" | "lint" | "duplicates" | "people-review" | "review" | "skills" | "settings"
+  activeView: "chat" | "wiki" | "sources" | "search" | "graph" | "activity" | "lint" | "duplicates" | "people-review" | "triage-review" | "review" | "skills" | "settings"
   llmConfig: LlmConfig
   /** Persisted global/default config, kept separate while a project override is effective. */
   globalLlmConfig: LlmConfig
@@ -657,11 +686,6 @@ export const useWikiStore = create<WikiState>((set) => ({
   },
 
   multimodalConfig: {
-    // Off by default — captioning is a non-trivial token spend
-    // (one VLM call per extracted image), and silently turning it
-    // on for every user the first time they import a PDF would be
-    // a budget surprise. Users who want it flip the toggle in
-    // Settings → Image captioning.
     enabled: false,
     useMainLlm: true,
     provider: "custom",
@@ -708,11 +732,6 @@ export const useWikiStore = create<WikiState>((set) => ({
     modelVersion: "vlm",
   },
 
-  // Default `enabled: true` preserves the pre-toggle behavior: anyone
-  // who already had `LLM_WIKI_API_TOKEN` set or `apiConfig.token`
-  // hand-edited keeps their working API. New users land in
-  // "enabled + no token = 401 on every endpoint" — fail-closed by
-  // virtue of the token being empty.
   apiConfig: {
     enabled: true,
     allowUnauthenticated: false,

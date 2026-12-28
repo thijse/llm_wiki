@@ -10,7 +10,7 @@ public static class MailGrouping
         "Review the email subject, sender, and excerpt for project {{project}}. " +
         "Decide whether it contains durable project knowledge ('thread'), low-priority background ('digest'), or noise ('skip').";
 
-    public static IReadOnlyList<SourceRecordDto> BuildSourceRecords(
+    public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
         IEnumerable<MailMessageItem> messages,
         MailFilterRules rules)
     {
@@ -35,7 +35,7 @@ public static class MailGrouping
             }
         }
 
-        var results = new List<SourceRecordDto>();
+        var results = new List<PluginSourceRecord>();
 
         // 1. Group conversation threads into monthly buckets (splits long threads cleanly by month).
         var byConvMonth = threadItems
@@ -76,7 +76,7 @@ public static class MailGrouping
                 var markdown = FormatThreadMarkdown(title, firstDate, rules.DataClass, chunk);
 
                 var people = CollectParticipants(chunk);
-                results.Add(new SourceRecordDto(
+                results.Add(new PluginSourceRecord(
                     Id: stableId,
                     Title: title,
                     Content: markdown,
@@ -108,7 +108,7 @@ public static class MailGrouping
             var relPath = $"mail/digests/mail-digest-{weekKey.ToLowerInvariant()}.md";
             var markdown = FormatDigestMarkdown(title, lastDate, rules.DataClass, ordered);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: title,
                 Content: markdown,

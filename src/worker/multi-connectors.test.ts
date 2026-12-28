@@ -689,4 +689,54 @@ rl.on("line", (line) => {
     await reloaded.setEnabled("tag-index", false, { scope: "global" })
     expect(reloaded.isEnabledForProject("tag-index", otherProject)).toBe(false)
   })
+
+  it("runs azure-devops and documents-importer connectors with version-family grouping", async () => {
+    const portBundle = createWorkerPorts(() => {}, createReviewService(() => {}), () => {}, createRunStops())
+    installWorkflowPorts(portBundle.ports)
+
+    const docsDir = path.join(tempRoot, "docs-src")
+    await fs.mkdir(docsDir, { recursive: true })
+    await fs.writeFile(path.join(docsDir, "Roadmap v1.md"), "Draft 1", "utf8")
+    await new Promise((r) => setTimeout(r, 25))
+    await fs.writeFile(path.join(docsDir, "Roadmap v2.md"), "Author: Jan Jansen\nDraft 2 final", "utf8")
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+
+    await registry.saveSettings({
+      pluginId: "documents-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceFolders: [{ path: docsDir, includeSubdirs: false }], selfName: "Jan Jansen" },
+    })
+
+    const docsRes = await runner.run({
+      pluginId: "documents-importer",
+      projectPath: projectDir,
+      trigger: "manual",
+    })
+    expect(docsRes.state).toBe("done")
+    expect(docsRes.stats?.families).toBe(1)
+    const docOut = await fs.readFile(path.join(projectDir, "raw/sources/documents/doc-roadmap.md"), "utf8")
+    expect(docOut).toContain("authorship: mine")
+    expect(docOut).toContain("Draft 2 final")
+
+    const adoRes = await runner.run({
+      pluginId: "azure-devops",
+      projectPath: projectDir,
+      input: {
+        fixtureWorkItems: [
+          { id: 101, type: "Feature", title: "Search V2", state: "Active", assignedTo: "Sara Lind", changedDate: "2026-11-05" },
+          { id: 102, type: "User Story", title: "Add reranker", state: "New", parentId: 101, assignedTo: "Jan Jansen", changedDate: "2026-11-06" },
+        ],
+      },
+      trigger: "manual",
+    })
+    expect(adoRes.state).toBe("done")
+    expect(adoRes.stats?.workItems).toBe(2)
+    const snap = await fs.readFile(path.join(projectDir, "raw/sources/work-items/open-work-snapshot.md"), "utf8")
+    expect(snap).toContain("Search V2")
+    expect(snap).toContain("Add reranker")
+  })
 })

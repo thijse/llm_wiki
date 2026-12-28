@@ -7,7 +7,8 @@ import {
 describe("activity-settings-section helpers", () => {
   it("routes deep-links and legacy section names to the right Activity subsection", () => {
     expect(resolveInitialActivitySubsection(null, null)).toBe("ingest")
-    expect(resolveInitialActivitySubsection("source-watch", null)).toBe("ingest")
+    expect(resolveInitialActivitySubsection("source-watch", null)).toBe("source-folder")
+    expect(resolveInitialActivitySubsection("activity", "source-folder")).toBe("source-folder")
     expect(resolveInitialActivitySubsection("scheduled-import", null)).toBe("scheduled-import")
     expect(resolveInitialActivitySubsection("plugins", null)).toBe("manage-plugins")
     expect(resolveInitialActivitySubsection("plugins", "outlook-mail")).toBe("plugin:outlook-mail")
@@ -18,6 +19,7 @@ describe("activity-settings-section helpers", () => {
   })
 
   it("shows the global settings save bar only for draft-backed Activity subsections", () => {
+    expect(usesGlobalSettingsSaveBar("source-folder")).toBe(true)
     expect(usesGlobalSettingsSaveBar("ingest")).toBe(true)
     expect(usesGlobalSettingsSaveBar("scheduled-import")).toBe(true)
     expect(usesGlobalSettingsSaveBar("lint")).toBe(false)

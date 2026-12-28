@@ -22,8 +22,9 @@
       "type": "string",
       "format": "model-role",
       "title": "Model role",
-      "description": "Which AI model tier evaluates candidate connections.",
-      "help": "Chooses which configured AI model tier judges whether two pages truly belong together. Default is 'light' (fast and low cost). Switch to 'heavy' if you want deeper reasoning at higher cost.",
+      "description": "Which configured model role evaluates candidate connections.",
+      "help": "Choose Light for quick, low-cost checks, Medium or Heavy for more careful analysis, or Vision when the selected model needs image input.",
+      "enum": ["light", "medium", "heavy", "vision"],
       "default": "light"
     }
   },

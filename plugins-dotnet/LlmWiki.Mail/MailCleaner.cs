@@ -3,6 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace LlmWiki.Mail;
 
+public sealed record MailAttachmentItem(
+    string Name,
+    byte[]? Bytes = null,
+    string? TextContent = null,
+    string? MimeType = null);
+
 public sealed record MailMessageItem(
     string EntryId,
     string? InternetMessageId,
@@ -13,7 +19,11 @@ public sealed record MailMessageItem(
     IReadOnlyList<string> Recipients,
     DateTimeOffset ReceivedUtc,
     string FolderName,
-    string BodyText);
+    string BodyText,
+    string? StoreId = null,
+    bool IsMine = false,
+    IReadOnlyDictionary<string, string>? Headers = null,
+    IReadOnlyList<MailAttachmentItem>? Attachments = null);
 
 public sealed record MailFilterRules(
     IReadOnlyList<string> SkipSenderPatterns,

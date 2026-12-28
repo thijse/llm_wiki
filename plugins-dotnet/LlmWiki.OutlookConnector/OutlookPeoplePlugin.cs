@@ -13,17 +13,17 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
         _reader = reader ?? new OutlookComPeopleReader();
     }
 
-    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
+    public Task<PluginHealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
         Task.FromResult(_reader.CheckHealth());
 
     [GeneratedRegex(@"^#\s+([^\n]+)", RegexOptions.Multiline)]
     private static partial Regex HeadingTitleRegex();
 
-    public async Task<PluginRunResult> ExecuteAsync(
+    public async Task<PluginCommandOutput> ExecuteAsync(
         PluginRunContext context,
         CancellationToken cancellationToken)
     {
-        var common = context.GetCommonConnectorConfig("photoFolder", "sourceFolder");
+        var common = ConnectorHelpers.ReadCommonConnectorConfig(context, "photoFolder", "sourceFolder");
         var photoFolder = common.SourceFolder;
         var updatePersonPages = context.GetConfigBool("updatePersonPages", true);
 
@@ -31,7 +31,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
         var ignoredMentions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var rulesData = await context.ReadManagedFileAsync("people-rules", cancellationToken).ConfigureAwait(false);
+            var rulesData = (await context.Files.ReadAsync("people-rules", cancellationToken).ConfigureAwait(false)).Data;
             var rulesArr = rulesData.ValueKind == JsonValueKind.Object &&
                            rulesData.TryGetProperty("rules", out var ra) &&
                            ra.ValueKind == JsonValueKind.Array
@@ -79,7 +79,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             // Optional people-rules file not set or unavailable in older host.
         }
 
-        var allPages = await context.ListWikiPagesAsync(cancellationToken).ConfigureAwait(false);
+        var allPages = await context.Wiki.ListAsync(cancellationToken).ConfigureAwait(false);
         var personPageBySlug = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var queries = new List<string>();
 
@@ -94,7 +94,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             var fileName = Path.GetFileNameWithoutExtension(pagePath);
             personPageBySlug[fileName] = pagePath;
 
-            var page = await context.ReadWikiPageAsync(pagePath, cancellationToken).ConfigureAwait(false);
+            var page = await context.Wiki.ReadAsync(pagePath, cancellationToken).ConfigureAwait(false);
             var h1 = HeadingTitleRegex().Match(page.Content);
             queries.Add(h1.Success ? h1.Groups[1].Value.Trim() : fileName.Replace('-', ' '));
         }
@@ -107,7 +107,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             }
         }
 
-        var extraQueries = PluginRunContext.SplitCsvList(context.GetConfigString("additionalPeople", ""));
+        var extraQueries = ConnectorHelpers.SplitCsvList(context.GetConfigString("additionalPeople", ""));
         queries.AddRange(extraQueries);
 
         var resolvedRaw = ExtractFixturePeopleIfProvided(context.Input, photoFolder)
@@ -121,7 +121,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
         var withPhotos = resolved.Count(p => p.PhotoBytes is { Length: > 0 });
         if (context.DryRun)
         {
-            return new PluginRunResult(
+            return new PluginCommandOutput(
                 Summary: $"Preview: resolved {resolved.Count} Outlook directory profile(s) ({withPhotos} with photo)",
                 Stats: new Dictionary<string, double>
                 {
@@ -136,7 +136,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
 
         if (updatePersonPages && resolved.Count > 0)
         {
-            var changes = new List<ChangeSubmissionDto>();
+            var changes = new List<PluginChange>();
             foreach (var person in resolved)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -153,14 +153,14 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
                 {
                     var ext = person.PhotoExt.StartsWith('.') ? person.PhotoExt : ".jpg";
                     var mediaRel = $"people/{slug}{ext}";
-                    var wrote = await context.WriteMediaAsync(mediaRel, person.PhotoBytes, cancellationToken)
+                    var media = await context.Wiki.WriteMediaAsync(mediaRel, person.PhotoBytes, cancellationToken)
                         .ConfigureAwait(false);
-                    if (wrote) photosWritten++;
+                    if (media.Written) photosWritten++;
                     mediaMarkdownPath = $"../media/{mediaRel}";
                 }
 
                 var cardBody = BuildProfileCard(person, knownSlugs, mediaMarkdownPath);
-                var existing = await context.ReadWikiPageAsync(targetPath, cancellationToken).ConfigureAwait(false);
+                var existing = await context.Wiki.ReadAsync(targetPath, cancellationToken).ConfigureAwait(false);
                 var updated = WikiTextHelpers.UpsertHeaderOwnedSection(
                     existing.Content,
                     "outlook-people",
@@ -169,7 +169,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
 
                 if (!string.Equals(updated, existing.Content, StringComparison.Ordinal))
                 {
-                    changes.Add(new ChangeSubmissionDto(
+                    changes.Add(new PluginChange(
                         Path: targetPath,
                         Action: "write",
                         Mode: "apply",
@@ -181,7 +181,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
 
             if (changes.Count > 0)
             {
-                await context.SubmitChangesAsync(changes, "apply", cancellationToken).ConfigureAwait(false);
+                await context.Changes.SubmitAsync(changes, "apply", cancellationToken).ConfigureAwait(false);
                 pagesChanged = changes.Count;
             }
         }
@@ -211,11 +211,11 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             }
             lines.Add(string.Empty);
 
-            var batchRes = await context.SubmitSourcesAsync(
-                new SourceBatchRequestDto(
+            var batchRes = await context.Sources.SubmitAsync(
+                new PluginSourceBatchRequest(
                     Records: new[]
                     {
-                        new SourceRecordDto(
+                        new PluginSourceRecord(
                             Id: "outlook-people:directory",
                             Title: "Outlook People Directory",
                             Content: string.Join("\n", lines),
@@ -228,10 +228,10 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
                     ListingMode: "full",
                     CompleteListing: true),
                 cancellationToken).ConfigureAwait(false);
-            accepted = batchRes.Receipts.Count(r => r.Status is "accepted" or "waiting-for-project");
+            accepted = ConnectorHelpers.ParseSourceSubmitCounts(batchRes).Accepted;
         }
 
-        await context.WriteStateAsync(
+        await context.State.WriteAsync(
             new
             {
                 profilesResolved = resolved.Count,
@@ -241,7 +241,7 @@ public sealed partial class OutlookPeoplePlugin : ILlmWikiPlugin
             cancellationToken).ConfigureAwait(false);
 
         var photoSuffix = photosWritten > 0 ? $", {photosWritten} photo(s) saved" : string.Empty;
-        return new PluginRunResult(
+        return new PluginCommandOutput(
             Summary: resolved.Count == 0
                 ? "No matching Outlook directory profiles found"
                 : $"Synced {resolved.Count} Outlook profile(s): {pagesChanged} person page(s) updated{photoSuffix}",

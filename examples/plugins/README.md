@@ -7,10 +7,16 @@ LLM Wiki can run external plugins in separate background processes. A plugin can
 The `examples/plugins/` folder contains working plugins you can install directly from the app:
 
 - `tag-index-node` builds a tag directory page in Node.js and uses a customizable prompt for a short summary.
-- `reading-stats-python` counts words and reading times across the wiki using Python.
+- `reading-stats-python` counts words and reading times across the wiki using plain Python with no SDK.
+- `meeting-notes-python` imports meeting notes from local folders and keeps a meeting index page, built with the Python SDK.
 - `semantic-linker-node` finds related pages through hybrid search, asks a small model to confirm each link, and writes an owned `See also` block.
 - `folder-importer-node` imports files from a local folder into `raw/sources/` and includes a custom HTML preview panel.
-- `outlook-mail-csharp` connects to a running Classic Outlook desktop app on Windows over COM and groups mail threads into monthly Markdown files.
+- `documents-importer-node` imports local documents with authorship tiers and version-family grouping.
+- `git-repo-importer-node` summarizes commits and repository structure across configured Git folders.
+- `ai-chats-importer-node` imports exported AI chat transcripts into dated `raw/sources/` files.
+- `azure-devops-node` imports Azure DevOps Features and child Stories/Tasks and builds an open-work snapshot.
+- `teams-people-node` and `teams-chats-node` sync Microsoft Teams contacts, chats, channels, and meeting chats via `msteams-mcp` or offline exports.
+- `outlook-mail-csharp`, `outlook-meetings-csharp`, and `outlook-people-csharp` connect to a running Classic Outlook desktop app on Windows over COM.
 
 To build the Node.js and C# examples locally:
 
@@ -57,5 +63,8 @@ Plugins never write directly to your wiki folder on disk. Instead, they send pag
 
 ## SDKs
 
-- TypeScript and Node.js: import helpers from `src/plugin-sdk/index.ts` (`runWorker`, frontmatter helpers, owned-section helpers, and `FakeHost` for unit tests).
-- C# (.NET 10): reference `plugins-dotnet/LlmWiki.PluginSdk` (`PluginWorkerHost`, `WikiTextHelpers`, and `FakePluginHost`). Shared test cases in `src/plugin-sdk/shared-sdk-cases.json` check that the TypeScript and C# helpers behave the same way on the same inputs.
+- TypeScript and Node.js: import helpers from `src/plugin-sdk/index.ts` (`definePlugin`, `startPluginWorker`, frontmatter helpers, owned-section helpers, and `PluginRunner` + `PluginRegistry` for unit tests).
+- C# (.NET 10): reference `plugins-dotnet/LlmWiki.PluginSdk` (`PluginWorkerHost`, `WikiTextHelpers`, `CommentedJson`, and `FakePluginHost`).
+- Python 3.9 or newer: import `llm_wiki_plugin_sdk` from `plugins-python/` (`define_plugin`, `start_plugin_worker`, the same helpers in snake_case, and `FakePluginHost` for tests). The build script copies it next to each Python plugin's `worker.py`.
+
+Shared test cases in `src/plugin-sdk/shared-sdk-cases.json` and `src/plugin-sdk/sdk-parity.test.ts` check that the three SDKs keep the same names and behavior.

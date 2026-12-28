@@ -7,7 +7,14 @@ import { Label } from "@/components/ui/label"
 import { pickFolderDialog } from "@/commands/dialog"
 import { ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityId } from "@/lib/activities"
 import { queueMode } from "@/lib/ingest-queue-client"
-import { stringifyCommentedJson } from "@/lib/commented-json"
+import { ensureCommentHeaderOnRawJson, stringifyCommentedJson } from "@/lib/commented-json"
+import { createDirectory, readFile, writeFileAtomic } from "@/commands/fs"
+import { normalizePath } from "@/lib/path-utils"
+import {
+  EXCLUDE_FILE_HEADER,
+  readSourceExclusionsText,
+  saveSourceExclusionsText,
+} from "@/lib/source-exclusions"
 import {
   DEDUP_WHITELIST_FILE_HEADER,
   readNotDuplicatesFileText,
@@ -60,19 +67,19 @@ import { BackgroundWorkerCard } from "./background-worker-card"
 import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
 import { ScheduledImportSection } from "./scheduled-import-section"
-import { SourceWatchSection } from "./source-watch-section"
+import { SourceProcessingSection, SourceWatchSection } from "./source-watch-section"
 
 export type ActivitySettingsSubsection = ActivityId | `plugin:${string}` | "manage-plugins"
 
 export function usesGlobalSettingsSaveBar(subsection: string): boolean {
-  return subsection === "ingest" || subsection === "scheduled-import"
+  return subsection === "source-folder" || subsection === "ingest" || subsection === "scheduled-import"
 }
 
 export function resolveInitialActivitySubsection(
   requestedSection: string | null,
   requestedTarget: string | null,
 ): ActivitySettingsSubsection {
-  if (requestedSection === "source-watch") return "ingest"
+  if (requestedSection === "source-watch") return "source-folder"
   if (requestedSection === "scheduled-import") return "scheduled-import"
   if (requestedSection === "plugins") {
     if (requestedTarget) {
@@ -949,8 +956,8 @@ export function ActivitySettingsSection({
   const neverTriggered = findNeverTriggeredActivities(
     [
       {
-        id: "ingest",
-        name: t("activityPage.activities.ingest.name"),
+        id: "source-folder",
+        name: t("activityPage.activities.source-folder.name"),
         kind: "builtin",
         hasBuiltInAutoTrigger: Boolean(draft.sourceWatchConfig?.enabled),
         enabledGlobally: true,
@@ -1151,8 +1158,73 @@ export function ActivitySettingsSection({
         </nav>
 
         <div className="min-w-0 space-y-5">
-          {subsection === "ingest" && (
+          {subsection === "source-folder" && (
             <SourceWatchSection draft={draft} setDraft={setDraft} projectReady={projectReady} />
+          )}
+
+          {subsection === "ingest" && (
+            <div className="space-y-4">
+              <SourceProcessingSection draft={draft} setDraft={setDraft} projectReady={projectReady} />
+              {project?.path && (
+                <div className="space-y-3">
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.excludeFileEditorTitle")}
+                    filePathLabel=".llm-wiki/exclude.txt"
+                    description={t("settings.sections.plugins.excludeFileEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.excludeFileEditorHover")}
+                    rawTextMode
+                    loadFile={async () => ({
+                      text: await readSourceExclusionsText(project.path),
+                      defaultText: `${EXCLUDE_FILE_HEADER}\n`,
+                    })}
+                    saveFile={async (nextText) => {
+                      const saved = await saveSourceExclusionsText(project.path, nextText)
+                      return { text: saved.text }
+                    }}
+                  />
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.dataPolicyEditorTitle")}
+                    filePathLabel=".llm-wiki/data-policy.json"
+                    description={t("settings.sections.plugins.dataPolicyEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.dataPolicyEditorHover")}
+                    loadFile={async () => {
+                      const policyPath = `${normalizePath(project.path)}/.llm-wiki/data-policy.json`
+                      const defaultHeader = [
+                        "Restricted Data Model Policy (.llm-wiki/data-policy.json)",
+                        "By default, sources marked data_class: restricted can only be sent to local Ollama.",
+                        "Add approved provider names (such as \"azure\" or \"custom\") to allowedRestrictedProviders.",
+                      ]
+                      const defaultText = stringifyCommentedJson(
+                        { allowedRestrictedProviders: [] },
+                        { defaultHeader },
+                      )
+                      const raw = await readFile(policyPath).catch(() => null)
+                      if (raw === null) return { text: defaultText, defaultText }
+                      try {
+                        return {
+                          text: ensureCommentHeaderOnRawJson(raw, defaultHeader).formattedText,
+                          defaultText,
+                        }
+                      } catch {
+                        return { text: raw, defaultText }
+                      }
+                    }}
+                    saveFile={async (nextText) => {
+                      const pp = normalizePath(project.path)
+                      const defaultHeader = [
+                        "Restricted Data Model Policy (.llm-wiki/data-policy.json)",
+                        "By default, sources marked data_class: restricted can only be sent to local Ollama.",
+                        "Add approved provider names (such as \"azure\" or \"custom\") to allowedRestrictedProviders.",
+                      ]
+                      const { formattedText } = ensureCommentHeaderOnRawJson(nextText, defaultHeader)
+                      await createDirectory(`${pp}/.llm-wiki`)
+                      await writeFileAtomic(`${pp}/.llm-wiki/data-policy.json`, formattedText)
+                      return { text: formattedText }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           )}
 
           {subsection === "scheduled-import" && (

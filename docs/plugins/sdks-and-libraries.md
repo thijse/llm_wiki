@@ -1,6 +1,6 @@
 # SDKs and Base Libraries
 
-You can use the built-in SDKs in TypeScript and C# so you do not have to write JSON-RPC message framing, line splitting, owned-section markers, or cursor handling by hand. Both SDKs follow the same behavior verified by shared test cases in `src/plugin-sdk/shared-sdk-cases.json`.
+You can use the built-in SDKs in TypeScript, C#, and Python so you do not have to write JSON-RPC message framing, line splitting, owned-section markers, or cursor handling by hand. All three SDKs use the same names and behave the same way, which the shared test cases in `src/plugin-sdk/shared-sdk-cases.json` and `src/plugin-sdk/sdk-parity.test.ts` check.
 
 ## TypeScript and Node.js SDK (`src/plugin-sdk/index.ts`)
 
@@ -34,9 +34,11 @@ If setup is incomplete (for example, a required folder is empty), throw `new Plu
 ### Key helpers in `@/plugin-sdk`
 
 - `ctx.wiki`: `list()`, `read(path)`, `search(query, options)`, `graph(path)`, `readiness(paths)`, and `writeMedia(path, base64)`.
-- `ctx.models`: `generate({ role, systemPrompt, userPrompt, dataClass, maxTokens })`.
+- `ctx.models`: `generate({ role, systemPrompt, userPrompt, dataClass, maxTokens })` and `describeImage({ imageBase64, mimeType, prompt, dataClass, maxTokens })`.
 - `ctx.changes`: `submit(changes, defaultMode)`.
-- `ctx.sources`: `submit(batch)` and `status(pathOrId)`.
+- `ctx.sources`: `submit(batch)`, `status(pathOrId)`, and `triage({ candidates, useAi })`.
+- `ctx.staging`: `read(id)`, `write({ id, messageCount, attachmentCount, latestIso, data })`, and `list()`.
+- `ctx.attachments`: `process({ name, mimeType, base64, textContent, sizeBytes, dataClass })`.
 - `ctx.files`: `read<T>(id)` and `write(id, data)` for comment-preserving JSON files declared in `managedFiles`.
 - `ctx.state`: `read()` and `write(nextState)`.
 - `ctx.progress(...)`, `ctx.log(...)`, `ctx.heartbeat()`, and `ctx.signal` (an `AbortSignal` triggered on `run.cancel`).
@@ -78,13 +80,45 @@ return await new PluginWorkerHost(new MyPlugin()).RunAsync();
 
 `PluginWorkerHost` runs a background reader loop on standard input so `run.cancel` and host RPC responses are processed concurrently while your `ExecuteAsync` method awaits I/O or COM calls. Throw `PluginConfigurationException` when setup is missing to report `needsAttention` cleanly.
 
-### Key methods on `PluginRunContext` (C#)
+### Naming: the same names in every language
 
-- Configuration helpers: `GetConfigString(key, fallback)`, `GetConfigInt(key, fallback)`, `GetConfigBool(key, fallback)`, `GetCommonConnectorConfig(folderKeys)`, and `SplitCsvList(raw)`.
-- Progress, files, and state: `ReportProgress(message, completed, total)`, `Log(text, level)`, `Heartbeat()`, `ReadManagedFileAsync(id, ct)`, `WriteManagedFileAsync(id, data, ct)`, `ReadStateAsync(ct)`, `WriteStateAsync(state, ct)`, and `ReadCursorUtcAsync(cursorProperty, lookbackDays, ct)`.
-- Wiki and sources: `ListWikiPagesAsync(ct)`, `ReadWikiPageAsync(path, ct)`, `WriteMediaAsync(relativeMediaPath, bytes, ct)`, `SubmitChangesAsync(changes, defaultMode, ct)`, `SubmitSourcesAsync(batch, ct)`, and `SubmitConnectorBatchAsync(...)`.
-- AI models: `GenerateModelTextAsync(userPrompt, systemPrompt, role, dataClass, maxTokens, ct)`.
-- Text and commented-JSON helpers: `WikiTextHelpers` (`Slugify`, `ContentVersionHex`, `UpsertOwnedSection`, `UpsertHeaderOwnedSection`, `SplitFrontmatter`, `StripOwnedMarkers`, `FormatDataClass`) and `CommentedJson` (`StripComments`, `ParseDocument`, `Deserialize<T>`, `ExtractComments`, `Stringify`).
+The C# and Python SDKs use the same names as the TypeScript SDK. Only the letter case changes (and C# adds `Async` to methods that wait), following each language's normal style:
+
+| | TypeScript | C# | Python |
+|---|---|---|---|
+| Host call `wiki.read` | `ctx.wiki.read(path)` | `await context.Wiki.ReadAsync(path, ct)` | `ctx.wiki.read(path)` |
+| Host call `wiki.writeMedia` | `ctx.wiki.writeMedia(...)` | `context.Wiki.WriteMediaAsync(...)` | `ctx.wiki.write_media(...)` |
+| Run details | `ctx.dryRun`, `ctx.config` | `context.DryRun`, `context.Config` | `ctx.dry_run`, `ctx.config` |
+| Types | `PluginSourceRecord` | `PluginSourceRecord` | `PluginSourceRecord` |
+| Fields | `relativePath` | `RelativePath` | `relative_path` |
+| Helpers | `readCommonConnectorConfig(ctx)` | `ConnectorHelpers.ReadCommonConnectorConfig(context)` | `read_common_connector_config(ctx)` |
+| Setup error | `PluginConfigurationError` | `PluginConfigurationException` | `PluginConfigurationError` |
+| Cancellation | `ctx.signal` (AbortSignal) | `CancellationToken` argument | `ctx.signal` (threading.Event) |
+| Package | `@/plugin-sdk` | `LlmWiki.PluginSdk` | `llm_wiki_plugin_sdk` |
+
+The types shared by all three are `PluginRunContext`, `PluginCommandOutput`, `PluginHealthStatus`, `PluginSourceRecord`, `PluginSourceBatchRequest`, `PluginSourceBatchResult`, `PluginChange`, `PluginPageRead`, `PluginTriageCandidate`, `PluginTriageDecision`, `PluginStagingItem`, `PluginManagedFile`, `PluginFolderEntry`, and `CommonConnectorConfig`. The C# setup error ends in `Exception` because that is the .NET rule for error types.
+
+`src/plugin-sdk/sdk-parity.test.ts` checks these rules. It also runs the Python text and commented-JSON helpers on the same inputs as the TypeScript ones and compares the results. So a new method, type, or helper added to one SDK fails the tests until it is added to the others (or listed there with a reason).
+
+### Members of `PluginRunContext` (C#)
+
+- Run details: `RunId`, `PluginId`, `Command`, `DryRun`, `ProjectPath`, `Config`, `Prompts`, `Credentials`, and `Input`.
+- Status: `Progress(message, completed, total, stats)`, `Log(text, level)`, and `Heartbeat()`.
+- Settings: `GetConfigString(key, fallback)`, `GetConfigInt(key, fallback)`, `GetConfigBool(key, fallback)`, and `ReadCursorUtcAsync(cursorProperty, lookbackDays, ct)`.
+- `context.Wiki`: `ListAsync`, `ReadAsync`, `SearchAsync`, `GraphAsync`, `ReadinessAsync`, and `WriteMediaAsync`.
+- `context.Models`: `GenerateAsync` and `DescribeImageAsync`, which return a `PluginModelResult`.
+- `context.Changes`: `SubmitAsync`.
+- `context.Sources`: `SubmitAsync`, `StatusAsync`, and `TriageAsync`.
+- `context.Staging`: `ReadAsync`, `WriteAsync`, and `ListAsync`.
+- `context.Attachments`: `ProcessAsync`.
+- `context.Files`: `ReadAsync` and `WriteAsync`.
+- `context.State`: `ReadAsync` and `WriteAsync`.
+
+### Static helpers (C#)
+
+- `ConnectorHelpers`: `ReadCommonConnectorConfig`, `NormalizeFolderEntries`, `ReadConfiguredFolders`, `RequireConfiguredFolders`, `RequireConfiguredFolder`, `DiscoverFoldersMatchingAsync`, `SplitCsvList`, `ParseSourceSubmitCounts`, and `SubmitConnectorBatchAsync`.
+- `WikiTextHelpers`: `Slugify`, `ContentVersionHex`, `UpsertOwnedSection`, `UpsertHeaderOwnedSection`, and `StripOwnedSectionMarkers`.
+- `CommentedJson`: `StripJsonComments`, `ParseCommentedJson<T>`, `ParseDocument`, `ExtractJsonComments`, `StringifyCommentedJson`, `FormatCommentBlock`, and `EnsureCommentHeaderOnRawJson`.
 
 ### Mail and Outlook base library (`plugins-dotnet/LlmWiki.Mail`)
 
@@ -97,6 +131,47 @@ pwsh -File scripts/build-dotnet-plugins.ps1
 dotnet run --project plugins-dotnet/LlmWiki.PluginTests/LlmWiki.PluginTests.csproj -c Release
 ```
 
-## Python and other languages
+## Python SDK (`plugins-python/llm_wiki_plugin_sdk`)
 
-Any language can run as a plugin without an SDK as long as it reads one JSON-RPC 2.0 line at a time from standard input and writes one JSON-RPC 2.0 line at a time to standard output (flushing after every line, using `python -u -s` in `plugin.json`). See `examples/plugins/reading-stats-python/worker.py` for a complete, minimal example.
+The Python SDK needs Python 3.9 or newer and uses only the standard library, so a plugin needs no `pip install`.
+
+### Entry point
+
+```python
+from llm_wiki_plugin_sdk import PluginCommandOutput, define_plugin, start_plugin_worker
+
+def run(ctx):
+    pages = ctx.wiki.list()
+    ctx.progress("Counting pages", completed=len(pages), total=len(pages))
+    return PluginCommandOutput(summary=f"Found {len(pages)} pages")
+
+if __name__ == "__main__":
+    start_plugin_worker(define_plugin({"run": run, "preview": run}))
+```
+
+In `plugin.json`, start the plugin with `"runtime": { "kind": "python", "executable": "python", "args": ["-u", "-s", "worker.py"] }`. Raise `PluginConfigurationError` when setup is missing, and check `ctx.signal.is_set()` inside long loops. After the user presses Stop, the next host call raises `PluginCancelledError`, which the SDK handles for you.
+
+### Members
+
+- `ctx.wiki`: `list`, `read`, `search`, `graph`, `readiness`, and `write_media`.
+- `ctx.models`: `generate` and `describe_image`. `ctx.changes`: `submit`. `ctx.sources`: `submit`, `status`, and `triage`.
+- `ctx.staging`: `read`, `write`, and `list`. `ctx.attachments`: `process`. `ctx.files`: `read` and `write`. `ctx.state`: `read` and `write`.
+- Helpers: `read_common_connector_config`, `read_configured_folders`, `require_configured_folders`, `require_configured_folder`, `normalize_folder_entries`, `discover_folders_matching`, `split_csv_list`, `parse_source_submit_counts`, `submit_connector_batch`, `slugify`, `content_version_hex`, `upsert_owned_section`, `upsert_header_owned_section`, `strip_owned_section_markers`, and the commented-JSON functions (`parse_commented_json`, `stringify_commented_json`, `extract_json_comments`, `strip_json_comments`, `format_comment_block`, `ensure_comment_header_on_raw_json`).
+
+### Packaging
+
+LLM Wiki installs a plugin folder exactly as it is, so the SDK must sit next to `worker.py`. `node scripts/build-example-plugins.mjs` copies `plugins-python/llm_wiki_plugin_sdk` into every example whose `worker.py` imports it. That copy is ignored by git, so there is only one real copy of the SDK. See `examples/plugins/meeting-notes-python` for a complete connector.
+
+### Testing
+
+`llm_wiki_plugin_sdk.fake_plugin_host.FakePluginHost` runs a plugin over the real JSON-RPC protocol in memory, like `FakePluginHost` in C#:
+
+```powershell
+python -s -m unittest discover -s plugins-python/tests -v
+```
+
+The Vitest parity test also runs this suite, so `npm run quality` covers the Python SDK when Python is installed. When Python is missing, those checks are skipped.
+
+## Other languages without an SDK
+
+Any language can run as a plugin without an SDK as long as it reads one JSON-RPC 2.0 line at a time from standard input and writes one JSON-RPC 2.0 line at a time to standard output, flushing after every line. See `examples/plugins/reading-stats-python/worker.py` for a complete, minimal example written in plain Python with no SDK.

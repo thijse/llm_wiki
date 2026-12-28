@@ -17,6 +17,11 @@ import {
 } from "@/lib/people-rules"
 import { stringifyCommentedJson } from "@/lib/commented-json"
 import { runSourceListLinker } from "@/lib/source-list-linker"
+import {
+  getTriageInboxItems,
+  resolveTriageInboxItem,
+  type TriageResolutionAction,
+} from "@/lib/triage-inbox-service"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
 
@@ -133,5 +138,22 @@ export function registerLibrarianService(peer: RpcPeer): void {
       return { text: saved.text }
     }
     throw new Error(`Unknown people file "${fileId}"`)
+  })
+  peer.handle("triage.listInbox", (params) => {
+    return getTriageInboxItems(stringParam(params, "projectPath"))
+  })
+  peer.handle("triage.resolve", (params) => {
+    const p = isRecord(params) ? params : {}
+    const actionRaw = p.action
+    const action: TriageResolutionAction =
+      actionRaw === "work-low" || actionRaw === "personal" || actionRaw === "skip"
+        ? actionRaw
+        : "work-high"
+    return resolveTriageInboxItem(
+      stringParam(params, "projectPath"),
+      stringParam(params, "pluginId"),
+      stringParam(params, "itemId"),
+      action,
+    )
   })
 }

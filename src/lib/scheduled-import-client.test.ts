@@ -67,6 +67,17 @@ describe("scheduled-import-client", () => {
     expect(mocks.scan).not.toHaveBeenCalled()
   })
 
+  it("sends the watched folder's filters with a scan to the background worker", async () => {
+    setQueueMode("worker")
+    const filters = { includeExtensions: ["md"], excludeExtensions: [], excludeDirs: [], excludeGlobs: [], maxFileSizeMb: 10 }
+    await scanAndImport(project, "D:/Inbox", { filters })
+    expect(mocks.workerCall).toHaveBeenCalledWith(
+      "scheduledImport.scan",
+      { project, importPath: "D:/Inbox", confirmRemovals: false, filters },
+      expect.any(Number),
+    )
+  })
+
   it("saves the timer switch in the window (only the window writes settings) and restarts the timer", async () => {
     setQueueMode("worker")
     await expect(setScheduledImportEnabled(project, false)).resolves.toEqual({ ...config, enabled: false })

@@ -35,7 +35,7 @@ import {
 } from "@/lib/project-store"
 import { applyTheme, type AppTheme } from "@/lib/theme"
 import type { SettingsDraft, DraftSetter } from "./settings-types"
-import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
+import { normalizeSourceFileFilters, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { normalizeCommentMarkerRules } from "@/lib/comment-markers"
 import { setIngestWorkerLimit } from "@/lib/ingest-queue-client"
 import { LlmProviderSection } from "./sections/llm-provider-section"
@@ -172,6 +172,8 @@ function initialDraft(
     scheduledImportEnabled: scheduledImport.enabled,
     scheduledImportPath: displayPath,
     scheduledImportInterval: scheduledImport.interval,
+    // Older settings have no filters of their own: start from the sources folder's.
+    scheduledImportFilters: normalizeSourceFileFilters(scheduledImport.filters ?? sourceWatch),
     sourceWatchConfig: normalizeSourceWatchConfig(sourceWatch),
     sourceWatchAllProjects,
     mineruEnabled: mineru.enabled,
@@ -456,6 +458,7 @@ export function SettingsView() {
       path: draft.scheduledImportPath,
       interval: Math.max(1, Math.min(1440, draft.scheduledImportInterval || 60)),
       lastScan: scheduledImportConfig.lastScan,
+      filters: normalizeSourceFileFilters(draft.scheduledImportFilters),
     }
     const newMineruConfig = {
       enabled: draft.mineruEnabled,

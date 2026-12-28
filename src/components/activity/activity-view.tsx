@@ -308,6 +308,7 @@ export function ActivityView() {
   const project = useWikiStore((s) => s.project)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
+  const sourceWatchConfig = useWikiStore((s) => s.sourceWatchConfig)
   const llmConfig = useWikiStore((s) => s.llmConfig)
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
@@ -394,7 +395,7 @@ export function ActivityView() {
   }
   const scanWatchedFolder = () => {
     import("@/lib/scheduled-import-client")
-      .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path))
+      .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path, { filters: scheduledImportConfig.filters }))
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
   const checkSources = () => {
@@ -438,9 +439,13 @@ export function ActivityView() {
         : []
 
   const actions: CardActions = {
-    ingest: {
+    "source-folder": {
       onRunNow: checkSources,
       runNowLabelKey: "activityPage.checkNow",
+      onOpenSettings: openSettings("activity", "source-folder"),
+      notes: [t(sourceWatchConfig.enabled ? "activityPage.watchOn" : "activityPage.watchOff")],
+    },
+    ingest: {
       onOpenSettings: openSettings("activity", "ingest"),
       notes: queueNote ? [queueNote] : [],
       extraButtons: [

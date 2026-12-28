@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "azure-devops",
+  "name": "Azure DevOps Work Items Connector",
+  "version": "0.1.0",
+  "description": "Imports Azure DevOps Features, Stories, Tasks, state transitions, and an open-work snapshot into raw/sources/work-items/.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "sources.submit",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync Azure DevOps work items",
+      "description": "Read work items from Azure DevOps or an export folder and update source files.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview work items",
+      "description": "Count matching work items without writing files.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "periodic-ado-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 3600,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "presets": ["connector-common", "cursor-window", "full-sync-safety"],
+    "schema": "schemas/config.json",
+    "defaults": {
+      "organizationUrl": "",
+      "projectName": "",
+      "exportFolder": "",
+      "lookbackDays": 90,
+      "dataClass": "internal",
+      "confirmLargeDelete": false
+    }
+  }
+}

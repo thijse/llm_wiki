@@ -18,6 +18,8 @@ export interface CommentedJsonFileEditorProps {
   hoverHelp: string
   disabled?: boolean
   defaultOpen?: boolean
+  /** When true, skip JSON syntax validation (for plain text rule files such as exclude.txt). */
+  rawTextMode?: boolean
   loadFile: () => Promise<{ text: string; defaultText: string }>
   saveFile: (text: string) => Promise<{ text: string }>
   onSaved?: () => void
@@ -30,6 +32,7 @@ export function CommentedJsonFileEditor({
   hoverHelp,
   disabled = false,
   defaultOpen = false,
+  rawTextMode = false,
   loadFile,
   saveFile,
   onSaved,
@@ -80,12 +83,14 @@ export function CommentedJsonFileEditor({
     if (disabled) return
     setError(null)
     setSavedTick(false)
-    try {
-      parseCommentedJson(text)
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e)
-      setError(t("settings.sections.plugins.managedFileSyntaxError", { message: msg }))
-      return
+    if (!rawTextMode) {
+      try {
+        parseCommentedJson(text)
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e)
+        setError(t("settings.sections.plugins.managedFileSyntaxError", { message: msg }))
+        return
+      }
     }
     setSaving(true)
     saveFile(text)

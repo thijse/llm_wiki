@@ -28,8 +28,12 @@ async function syncTeamsChats(ctx: PluginRunContext) {
 
   let chats: TeamsConversation[] = []
   let detectedSelfName = ""
+  const noFetch = ctx.command === "re-render" || ctx.input.noFetch === true
 
-  if (fixtureChats) {
+  if (noFetch) {
+    const staged = await ctx.staging.list<TeamsConversation>()
+    chats = staged.map((s) => s.data)
+  } else if (fixtureChats) {
     chats = parseTeamsChatsArray(fixtureChats)
   } else if (sourceMode === "export-folder") {
     if (!exportFolder) {
@@ -66,10 +70,46 @@ async function syncTeamsChats(ctx: PluginRunContext) {
     ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages)))
     : 2
 
-  const records = await buildChatSourceRecords(chats, {
+  if (!noFetch && !ctx.dryRun) {
+    for (const chat of chats) {
+      await ctx.staging.write({
+        id: chat.id,
+        messageCount: chat.messages.length,
+        latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
+        data: chat,
+      })
+    }
+  }
+
+  const rawRecords = await buildChatSourceRecords(chats, {
     selfName,
     digestMaxMessages,
     dataClass: common.dataClass,
+  })
+
+  const triageRes = await ctx.sources.triage({
+    useAi: common.useAiTriage,
+    candidates: rawRecords.map((r) => ({
+      id: r.id,
+      title: r.title,
+      content: r.content,
+      date: r.date,
+      relativePath: r.relativePath,
+      dataClass: r.dataClass,
+      tags: r.tags,
+      people: r.people,
+      projects: r.projects,
+    })),
+  })
+  const decisionById = new Map(triageRes.decisions.map((d) => [d.id, d]))
+  const records = rawRecords.flatMap((rec) => {
+    const dec = decisionById.get(rec.id)
+    if (!dec) return [rec]
+    if (dec.action === "skip" || dec.action === "inbox") return []
+    const content = dec.inShortBlock
+      ? `${dec.inShortBlock}\n\n${dec.redactedContent}`
+      : dec.redactedContent
+    return [{ ...rec, content }]
   })
 
   let latestUtc = sinceIso
@@ -100,6 +140,7 @@ startPluginWorker(
     healthCheck: () => ({ healthy: true }),
     commands: {
       run: syncTeamsChats,
+      "re-render": syncTeamsChats,
       preview: syncTeamsChats,
     },
   }),

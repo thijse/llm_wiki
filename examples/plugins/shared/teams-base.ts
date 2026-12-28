@@ -23,17 +23,27 @@ export interface TeamsPersonProfile {
   photoExt?: string
 }
 
+export interface TeamsChatAttachment {
+  name: string
+  contentUrl?: string
+  textContent?: string
+  base64?: string
+  mimeType?: string
+}
+
 export interface TeamsChatMessage {
   id: string
   senderName: string
   senderEmail?: string
   createdUtc: string
   body: string
+  replies?: TeamsChatMessage[]
+  attachments?: TeamsChatAttachment[]
 }
 
 export interface TeamsConversation {
   id: string
-  chatType: "oneOnOne" | "group" | "meeting"
+  chatType: "oneOnOne" | "group" | "meeting" | "channel"
   topic?: string
   participants: string[]
   messages: TeamsChatMessage[]
@@ -599,6 +609,7 @@ export async function buildChatSourceRecords(
           : `Teams ${bucket.chat.chatType}`
 
     const firstDate = isoWeekKey(ordered[0].createdUtc).dateOnly
+    const hasMine = Boolean(selfNorm && ordered.some((m) => m.senderName.toLowerCase() === selfNorm))
 
     if (ordered.length <= options.digestMaxMessages) {
       const list = digestByWeek.get(bucket.weekKey) ?? []
@@ -626,8 +637,9 @@ export async function buildChatSourceRecords(
       `date: ${firstDate}`,
       `period: ${bucket.weekKey.toUpperCase()}`,
       `data_class: ${options.dataClass}`,
+      ...(hasMine ? ["mine: true"] : []),
       `people: [${peopleSlugs.map((s) => `"${s}"`).join(", ")}]`,
-      "tags: [teams]",
+      `tags: [teams, ${bucket.chat.chatType}]`,
       "---",
       "",
       `# ${label} (${bucket.weekKey.toUpperCase()})`,
@@ -638,7 +650,19 @@ export async function buildChatSourceRecords(
 
     for (const m of ordered) {
       const stamp = m.createdUtc.slice(0, 16).replace("T", " ")
-      lines.push(`### ${stamp} — ${m.senderName}`, "", m.body, "")
+      const mineTag = selfNorm && m.senderName.toLowerCase() === selfNorm ? " (me)" : ""
+      lines.push(`### ${stamp} — ${m.senderName}${mineTag}`, "", m.body, "")
+      if (m.attachments && m.attachments.length > 0) {
+        lines.push(`Shared files: ${m.attachments.map((a) => a.name).join(", ")}`, "")
+      }
+      if (m.replies && m.replies.length > 0) {
+        for (const r of m.replies) {
+          const rStamp = r.createdUtc.slice(0, 16).replace("T", " ")
+          const rMine = selfNorm && r.senderName.toLowerCase() === selfNorm ? " (me)" : ""
+          lines.push(`> **${r.senderName}${rMine}** (${rStamp}): ${r.body.replace(/\n+/g, " ")}`)
+        }
+        lines.push("")
+      }
     }
 
     records.push({

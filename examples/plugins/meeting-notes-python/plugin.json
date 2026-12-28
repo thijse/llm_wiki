@@ -1,0 +1,82 @@
+{
+  "manifestVersion": 1,
+  "id": "meeting-notes-importer",
+  "name": "Meeting Notes Importer (Python)",
+  "version": "0.1.0",
+  "description": "Imports meeting notes from local folders and keeps a meeting index page up to date. Built with the Python plugin SDK.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "enabledByDefault": false,
+  "runtime": {
+    "kind": "python",
+    "executable": "python",
+    "args": ["-u", "-s", "worker.py"]
+  },
+  "healthCheck": true,
+  "resources": ["meeting-notes-importer:{{project}}"],
+  "capabilities": [
+    "wiki.read",
+    "changes.submit",
+    "sources.submit",
+    "files.read",
+    "files.write",
+    "state.read",
+    "state.write"
+  ],
+  "managedFiles": [
+    {
+      "id": "meeting-rules",
+      "title": "Meeting note rules",
+      "path": ".llm-wiki/meeting-notes-rules.json",
+      "scope": "project",
+      "description": "Words that mark a note as private, and extra tags to add when a title contains a word.",
+      "help": "Controls which meeting notes are skipped and which extra tags are added. Notes whose title contains a word in skipTitleWords are not imported. For each entry in tagRules, notes whose title contains the word get the extra tag. By default no notes are skipped and no extra tags are added. Comments (// or /* ... */) are kept when the file is saved.",
+      "defaultHeader": [
+        "Meeting Notes Importer rules (.llm-wiki/meeting-notes-rules.json)",
+        "Comments (// or /* ... */) and trailing commas are allowed and kept when the plugin updates this file.",
+        "",
+        "\"skipTitleWords\": Notes whose title contains one of these words are not imported (for example \"private\").",
+        "\"tagRules\": Each rule adds a tag when the note title contains a word, for example { \"word\": \"retro\", \"tag\": \"retrospective\" }."
+      ],
+      "defaultContent": {
+        "version": 1,
+        "skipTitleWords": [],
+        "tagRules": []
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Import meeting notes",
+      "description": "Read note files from the chosen folders, import them, and update wiki/lists/meeting-notes.md.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview meeting notes",
+      "description": "Count the notes that would be imported without writing anything.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "periodic-meeting-notes",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 3600,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "presets": ["connector-common", "full-sync-safety"],
+    "schema": "schemas/config.json",
+    "defaults": {
+      "noteFolders": [],
+      "extensions": ".md, .txt",
+      "dataClass": "internal"
+    }
+  }
+}

@@ -19,7 +19,7 @@ public sealed record OutlookPersonRecord(
 
 public interface IPeopleDirectoryReader
 {
-    HealthStatus CheckHealth();
+    PluginHealthStatus CheckHealth();
     IReadOnlyList<OutlookPersonRecord> ResolvePeople(
         IReadOnlyList<string> queries,
         string? photoFolder,
@@ -34,21 +34,21 @@ public sealed class OutlookComPeopleReader : IPeopleDirectoryReader
 {
     private static readonly string[] PhotoExtensions = [".jpg", ".jpeg", ".png", ".webp"];
 
-    public HealthStatus CheckHealth()
+    public PluginHealthStatus CheckHealth()
     {
         if (!OperatingSystem.IsWindows())
         {
-            return new HealthStatus(false, "Classic Outlook COM is only supported on Windows");
+            return new PluginHealthStatus(false, "Classic Outlook COM is only supported on Windows");
         }
 
         var app = TryGetActiveOutlookOnWindows();
         if (app is null)
         {
-            return new HealthStatus(false, "Classic Outlook is not running");
+            return new PluginHealthStatus(false, "Classic Outlook is not running");
         }
 
         ReleaseCom(app);
-        return new HealthStatus(true);
+        return new PluginHealthStatus(true);
     }
 
     public IReadOnlyList<OutlookPersonRecord> ResolvePeople(

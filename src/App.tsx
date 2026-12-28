@@ -467,6 +467,7 @@ function App() {
         llmState.providerConfigs,
         projectLlmOverride,
         llmState.customLlmPresets,
+        llmState.taskModelRouting,
       ))
       const [projectOutputLang, globalOutputLang] = await Promise.all([
         loadOutputLanguage(proj.id),

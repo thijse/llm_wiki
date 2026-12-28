@@ -25,7 +25,7 @@ public sealed record CalendarFilterRules(
 
 public static class CalendarGrouping
 {
-    public static IReadOnlyList<SourceRecordDto> BuildSourceRecords(
+    public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
         IEnumerable<CalendarMeetingItem> meetings,
         CalendarFilterRules rules)
     {
@@ -46,7 +46,7 @@ public static class CalendarGrouping
             filtered.Add(item);
         }
 
-        var results = new List<SourceRecordDto>();
+        var results = new List<PluginSourceRecord>();
         var recurring = filtered.Where(m => m.IsRecurring).ToList();
         var oneOff = filtered.Where(m => !m.IsRecurring).ToList();
 
@@ -83,7 +83,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(ordered);
             var md = FormatRecurringMarkdown(subjectTitle, group.Key.quarter, firstDate, rules.DataClass, ordered, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"{subjectTitle} ({group.Key.quarter})",
                 Content: md,
@@ -121,7 +121,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(new[] { item });
             var md = FormatSingleMeetingMarkdown(title, dateStr, rules.DataClass, item, cleanedBody, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"Meeting: {title}",
                 Content: md,
@@ -140,7 +140,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(items);
             var md = FormatShortMeetingsMarkdown(month, firstDate, rules.DataClass, items, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"Meetings without agenda, {month}",
                 Content: md,

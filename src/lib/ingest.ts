@@ -11,6 +11,7 @@ import {
 } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import { streamIngestChat } from "@/lib/ingest-llm-stream"
+import { resolveModelRoleConfig } from "@/lib/llm-task-routing"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
 import { activity as activityPort, chat, reviews, runs, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
@@ -360,7 +361,21 @@ function resolveCaptionConfig(
   mainLlm: LlmConfig,
 ): LlmConfig | null {
   if (!mm.enabled) return null
-  if (mm.useMainLlm) return mainLlm
+  // Role configuration is the primary source for new installs. Keep the
+  // dedicated caption endpoint only as a legacy fallback while it remains in
+  // saved settings.
+  const state = settings()
+  const vision = resolveModelRoleConfig(
+    "vision",
+    mainLlm,
+    state.providerConfigs,
+    state.taskModelRouting,
+    state.customLlmPresets,
+  )
+  if (state.taskModelRouting.roleProfiles?.vision?.presetId || state.taskModelRouting.roleProfiles?.vision?.model) {
+    return vision
+  }
+  if (mm.useMainLlm) return vision
   return {
     provider: mm.provider,
     apiKey: mm.apiKey,

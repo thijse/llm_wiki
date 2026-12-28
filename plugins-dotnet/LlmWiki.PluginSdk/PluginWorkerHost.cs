@@ -167,7 +167,7 @@ public sealed class PluginWorkerHost
         }
         catch (Exception ex)
         {
-            WriteResult(idProp, new HealthStatus(false, ex.Message));
+            WriteResult(idProp, new PluginHealthStatus(false, ex.Message));
         }
     }
 
@@ -192,7 +192,7 @@ public sealed class PluginWorkerHost
             prompts,
             credentials,
             input,
-            SendRequestAsync,
+            new PluginRequestAsync(SendRequestAsync),
             SendNotification);
 
         WriteResult(idProp, new { accepted = true });
@@ -279,7 +279,7 @@ public sealed class PluginWorkerHost
             id,
             method,
             @params = parameters ?? new { }
-        }));
+        }, PluginJson.Options));
 
         return await tcs.Task.ConfigureAwait(false);
     }
@@ -291,7 +291,7 @@ public sealed class PluginWorkerHost
             jsonrpc = "2.0",
             method,
             @params = parameters ?? new { }
-        }));
+        }, PluginJson.Options));
     }
 
     private void WriteResult(JsonElement idProp, object result)

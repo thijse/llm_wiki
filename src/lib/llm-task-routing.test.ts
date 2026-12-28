@@ -51,7 +51,7 @@ describe("resolveTaskLlmConfig", () => {
       "chat",
       fallback,
       { "custom-team": { apiKey: "team-key", model: "team-model", baseUrl: "https://gateway.example/v1" } },
-      { chatPresetId: "custom-team", ingestPresetId: null },
+      { chatPresetId: "custom-team", ingestPresetId: null, chatRole: "heavy", roleProfiles: { heavy: { presetId: "custom-team" } } },
       undefined,
       custom,
     )).toMatchObject({
@@ -59,6 +59,29 @@ describe("resolveTaskLlmConfig", () => {
       apiKey: "team-key",
       model: "team-model",
       customEndpoint: "https://gateway.example/v1",
+    })
+  })
+
+  it("routes Chat and Ingest through their selected model roles", () => {
+    const configs = {
+      openai: { apiKey: "chat-key", model: "chat-model" },
+      anthropic: { apiKey: "ingest-key", model: "ingest-model" },
+    }
+    const routing = {
+      chatPresetId: null,
+      ingestPresetId: null,
+      chatRole: "medium" as const,
+      ingestRole: "light" as const,
+      roleProfiles: {
+        medium: { presetId: "openai" },
+        light: { presetId: "anthropic" },
+      },
+    }
+    expect(resolveTaskLlmConfig("chat", fallback, configs, routing)).toMatchObject({
+      provider: "openai", model: "chat-model",
+    })
+    expect(resolveTaskLlmConfig("ingest", fallback, configs, routing)).toMatchObject({
+      provider: "anthropic", model: "ingest-model",
     })
   })
 })

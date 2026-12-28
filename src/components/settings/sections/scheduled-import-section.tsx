@@ -13,6 +13,7 @@ import {
   resolveImportPath,
 } from "@/lib/scheduled-import"
 import { scanAndImport } from "@/lib/scheduled-import-client"
+import { SourceFileFiltersEditor } from "./source-file-filters-editor"
 
 interface Props {
   draft: SettingsDraft
@@ -44,7 +45,8 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
 
     setIsScanning(true)
     try {
-      const { heldRemovals } = await scanAndImport(project, draft.scheduledImportPath)
+      const filters = draft.scheduledImportFilters
+      const { heldRemovals } = await scanAndImport(project, draft.scheduledImportPath, { filters })
       if (heldRemovals > 0) {
         const confirmed = await appDialog.confirm({
           title: t("settings.sections.scheduledImport.confirmRemovalsTitle"),
@@ -53,7 +55,7 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
           variant: "destructive",
         })
         if (confirmed) {
-          await scanAndImport(project, draft.scheduledImportPath, { confirmRemovals: true })
+          await scanAndImport(project, draft.scheduledImportPath, { confirmRemovals: true, filters })
         }
       }
     } catch (err) {
@@ -61,7 +63,7 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
     } finally {
       setIsScanning(false)
     }
-  }, [appDialog, project, draft.scheduledImportPath, isScanning, t])
+  }, [appDialog, project, draft.scheduledImportPath, draft.scheduledImportFilters, isScanning, t])
 
   const lastScanDate = scheduledImportConfig.lastScan
     ? new Date(scheduledImportConfig.lastScan).toLocaleString()
@@ -208,6 +210,13 @@ export function ScheduledImportSection({ draft, setDraft }: Props) {
           })}
         </span>
       </div>
+
+      <SourceFileFiltersEditor
+        filters={draft.scheduledImportFilters}
+        onChange={(filters) => setDraft("scheduledImportFilters", filters)}
+        disabled={!draft.scheduledImportEnabled}
+        scopeHint={t("settings.sections.scheduledImport.filtersScope")}
+      />
     </div>
   )
 }

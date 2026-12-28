@@ -2441,16 +2441,28 @@ function startPluginWorker(definition) {
 					};
 				}
 			},
-			models: { generate: async (opts) => {
-				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
-				if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
-				return {
-					text: res.text,
-					role: typeof res.role === "string" ? res.role : opts.role ?? "light",
-					provider: typeof res.provider === "string" ? res.provider : "",
-					model: typeof res.model === "string" ? res.model : ""
-				};
-			} },
+			models: {
+				generate: async (opts) => {
+					const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
+					return {
+						text: res.text,
+						role: typeof res.role === "string" ? res.role : opts.role ?? "light",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				},
+				describeImage: async (opts) => {
+					const res = await peer.request("models.describeImage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.describeImage reply");
+					return {
+						text: res.text,
+						role: "vision",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				}
+			},
 			changes: { submit: async (changes, defaultMode) => {
 				const res = await peer.request("changes.submit", {
 					changes,
@@ -2466,8 +2478,33 @@ function startPluginWorker(definition) {
 			} },
 			sources: {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
-				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
+				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
+				triage: async (opts) => {
+					const res = await peer.request("sources.triage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.decisions)) throw new Error("Invalid sources.triage reply");
+					return res;
+				}
 			},
+			staging: {
+				read: async (id) => {
+					const res = await peer.request("staging.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !isRecord$1(res.item)) return null;
+					return res.item;
+				},
+				write: async (record) => {
+					await peer.request("staging.write", record, { signal: cancelController.signal });
+				},
+				list: async () => {
+					const res = await peer.request("staging.list", {}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.items)) return [];
+					return res.items;
+				}
+			},
+			attachments: { process: async (att) => {
+				const res = await peer.request("attachments.process", att, { signal: cancelController.signal });
+				if (!isRecord$1(res) || typeof res.name !== "string") throw new Error("Invalid attachments.process reply");
+				return res;
+			} },
 			files: {
 				read: async (id) => {
 					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
@@ -2489,6 +2526,7 @@ function startPluginWorker(definition) {
 					return {
 						id: typeof res.id === "string" ? res.id : id,
 						path: res.path,
+						exists: true,
 						text: res.text,
 						data: res.data
 					};
@@ -2556,7 +2594,7 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 	const confirmLargeDelete = raw.confirmLargeDelete === true;
 	const useAiTriage = raw.useAiTriage === true;
 	const roleRaw = raw.modelRole;
-	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	const modelRole = roleRaw === "medium" || roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
 	let sourceFolder = "";
 	for (const key of folderKeys) {
 		const candidate = raw[key];

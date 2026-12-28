@@ -2,19 +2,19 @@
  * Shared platform services for plugins, built-in librarians, and worker callers:
  * - page link graph neighborhood (backed by the Rust core's get_page_links)
  * - page readiness (written, linked, searchable)
- * - role-based model calls ("light", "heavy", "vision") with project data-class enforcement
+ * - role-based model calls ("light", "medium", "heavy", "vision") with project data-class enforcement
  */
 import { fileExists, readFile } from "@/commands/fs"
 import { invoke } from "@/commands/host"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
-import { getTaskLlmConfig } from "@/lib/llm-task-routing"
+import { resolveModelRoleConfig } from "@/lib/llm-task-routing"
 import { normalizePath } from "@/lib/path-utils"
 import { settings } from "@/ports"
 import { isRecord } from "@/rpc/params"
-import type { LlmConfig } from "@/stores/wiki-store"
+import type { LlmConfig, ModelRole, ReasoningConfig } from "@/stores/wiki-store"
 
-export type ModelRole = "light" | "heavy" | "vision"
+export type { ModelRole }
 export type DataClass = "public" | "internal" | "restricted"
 
 export interface PageLinkItem {
@@ -150,28 +150,33 @@ export function isProviderAllowedForDataClass(
   return Boolean(policy.allowedRestrictedProviders?.includes(provider))
 }
 
-function resolveModelConfigForRole(role: ModelRole): LlmConfig {
+export function resolveModelConfigForRole(role: ModelRole): {
+  config: LlmConfig
+  reasoning?: ReasoningConfig
+} {
   const s = settings()
-  if (role === "light") {
-    return getTaskLlmConfig("ingest")
-  }
-  if (role === "vision") {
-    if (s.multimodalConfig.enabled && !s.multimodalConfig.useMainLlm) {
-      return {
-        provider: s.multimodalConfig.provider,
-        apiKey: s.multimodalConfig.apiKey,
-        model: s.multimodalConfig.model,
-        ollamaUrl: s.multimodalConfig.ollamaUrl,
-        customEndpoint: s.multimodalConfig.customEndpoint,
-        azureApiVersion: s.multimodalConfig.azureApiVersion,
-        azureModelFamily: s.multimodalConfig.azureModelFamily,
-        apiMode: s.multimodalConfig.apiMode,
-        maxContextSize: s.llmConfig.maxContextSize,
-      }
-    }
-    return getTaskLlmConfig("chat")
-  }
-  return getTaskLlmConfig("chat")
+  const profile = s.taskModelRouting.roleProfiles?.[role]
+  const base = resolveModelRoleConfig(
+    role,
+    s.llmConfig,
+    s.providerConfigs,
+    s.taskModelRouting,
+    s.customLlmPresets,
+  )
+  const defaultReasoning: ReasoningConfig | undefined =
+    role === "light" ? (base.ingestReasoning ?? { mode: "off" }) : base.reasoning
+  return { config: base, reasoning: profile?.reasoning ?? defaultReasoning }
+}
+
+function scaleMaxTokensForReasoning(
+  maxTokens: number | undefined,
+  reasoning: ReasoningConfig | undefined,
+): number | undefined {
+  if (!maxTokens || !Number.isFinite(maxTokens) || maxTokens <= 0) return maxTokens
+  if (!reasoning) return maxTokens
+  if (reasoning.mode === "medium") return Math.round(maxTokens * 2)
+  if (reasoning.mode === "high" || reasoning.mode === "max") return Math.round(maxTokens * 4)
+  return maxTokens
 }
 
 export interface ModelGenerateRequest {
@@ -194,10 +199,13 @@ export interface ModelGenerateResult {
 export async function generateWithModelRole(
   req: ModelGenerateRequest,
 ): Promise<ModelGenerateResult> {
-  const role: ModelRole = req.role === "heavy" || req.role === "vision" ? req.role : "light"
+  const role: ModelRole =
+    req.role === "medium" || req.role === "heavy" || req.role === "vision"
+      ? req.role
+      : "light"
   const dataClass: DataClass =
     req.dataClass === "restricted" || req.dataClass === "public" ? req.dataClass : "internal"
-  const cfg = resolveModelConfigForRole(role)
+  const { config: cfg, reasoning } = resolveModelConfigForRole(role)
 
   if (!hasUsableLlm(cfg)) {
     throw new Error(`No AI model is configured for role "${role}"`)
@@ -216,6 +224,14 @@ export async function generateWithModelRole(
   }
   messages.push({ role: "user", content: req.userPrompt })
 
+  const scaledMaxTokens = scaleMaxTokensForReasoning(req.maxTokens, reasoning)
+  const hasExplicitRoleReasoning = Boolean(settings().taskModelRouting.roleProfiles?.[role]?.reasoning)
+  const overrides = {
+    ...(scaledMaxTokens ? { max_tokens: scaledMaxTokens } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    ...(hasExplicitRoleReasoning ? { forceReasoningEffort: true } : {}),
+  }
+
   let text = ""
   await streamChat(
     cfg,
@@ -230,12 +246,87 @@ export async function generateWithModelRole(
       },
     },
     req.signal,
-    req.maxTokens ? { max_tokens: req.maxTokens } : undefined,
+    Object.keys(overrides).length > 0 ? overrides : undefined,
   )
 
   return {
     text,
     role,
+    provider: cfg.provider,
+    model: cfg.model,
+  }
+}
+
+export interface ModelDescribeImageRequest {
+  projectPath: string
+  imageBase64: string
+  mimeType?: string
+  prompt?: string
+  dataClass?: DataClass
+  maxTokens?: number
+  signal?: AbortSignal
+}
+
+export async function describeImageWithModelRole(
+  req: ModelDescribeImageRequest,
+): Promise<ModelGenerateResult> {
+  const dataClass: DataClass =
+    req.dataClass === "restricted" || req.dataClass === "public" ? req.dataClass : "internal"
+  const { config: cfg, reasoning } = resolveModelConfigForRole("vision")
+
+  if (!hasUsableLlm(cfg)) {
+    throw new Error('No AI model is configured for role "vision"')
+  }
+
+  const policy = await loadProjectDataPolicy(req.projectPath)
+  if (!isProviderAllowedForDataClass(cfg.provider, dataClass, policy)) {
+    throw new Error(
+      `Refused to send "${dataClass}" image data to model provider "${cfg.provider}" (not allowed by project data policy)`,
+    )
+  }
+
+  const mime = req.mimeType && req.mimeType.startsWith("image/") ? req.mimeType : "image/png"
+  const cleanB64 = req.imageBase64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "")
+  const promptText =
+    req.prompt?.trim() ||
+    "Describe what this image shows in 1-2 concise factual sentences. If it is purely a decorative logo, email signature banner, social icon, or divider, reply with exactly: DECORATIVE"
+
+  const messages: ChatMessage[] = [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: promptText },
+        { type: "image", mediaType: mime, dataBase64: cleanB64 },
+      ],
+    },
+  ]
+
+  const scaledMaxTokens = scaleMaxTokensForReasoning(req.maxTokens ?? 300, reasoning)
+  const hasExplicitRoleReasoning = Boolean(settings().taskModelRouting.roleProfiles?.vision?.reasoning)
+  let text = ""
+  await streamChat(
+    cfg,
+    messages,
+    {
+      onToken: (tok) => {
+        text += tok
+      },
+      onDone: () => {},
+      onError: (err) => {
+        throw err
+      },
+    },
+    req.signal,
+    {
+      ...(scaledMaxTokens ? { max_tokens: scaledMaxTokens } : {}),
+      ...(reasoning ? { reasoning } : {}),
+      ...(hasExplicitRoleReasoning ? { forceReasoningEffort: true } : {}),
+    },
+  )
+
+  return {
+    text: text.trim(),
+    role: "vision",
     provider: cfg.provider,
     model: cfg.model,
   }

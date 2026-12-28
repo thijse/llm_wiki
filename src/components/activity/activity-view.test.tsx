@@ -11,6 +11,7 @@ describe("ActivityPageContent", () => {
       { id: "c", activity: "ingest", projectPath: "D:/Other Wiki", state: "running" as const, startedAt: 1, step: "Processing x.pdf", log: [] },
     ]
     const html = renderToStaticMarkup(<ActivityPageContent projectPath="C:/Wiki/P" runs={runs} />)
+    expect(html).toContain("Sources folder")
     expect(html).toContain("Processing sources")
     expect(html).toContain("Watched folder")
     expect(html).toContain("Duplicate scan")
@@ -133,11 +134,11 @@ describe("ActivityPageContent", () => {
     const allHtml = renderToStaticMarkup(
       <ActivityPageContent projectPath="C:/Wiki/P" runs={[]} plugins={plugins} />,
     )
-    expect(allHtml).toContain("All (9)")
-    expect(allHtml).toContain("Connector (2)")
+    expect(allHtml).toContain("All (10)")
+    expect(allHtml).toContain("Connector (3)")
     expect(allHtml).toContain("Content generation (3)")
     expect(allHtml).toContain("Librarian (4)")
-    expect(allHtml).toContain("Maintenance (2)")
+    expect(allHtml).toContain("Maintenance (3)")
 
     const connectorsOnly = renderToStaticMarkup(
       <ActivityPageContent
@@ -148,6 +149,7 @@ describe("ActivityPageContent", () => {
       />,
     )
     expect(connectorsOnly).toContain("Watched folder")
+    expect(connectorsOnly).toContain("Sources folder")
     expect(connectorsOnly).toContain("Outlook Mail Connector (v0.1.0)")
     expect(connectorsOnly).not.toContain("Processing sources")
     expect(connectorsOnly).not.toContain("Duplicate scan")

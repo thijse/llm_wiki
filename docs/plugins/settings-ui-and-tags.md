@@ -11,7 +11,7 @@ Special `format` values change how a field renders or behaves:
 - `"path"`: Adds a folder picker button next to the text box.
 - `"folder-list"` (with `"type": "array"`): Renders an editable list of folders with a folder picker, manual path entry, delete buttons, and an **Also include repos in subdirs** checkbox (`{ path, includeSubdirs }`) per folder.
 - `"secret"`: Renders a password input and stores the value in the OS credential vault instead of plain JSON settings.
-- `"model-role"`: Lets the user pick `"light"`, `"heavy"`, or `"vision"`.
+- `"model-role"`: Lets the user pick `"light"`, `"medium"`, `"heavy"`, or `"vision"`.
 - `"prompt"`, `"project"`, `"schedule"`: Specialized field formats.
 
 ### Reusable presets

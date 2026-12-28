@@ -29,6 +29,18 @@
       "supportsCancel": true
     },
     {
+      "id": "re-render",
+      "title": "Re-render from cache",
+      "description": "Regenerate monthly mail files from the local staging cache without touching Outlook.",
+      "supportsCancel": true
+    },
+    {
+      "id": "open-mail",
+      "title": "Open email in Outlook",
+      "description": "Open a cited email in Classic Outlook by EntryID or Message-ID.",
+      "supportsCancel": false
+    },
+    {
       "id": "preview",
       "title": "Preview new mail count",
       "description": "Count new messages and grouped source files without importing.",

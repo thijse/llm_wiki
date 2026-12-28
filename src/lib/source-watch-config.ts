@@ -1,4 +1,4 @@
-import type { SourceWatchConfig } from "@/stores/wiki-store"
+import type { SourceFileFilters, SourceWatchConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
 import sourceWatchDefaults from "@/lib/source-watch-defaults.json"
@@ -84,6 +84,18 @@ export function normalizeSourceWatchConfig(config?: Partial<SourceWatchConfig> |
   }
 }
 
+/** The file filter part of a config; missing fields get the defaults. */
+export function normalizeSourceFileFilters(filters?: Partial<SourceFileFilters> | null): SourceFileFilters {
+  const cfg = normalizeSourceWatchConfig(filters)
+  return {
+    includeExtensions: cfg.includeExtensions,
+    excludeExtensions: cfg.excludeExtensions,
+    excludeDirs: cfg.excludeDirs,
+    excludeGlobs: cfg.excludeGlobs,
+    maxFileSizeMb: cfg.maxFileSizeMb,
+  }
+}
+
 export function getSourceWatchExtension(path: string): string {
   const name = normalizePath(path).split("/").pop() ?? ""
   if (!name || !name.includes(".")) return ""
@@ -115,7 +127,7 @@ function pathMatchesExcludedDir(path: string, excludedDir: string): boolean {
   return normalized.split("/").some((part) => part === dir)
 }
 
-export function isPathAllowedBySourceWatch(path: string, config: SourceWatchConfig): boolean {
+export function isPathAllowedBySourceWatch(path: string, config: Partial<SourceWatchConfig>): boolean {
   const cfg = normalizeSourceWatchConfig(config)
   const normalized = normalizePath(path)
   const parts = normalized.split("/").filter(Boolean)

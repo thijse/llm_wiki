@@ -61,11 +61,32 @@ foreach (var item in casesDoc.RootElement.GetProperty("commentedJson").Enumerate
     using var doc = CommentedJson.ParseDocument(input);
     AssertEqual(doc.RootElement.GetProperty("url").GetString(), expectedUrl, "CommentedJson.url");
     AssertEqual(doc.RootElement.GetProperty("items").GetArrayLength(), expectedCount, "CommentedJson.items");
-    var extracted = CommentedJson.ExtractComments(input);
+    var extracted = CommentedJson.ExtractJsonComments(input);
     AssertEqual(extracted.Header, expectedHeader, "CommentedJson.header");
-    var roundTrip = CommentedJson.Stringify(new { url = expectedUrl, items = new[] { "one", "two" } }, existingText: input);
+    var roundTrip = CommentedJson.StringifyCommentedJson(new { url = expectedUrl, items = new[] { "one", "two" } }, existingText: input);
     AssertTrue(roundTrip.StartsWith(expectedHeader + "\n{", StringComparison.Ordinal), "CommentedJson.roundTripHeader");
     AssertTrue(roundTrip.Contains("  // Keep URL slashes intact\n  \"url\":", StringComparison.Ordinal), "CommentedJson.roundTripPropComment");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("upsertHeaderOwnedSection").EnumerateArray())
+{
+    var existing = item.GetProperty("existing").ValueKind == JsonValueKind.Null
+        ? null
+        : item.GetProperty("existing").GetString();
+    var pluginId = item.GetProperty("pluginId").GetString()!;
+    var sectionName = item.GetProperty("sectionName").GetString()!;
+    var body = item.GetProperty("body").GetString()!;
+    var header = item.GetProperty("header").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    var actual = WikiTextHelpers.UpsertHeaderOwnedSection(existing, pluginId, sectionName, body, header);
+    AssertEqual(actual, expected, $"UpsertHeaderOwnedSection({pluginId}:{sectionName})");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("stripOwnedSectionMarkers").EnumerateArray())
+{
+    var input = item.GetProperty("input").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    AssertEqual(WikiTextHelpers.StripOwnedSectionMarkers(input), expected, "StripOwnedSectionMarkers");
 }
 Console.WriteLine("ok  shared cross-SDK JSON test cases");
 
@@ -286,7 +307,7 @@ return 0;
 
 sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<MailMessageItem> ReadMessagesSince(
         IReadOnlyList<string> folderNames,
@@ -297,7 +318,7 @@ sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceRea
 
 sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalendarSourceReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<CalendarMeetingItem> ReadMeetingsSince(
         DateTimeOffset sinceUtc,
@@ -307,7 +328,7 @@ sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalen
 
 sealed class FakePeopleReader(IReadOnlyList<OutlookPersonRecord> all) : IPeopleDirectoryReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<OutlookPersonRecord> ResolvePeople(
         IReadOnlyList<string> queries,
@@ -318,9 +339,9 @@ sealed class FakePeopleReader(IReadOnlyList<OutlookPersonRecord> all) : IPeopleD
 
 sealed class UnconfiguredMailPlugin : ILlmWikiPlugin
 {
-    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
-        Task.FromResult(new HealthStatus(false, "Classic Outlook is not running"));
+    public Task<PluginHealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
+        Task.FromResult(new PluginHealthStatus(false, "Classic Outlook is not running"));
 
-    public Task<PluginRunResult> ExecuteAsync(PluginRunContext context, CancellationToken cancellationToken) =>
+    public Task<PluginCommandOutput> ExecuteAsync(PluginRunContext context, CancellationToken cancellationToken) =>
         throw new PluginConfigurationException("Classic Outlook is not running. Start Classic Outlook on Windows, then run this connector again.");
 }

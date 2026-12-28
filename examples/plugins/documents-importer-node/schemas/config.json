@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "sourceFolders": {
+      "type": "array",
+      "format": "folder-list",
+      "title": "Document folders",
+      "description": "Folders on your computer containing notes, drafts, or exported documents.",
+      "help": "Add one or more folders to scan for documents. Check 'Also include repos in subdirs' on any folder whose documents live in nested subfolders. Leave empty (the default) if you do not use this connector yet.",
+      "default": []
+    },
+    "extensions": {
+      "type": "string",
+      "title": "Allowed file extensions",
+      "description": "Comma-separated file endings to read from the configured folders.",
+      "help": "Controls which text-readable document extensions are imported (default: '.md, .txt, .csv'). Files sharing the same base name with version tags like v1, v2, or final are grouped together so only the latest version is kept.",
+      "default": ".md, .txt, .csv"
+    },
+    "selfName": {
+      "type": "string",
+      "title": "Your name (optional)",
+      "description": "Used to tag documents you wrote or edited as 'mine' or 'created'.",
+      "help": "When set, documents whose frontmatter or header lists your name are tagged with authorship: mine. Leave empty (the default) to classify authorship automatically as contributed or generated.",
+      "default": ""
+    }
+  }
+}

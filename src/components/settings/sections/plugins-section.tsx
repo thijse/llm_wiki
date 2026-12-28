@@ -264,6 +264,7 @@ function SchemaFieldInput({
           className="flex h-9 w-full rounded-md border bg-background px-3 py-1 text-sm"
         >
           <option value="light">light</option>
+          <option value="medium">medium</option>
           <option value="heavy">heavy</option>
           <option value="vision">vision</option>
         </select>

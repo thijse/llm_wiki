@@ -14,6 +14,7 @@
   "capabilities": [
     "sources.submit",
     "sources.status",
+    "models.generate",
     "state.read",
     "state.write"
   ],
@@ -22,6 +23,12 @@
       "id": "run",
       "title": "Sync Teams chats",
       "description": "Import weekly chat transcripts and digests from Microsoft Teams or the export folder.",
+      "supportsCancel": true
+    },
+    {
+      "id": "re-render",
+      "title": "Re-render from cache",
+      "description": "Regenerate Teams source files from the local staging cache without fetching from Teams.",
       "supportsCancel": true
     },
     {

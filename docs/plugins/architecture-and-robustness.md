@@ -48,7 +48,7 @@ When calling `sources.submit`:
 
 Every plugin should have automated tests covering both normal runs and failure or setup states:
 
-- **TypeScript plugins:** Use `FakeHost` from `src/plugin-sdk/index.ts` or `PluginRegistry` + `PluginRunner` in Vitest (see `src/worker/multi-connectors.test.ts`). Test unconfigured setup (`needsAttention`), dry runs, incremental checkpoints, and real or fake MCP/API inputs.
+- **TypeScript plugins:** Use `PluginRegistry` + `PluginRunner` in Vitest (see `src/worker/multi-connectors.test.ts` and `src/worker/example-plugins-parity.test.ts`). Test unconfigured setup (`needsAttention`), dry runs, incremental checkpoints, and real or fake MCP/API inputs.
 - **C# plugins:** Use `FakePluginHost` from `plugins-dotnet/LlmWiki.PluginSdk/FakePluginHost.cs` and add cases to `plugins-dotnet/LlmWiki.PluginTests/Program.cs` (`pwsh -File scripts/build-dotnet-plugins.ps1`).
 - **Shared helper parity:** Any change to frontmatter, owned-section, or commented-JSON helpers in either SDK must keep `src/plugin-sdk/shared-sdk-cases.json` passing in both `npm run test:mocks` and `pwsh -File scripts/build-dotnet-plugins.ps1`.
 - **Never use real personal or company data in tests.** Always use synthetic names, domains (`example.org`, `example.com`), and temporary directories.

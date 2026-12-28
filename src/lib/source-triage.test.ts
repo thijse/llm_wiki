@@ -1,0 +1,227 @@
+import * as fs from "node:fs/promises"
+import * as os from "node:os"
+import * as path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { parseAliasCatalogFromPurpose, matchAliasCatalogForText } from "./alias-catalog"
+import { listStagingItems, readStagingItem, writeStagingItem } from "./raw-staging-cache"
+import { isSourceExcluded, parseExcludePatterns } from "./source-exclusions"
+import {
+  formatInShortBlock,
+  isBulkOrNoiseSource,
+  loadTriageCache,
+  loadTriageInbox,
+  redactSensitiveText,
+  selectPrecedents,
+  triageSourceCandidates,
+} from "./source-triage"
+import { resolveTriageInboxItem } from "./triage-inbox-service"
+
+const mockGenerateWithModelRole = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/platform-services", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/platform-services")>(
+    "@/lib/platform-services",
+  )
+  return {
+    ...actual,
+    generateWithModelRole: mockGenerateWithModelRole,
+  }
+})
+
+vi.mock("@/commands/fs", () => ({
+  createDirectory: async (dir: string) => {
+    await fs.mkdir(dir, { recursive: true })
+  },
+  fileExists: async (p: string) => {
+    try {
+      await fs.access(p)
+      return true
+    } catch {
+      return false
+    }
+  },
+  listDirectory: async (dir: string) => {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+    return entries.map((e) => ({
+      name: e.name,
+      path: path.join(dir, e.name).replace(/\\/g, "/"),
+      is_dir: e.isDirectory(),
+    }))
+  },
+  readFile: async (p: string) => fs.readFile(p, "utf8"),
+  writeFile: async (p: string, content: string) => {
+    await fs.mkdir(path.dirname(p), { recursive: true })
+    await fs.writeFile(p, content, "utf8")
+  },
+  writeFileAtomic: async (p: string, content: string) => {
+    await fs.mkdir(path.dirname(p), { recursive: true })
+    await fs.writeFile(p, content, "utf8")
+  },
+}))
+
+describe("raw staging cache, triage engine, exclusions, and alias catalog", () => {
+  let projectDir = ""
+
+  beforeEach(async () => {
+    mockGenerateWithModelRole.mockReset()
+    projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-triage-"))
+    await fs.mkdir(path.join(projectDir, ".llm-wiki"), { recursive: true })
+  })
+
+  afterEach(async () => {
+    if (projectDir) {
+      await fs.rm(projectDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })
+
+  it("reads and writes raw staging items without touching raw/sources", async () => {
+    await writeStagingItem(projectDir, "outlook-mail", {
+      id: "conv-1",
+      messageCount: 3,
+      attachmentCount: 1,
+      latestIso: "2026-11-05T10:00:00Z",
+      data: { subject: "Q4 Architecture", messages: ["a", "b", "c"] },
+    })
+
+    const readBack = await readStagingItem(projectDir, "outlook-mail", "conv-1")
+    expect(readBack?.messageCount).toBe(3)
+    expect(readBack?.attachmentCount).toBe(1)
+
+    const listed = await listStagingItems(projectDir, "outlook-mail")
+    expect(listed.length).toBe(1)
+    expect(listed[0].id).toBe("conv-1")
+  })
+
+  it("redacts secrets, phones, and meeting join blocks and filters noise", () => {
+    const raw = [
+      "API key: sk-1234567890abcdef123456",
+      "Call me at +31 40 123 4567",
+      "____________________",
+      "Microsoft Teams Need help?",
+      "Meeting ID: 123 456 789",
+      "Passcode: abcdef",
+    ].join("\n")
+    const redacted = redactSensitiveText(raw)
+    expect(redacted).not.toContain("sk-1234567890abcdef123456")
+    expect(redacted).not.toContain("123 4567")
+    expect(redacted).toContain("[REDACTED_SECRET]")
+    expect(redacted).toContain("[REDACTED_PHONE]")
+    expect(redacted).toContain("[Meeting join details removed]")
+
+    expect(
+      isBulkOrNoiseSource({
+        id: "m1",
+        content: "Newsletter body",
+        headers: { "List-Unsubscribe": "<mailto:u@example.org>" },
+      }).noise,
+    ).toBe(true)
+    expect(isBulkOrNoiseSource({ id: "48:notes", content: "System" }).noise).toBe(true)
+    expect(isBulkOrNoiseSource({ id: "c1", content: "Thanks!" }).noise).toBe(true)
+  })
+
+  it("runs Stage 1 light -> Stage 2 medium -> Stage 3 Triage Inbox -> user lock & precedent learning", async () => {
+    // Stage 1 returns unsure, Stage 2 returns unsure -> lands in Triage Inbox.
+    mockGenerateWithModelRole
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          scope: "unsure",
+          value: "unsure",
+          knowledge: "Possible off-site planning thread.",
+          reason: "Could be work or personal",
+        }),
+        role: "light",
+        provider: "openai",
+        model: "gpt-light",
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          scope: "unsure",
+          value: "unsure",
+          knowledge: "Still ambiguous planning thread.",
+          reason: "Needs human choice",
+        }),
+        role: "medium",
+        provider: "openai",
+        model: "gpt-med",
+      })
+
+    const res1 = await triageSourceCandidates(
+      projectDir,
+      "teams-chats",
+      [
+        {
+          id: "chat-ambig",
+          title: "Friday Meetup",
+          content: "Are we meeting at 5pm?",
+          people: ["Sara Lind"],
+          messageCount: 2,
+          attachmentCount: 0,
+        },
+      ],
+      { useAi: true },
+    )
+    expect(res1[0].action).toBe("inbox")
+    expect((await loadTriageInbox(projectDir)).length).toBe(1)
+
+    // Re-running with same message/attachment count hits cache at zero LLM cost!
+    const resCached = await triageSourceCandidates(
+      projectDir,
+      "teams-chats",
+      [
+        {
+          id: "chat-ambig",
+          title: "Friday Meetup",
+          content: "Are we meeting at 5pm?",
+          people: ["Sara Lind"],
+          messageCount: 2,
+          attachmentCount: 0,
+        },
+      ],
+      { useAi: true },
+    )
+    expect(resCached[0].action).toBe("inbox")
+    expect(mockGenerateWithModelRole).toHaveBeenCalledTimes(2)
+
+    // User resolves in Triage Inbox as work-low -> locks by: "user" and clears inbox.
+    const remaining = await resolveTriageInboxItem(projectDir, "teams-chats", "chat-ambig", "work-low")
+    expect(remaining).toEqual([])
+    const cache = await loadTriageCache(projectDir)
+    expect(cache["teams-chats::chat-ambig"].by).toBe("user")
+    expect(cache["teams-chats::chat-ambig"].value).toBe("low")
+
+    // Precedent selection ranks user verdict high for similar title/participant.
+    const precedents = selectPrecedents(cache, {
+      id: "chat-other",
+      title: "Friday Meetup Next Week",
+      participants: ["Sara Lind"],
+    })
+    expect(precedents.length).toBe(1)
+    expect(precedents[0].by).toBe("user")
+
+    // Format "In short" block.
+    const inShort = formatInShortBlock({
+      knowledge: "Approved Q4 roadmap milestones.",
+      asks: [{ from: "Sara Lind", to: "Jan Jansen", what: "Share test plan", due: "2026-11-12" }],
+      peopleRoles: { "Sara Lind": "Lead Architect" },
+    })
+    expect(inShort).toContain("**In short:** Approved Q4 roadmap milestones.")
+    expect(inShort).toContain("Share test plan (due 2026-11-12)")
+    expect(inShort).toContain("Sara Lind (Lead Architect)")
+  })
+
+  it("matches exclusion patterns and purpose.md alias catalog entries", () => {
+    const patterns = parseExcludePatterns("# comment\nnoreply@\n/^test-skip/\n")
+    expect(patterns).toEqual(["noreply@", "/^test-skip/"])
+    expect(isSourceExcluded(patterns, { id: "1", title: "Alert from noreply@example.org" })).toBe(true)
+    expect(isSourceExcluded(patterns, { id: "test-skip-99", title: "Normal" })).toBe(true)
+    expect(isSourceExcluded(patterns, { id: "2", title: "Architecture Notes" })).toBe(false)
+
+    const catalog = parseAliasCatalogFromPurpose(
+      "- **Project Atlas** (aliases: Atlas, PA; domain: atlas.example.org)\n",
+    )
+    expect(catalog.length).toBe(1)
+    expect(matchAliasCatalogForText(catalog, "Email from lead@atlas.example.org")).toEqual([
+      "Project Atlas",
+    ])
+  })
+})

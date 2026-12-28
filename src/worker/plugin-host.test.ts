@@ -27,6 +27,11 @@ vi.mock("@/commands/fs", () => ({
   createDirectory: async (dir: string) => {
     await fs.mkdir(dir, { recursive: true })
   },
+  fileExists: async (p: string) => fs.access(p).then(() => true, () => false),
+  writeFileAtomic: async (filePath: string, content: string) => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.writeFile(filePath, content, "utf8")
+  },
   listDirectory: async (dir: string) => {
     const walk = async (current: string): Promise<Array<{ name: string; path: string; is_dir: boolean; children?: unknown[] }>> => {
       const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
@@ -321,5 +326,65 @@ describe("plugin manifest, resources, and host execution", () => {
     expect(stoppedRes.state).toBe("stopped")
     expect(assignedJobs.length).toBeGreaterThanOrEqual(4)
     expect(releasedJobs.length).toBeGreaterThanOrEqual(4)
+  }, 30_000)
+
+  it("installs and runs the Python SDK example (meeting-notes-python) through the real host", async () => {
+    // Mirror scripts/build-example-plugins.mjs: the Python SDK is copied next to worker.py.
+    const packageDir = path.join(tempRoot, "meeting-notes-python")
+    await fs.cp(path.join(REPO_ROOT, "examples/plugins/meeting-notes-python"), packageDir, { recursive: true })
+    await fs.cp(path.join(REPO_ROOT, "plugins-python/llm_wiki_plugin_sdk"), path.join(packageDir, "llm_wiki_plugin_sdk"), {
+      recursive: true,
+      filter: (p) => path.basename(p) !== "__pycache__",
+    })
+
+    const notesDir = path.join(tempRoot, "notes")
+    await fs.mkdir(notesDir, { recursive: true })
+    await fs.writeFile(path.join(notesDir, "2026-12-01 Planning.md"), "Attendees: Sara Lind, Jan Jansen\n\nQ1 roadmap agreed.", "utf8")
+    await fs.writeFile(path.join(notesDir, "2026-12-02 Private sync.md"), "Not for the wiki.", "utf8")
+    await fs.mkdir(path.join(projectDir, ".llm-wiki"), { recursive: true })
+    await fs.writeFile(
+      path.join(projectDir, ".llm-wiki/meeting-notes-rules.json"),
+      '// My rules\n{\n  "version": 1,\n  "skipTitleWords": ["private"],\n  "tagRules": [],\n}\n',
+      "utf8",
+    )
+
+    const registry = new PluginRegistry(pluginRoot)
+    const installed = await registry.installFromFolder(packageDir)
+    expect(installed.manifest.id).toBe("meeting-notes-importer")
+    const runner = new PluginRunner(registry, {
+      assignJob: async () => {},
+      releaseJob: async () => {},
+      getCredential: async () => null,
+    })
+
+    await expect(runner.checkHealth("meeting-notes-importer", projectDir)).resolves.toEqual({ healthy: true })
+
+    const unconfigured = await runner.run({ pluginId: "meeting-notes-importer", projectPath: projectDir })
+    expect(unconfigured.state).toBe("done")
+    expect(unconfigured.needsAttention).toMatch(/Meeting Notes Importer/)
+
+    await registry.saveSettings({
+      pluginId: "meeting-notes-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: { noteFolders: [{ path: notesDir, includeSubdirs: false }] },
+    })
+    const preview = await runner.run({
+      pluginId: "meeting-notes-importer",
+      projectPath: projectDir,
+      command: "preview",
+      dryRun: true,
+    })
+    expect(preview.state).toBe("done")
+    expect(preview.summary).toContain("Preview: 1 note(s)")
+    await expect(fs.access(path.join(projectDir, "wiki/lists/meeting-notes.md"))).rejects.toThrow()
+
+    const run = await runner.run({ pluginId: "meeting-notes-importer", projectPath: projectDir })
+    expect(run.state).toBe("done")
+    expect(run.stats?.skipped).toBe(1)
+    const indexPage = await fs.readFile(path.join(projectDir, "wiki/lists/meeting-notes.md"), "utf8")
+    expect(indexPage).toContain("<!-- meeting-notes-importer:index:start -->")
+    expect(indexPage).toContain("- 2026-12-01: Planning")
+    expect(writeAuthorsRecorded.some((w) => w.who?.author === "plugin:meeting-notes-importer")).toBe(true)
   }, 30_000)
 })

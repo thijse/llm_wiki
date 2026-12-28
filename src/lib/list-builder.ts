@@ -1,6 +1,7 @@
 import { createDirectory, listDirectory, readFile, writeFile } from "@/commands/fs"
 import { withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
+import { buildActivityRollups, prioritizeHubsInWikiIndex } from "@/lib/hub-maintenance"
 import { isProtectedFromIngest } from "@/lib/owned-sections"
 import { getFileStem, getRelativePath, normalizePath } from "@/lib/path-utils"
 import { runs } from "@/ports"
@@ -308,6 +309,9 @@ export async function runListBuilder(
         )
       }
     }
+
+    writtenLists += await buildActivityRollups(pp).catch(() => 0)
+    await prioritizeHubsInWikiIndex(pp).catch(() => false)
 
     runs().update(run, { stats: { writtenLists, sourceCount, openItemCount, pageCount: total } })
     runs().finish(run, {

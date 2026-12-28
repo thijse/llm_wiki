@@ -22,6 +22,11 @@ plugins-dotnet/**/bin/
 plugins-dotnet/**/obj/
 examples/plugins/*/bin/
 
+# Python caches, and the SDK copy that build-example-plugins.mjs places next to each Python plugin
+__pycache__/
+*.pyc
+examples/plugins/*/llm_wiki_plugin_sdk/
+
 # Tauri generated files
 src-tauri/gen/
 
@@ -38,7 +43,7 @@ plans/
 AGENTS.md
 
 # Benchmark and test data (local only)
-tests/
+/tests/
 
 # Editor directories and files
 .vscode/*
@@ -62,3 +67,4 @@ pnpm-debug.log*
 .superpowers/
 .claude/
 
+experiments

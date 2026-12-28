@@ -9,6 +9,7 @@ import type { WorkerStatus } from "@/commands/worker"
 export type { ActivityCategoryTag }
 
 export type ActivityId =
+  | "source-folder"
   | "ingest"
   | "scheduled-import"
   | "lint"
@@ -19,6 +20,7 @@ export type ActivityId =
 
 /** In the order the page shows them. */
 export const ACTIVITY_IDS: ActivityId[] = [
+  "source-folder",
   "ingest",
   "scheduled-import",
   "lint",
@@ -36,6 +38,7 @@ export const ACTIVITY_CATEGORY_TAGS: readonly ActivityCategoryTag[] = [
 ]
 
 export const BUILTIN_ACTIVITY_TAGS: Record<ActivityId, ActivityCategoryTag[]> = {
+  "source-folder": ["connector", "maintenance"],
   ingest: ["content-generation"],
   "scheduled-import": ["connector"],
   lint: ["maintenance"],

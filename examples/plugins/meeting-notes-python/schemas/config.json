@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "noteFolders": {
+      "type": "array",
+      "format": "folder-list",
+      "title": "Meeting notes folders",
+      "description": "Folders on your computer that hold meeting notes as text or Markdown files.",
+      "help": "Add one or more folders with meeting notes. Check 'Also include repos in subdirs' to read notes in nested folders too; leave it unchecked to read only the files directly in that folder. If the list is empty (the default), the plugin cannot import anything and asks you to add a folder first. Imported notes are saved inside your wiki at raw/sources/meeting-notes/.",
+      "default": []
+    },
+    "extensions": {
+      "type": "string",
+      "title": "File types",
+      "description": "Comma-separated file endings to import, such as .md, .txt.",
+      "help": "Only files ending in one of these are imported. The default is .md and .txt. Other files in the folders, such as images or spreadsheets, are ignored.",
+      "default": ".md, .txt"
+    }
+  }
+}
