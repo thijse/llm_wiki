@@ -572,6 +572,19 @@ fn tray_available<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
         .unwrap_or(false)
 }
 
+fn start_minimized_from_settings(store_path: &std::path::Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(store_path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    json.get("generalConfig")
+        .and_then(|cfg| cfg.get("startMinimized"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 /// The single command registry: used by `run()` and by the IPC tests, so a
 /// command missing here is missing in both.
 macro_rules! app_invoke_handler {
@@ -755,6 +768,23 @@ pub fn run() {
                     eprintln!("[tray] failed to update tray availability state: {err}");
                 }
             }
+            let start_minimized = app
+                .path()
+                .app_data_dir()
+                .map(|dir| start_minimized_from_settings(&dir.join("app-state.json")))
+                .unwrap_or(false);
+            if start_minimized {
+                if let Some(window) = app.get_webview_window("main") {
+                    let res = if tray_available {
+                        window.hide()
+                    } else {
+                        window.minimize()
+                    };
+                    if let Err(err) = res {
+                        eprintln!("[window] failed to start minimized: {err}");
+                    }
+                }
+            }
             Ok(())
         })
         .invoke_handler(app_invoke_handler!())
@@ -852,3 +882,34 @@ fn apply_linux_webkit_compat_env() {
 
 #[cfg(not(target_os = "linux"))]
 fn apply_linux_webkit_compat_env() {}
+
+#[cfg(test)]
+mod tests {
+    use super::start_minimized_from_settings;
+
+    #[test]
+    fn start_minimized_defaults_false_and_reads_general_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "llm_wiki_start_min_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app-state.json");
+        assert!(!start_minimized_from_settings(&path));
+
+        std::fs::write(&path, r#"{"generalConfig":{"startMinimized":true}}"#).unwrap();
+        assert!(start_minimized_from_settings(&path));
+
+        std::fs::write(&path, r#"{"generalConfig":{"startMinimized":false}}"#).unwrap();
+        assert!(!start_minimized_from_settings(&path));
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(!start_minimized_from_settings(&path));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

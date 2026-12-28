@@ -195,6 +195,7 @@ function initialDraft(
     apiMcpEnabled: apiConfig.mcpEnabled,
     apiToken: apiConfig.token,
     autostart: generalConfig.autostart,
+    startMinimized: generalConfig.startMinimized,
     closeBehavior: generalConfig.closeBehavior,
     commentMarkerRules: generalConfig.commentMarkerRules,
     uiLanguage,
@@ -481,6 +482,7 @@ export function SettingsView() {
     }
     const newGeneralConfig = {
       autostart: draft.autostart,
+      startMinimized: draft.startMinimized,
       closeBehavior: draft.closeBehavior,
       commentMarkerRules: normalizeCommentMarkerRules(draft.commentMarkerRules),
     }

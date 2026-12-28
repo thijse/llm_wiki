@@ -5,9 +5,11 @@ describe("project-store general config normalization", () => {
   it("keeps valid comment-marker rules and defaults older configs to none", () => {
     expect(normalizeGeneralConfig({ autostart: true, closeBehavior: "exit" })).toEqual({
       autostart: true,
+      startMinimized: false,
       closeBehavior: "exit",
       commentMarkerRules: [],
     })
+    expect(normalizeGeneralConfig({ startMinimized: true }).startMinimized).toBe(true)
     expect(normalizeGeneralConfig({
       commentMarkerRules: [
         { name: "source-list-linker:sources", mode: "hide-content" },

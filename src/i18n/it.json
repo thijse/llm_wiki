@@ -560,6 +560,8 @@
         "description": "Comportamento all'avvio e gestione della finestra dell'app desktop.",
         "autostart": "Avvia all'accensione del sistema",
         "autostartHint": "Avvia LLM Wiki automaticamente dopo l'accesso a questo computer.",
+        "startMinimized": "Avvia ridotto a icona",
+        "startMinimizedHint": "Avvia LLM Wiki in background (nascosto nell'area di notifica se disponibile, oppure ridotto a icona nella barra delle applicazioni) invece di aprire la finestra principale.",
         "closeBehavior": "Alla chiusura della finestra",
         "closeBehaviorHint": "Questa impostazione vale quando clicchi il pulsante di chiusura nella barra del titolo. Dal menu nell'area di notifica puoi comunque uscire dall'app.",
         "closeAsk": "Chiedi ogni volta",
