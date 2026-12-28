@@ -119,6 +119,10 @@ export function runWorker(io: WorkerIo): RpcPeer {
         chainDepth: 0,
         at: now,
       })
+      // Ingest may have created index.md or overview.md; plugins' registered entries belong there too.
+      automation.refreshIndexEntries(payload.projectPath).catch((err: unknown) => {
+        io.log("warn", `Could not update the index entries of plugins: ${err instanceof Error ? err.message : String(err)}`)
+      })
       return
     }
     if (topic === "review.resolved" && isRecord(payload) && typeof payload.projectPath === "string") {

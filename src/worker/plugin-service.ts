@@ -1,3 +1,5 @@
+import { refreshIndexEntries } from "@/lib/index-entries-service"
+import { settings } from "@/ports"
 import { setSchemaAddendaProvider } from "@/lib/schema-addenda"
 import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 import { isRecord, stringParam } from "@/rpc/params"
@@ -15,7 +17,7 @@ export interface PluginServiceOptions {
 export function registerPluginService(
   peer: RpcPeer,
   options: PluginServiceOptions = {},
-): ReturnType<typeof createWorkerAutomation> {
+): ReturnType<typeof createWorkerAutomation> & { refreshIndexEntries(projectPath: string): Promise<void> } {
   let registryPromise: Promise<PluginRegistry> | null = null
   let runnerInstance: PluginRunner | null = null
 
@@ -78,6 +80,13 @@ export function registerPluginService(
   const automation = createWorkerAutomation({ getRegistry, getRunner })
   registerAutomationService(peer, automation)
 
+  /** Rewrites the plugins' index entries, leaving out plugins that are no longer installed. */
+  const refreshEntries = async (projectPath: string): Promise<void> => {
+    const reg = await getRegistry()
+    const installed = new Set(reg.list().map((p) => `plugin:${p.manifest.id}`))
+    await refreshIndexEntries(projectPath, { isOwnerActive: (owner) => installed.has(owner) })
+  }
+
   const notifyChanged = async (list: InstalledPluginSummary[]) => {
     const reg = await getRegistry()
     const triggers = await reg.getAutomationTriggers()
@@ -125,6 +134,17 @@ export function registerPluginService(
     await reg.uninstall(pluginId)
     automation.engine.unregisterSubscriber(`plugin:${pluginId}`)
     await notifyChanged(reg.list())
+    let projectPath: string | undefined
+    try {
+      projectPath = settings().project?.path
+    } catch {
+      projectPath = undefined // no settings yet: no project is open
+    }
+    if (projectPath) {
+      await refreshEntries(projectPath).catch((err: unknown) => {
+        console.warn("[plugins] could not remove the index entries of the uninstalled plugin:", err)
+      })
+    }
     return { ok: true }
   })
 
@@ -225,5 +245,5 @@ export function registerPluginService(
     })
   })
 
-  return automation
+  return Object.assign(automation, { refreshIndexEntries: refreshEntries })
 }

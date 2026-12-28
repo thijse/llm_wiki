@@ -166,6 +166,15 @@ async function buildOverviews(ctx: PluginRunContext): Promise<PluginCommandOutpu
     const inputs = Object.fromEntries(matched.map((p) => [p.path, p.version]))
     const ruleKey = overviewRuleKey(def)
     const existing = await ctx.wiki.read(rel).catch(() => null)
+    if (existing && parseFrontmatter(existing.content).frontmatter?.overview_id !== def.id) {
+      ctx.log(
+        `${rel} already exists and was not made for the overview "${def.id}". It was left alone; choose another id, or add "overview_id: ${def.id}" to its frontmatter to let this plugin maintain it.`,
+        { level: "warn", refs: [{ kind: "page", path: rel }] },
+      )
+      nextStates[def.id] = { ruleKey, inputs, status: "failed", error: "The page belongs to someone else" }
+      failed += 1
+      continue
+    }
     const entry: PluginIndexEntry = {
       path: rel,
       title: def.title,
@@ -203,8 +212,14 @@ async function buildOverviews(ctx: PluginRunContext): Promise<PluginCommandOutpu
         content = upsertOwnedSection(content, PLUGIN_ID, "summary", `## Summary\n\n${text}`, newPageHeader(def, highestDataClass(matched)))
       } catch (err) {
         if (ctx.signal.aborted) return
-        summaryError = err instanceof Error ? err.message : String(err)
-        ctx.log(`The summary for "${def.title}" could not be written: ${summaryError}`, { level: "warn" })
+        const message = err instanceof Error ? err.message : String(err)
+        if (/not allowed by project data policy/i.test(message)) {
+          // Retrying cannot help until the user changes the data policy; the table is still written.
+          ctx.log(`No summary for "${def.title}": its pages may not be sent to the configured model (${message}).`, { level: "warn" })
+        } else {
+          summaryError = message
+          ctx.log(`The summary for "${def.title}" could not be written: ${summaryError}`, { level: "warn" })
+        }
       }
     }
     const tableBody = [

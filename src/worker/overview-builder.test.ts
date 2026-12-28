@@ -242,6 +242,29 @@ describe("overview builder plugin", () => {
     expect(await readPage("wiki/overviews/projects.md")).toContain("[[projects/alpha]]")
   })
 
+  it("leaves a page alone that the user made at the overview's path", async () => {
+    await writePage("wiki/overviews/projects.md", "# My projects\n\nHand written.\n")
+    const res = await run()
+    expect(res.stats?.failed).toBe(1)
+    expect(await readPage("wiki/overviews/projects.md")).toBe("# My projects\n\nHand written.\n")
+    expect(await readPage("wiki/index.md")).not.toContain("overviews/projects")
+  })
+
+  it("writes the table without a summary when the data policy forbids sending the pages, and does not retry", async () => {
+    mockStreamChat.mockImplementation(async () => {
+      throw new Error('Refused to send "restricted" data to model provider "openai" (not allowed by project data policy)')
+    })
+    const res = await run()
+    expect(res.stats?.failed).toBe(0)
+    expect(res.stats?.refreshed).toBe(1)
+    const page = await readPage("wiki/overviews/projects.md")
+    expect(page).toContain("[[projects/alpha]]")
+    expect(page).not.toContain("## Summary")
+    const calls = mockStreamChat.mock.calls.length
+    await run()
+    expect(mockStreamChat.mock.calls.length).toBe(calls)
+  })
+
   it("only proposes changes in propose mode, and does not propose the same page twice", async () => {
     await registry.saveSettings({ pluginId: "overview-builder", scope: "project", projectPath: projectDir, values: { publication: "propose" } })
     await run()
