@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="#what-is-this">What is this?</a> •
+  <a href="#plugins-bring-in-your-own-sources">Plugins</a> •
   <a href="#what-we-changed--added">Features</a> •
   <a href="#tech-stack">Tech Stack</a> •
   <a href="#installation">Installation</a> •
@@ -28,11 +29,53 @@
   <img src="assets/overview.jpg" width="100%" alt="Overview">
 </p>
 
+## Plugins: bring in your own sources
+
+LLM Wiki builds its pages from the sources you give it. But much of what you know is not in neat documents. It is spread over email, chat messages, meeting notes, task trackers, and folders on your computer. Plugins are small programs that bring that material into your wiki, or keep the wiki tidy, without you copying anything by hand.
+
+There are two main kinds of plugins:
+
+- **Connectors** read from another place, such as Outlook, Microsoft Teams, Azure DevOps, a folder of documents, or a Git code repository. They turn what they find into source files in your wiki. LLM Wiki then reads those files and writes wiki pages from them, the same way it does for a PDF you import yourself.
+- **Librarians** look after the pages that are already there. For example, one builds a page that lists every tag, and another suggests links between pages that talk about the same thing.
+
+You turn plugins on and set them up under **Settings → Activity**. Each setting has a short hover explanation that says what it does and what happens if you leave it alone. A plugin can run when you press a button, on a timer (for example every hour), at a set time of day, or right after something else happens, such as new sources being processed. The **Activity** page shows what each plugin did and whether it needs your attention, for example because a folder is not chosen yet.
+
+Plugins are kept on a short leash. A plugin lists in advance what it is allowed to do, such as reading pages or adding sources. It never writes to your wiki folder directly. Every change goes through the app, which keeps a record of who changed what, will not overwrite a page that you changed in the meantime, and leaves alone any page marked as off limits. Passwords and keys that a plugin needs are kept in your computer's password store, not in plain text files.
+
+These plugins come with the app:
+
+| Plugin | What it does |
+|---|---|
+| Outlook Mail, Meetings and People | Reads email threads, calendar meetings, and colleague profiles with photos from the Classic Outlook app on Windows |
+| Teams Chats and Teams People | Reads chats, channels, meeting chats, and colleague profiles from Microsoft Teams, or from an exported folder |
+| Azure DevOps | Reads features, stories, and tasks, and keeps a list of open work |
+| Documents | Imports documents from folders and groups different versions of the same file |
+| Folder importer, Git repositories, AI chat exports | Import plain files, summaries of recent code changes, and saved conversations with AI chat tools |
+| Meeting notes (Python) | Imports meeting notes from folders and keeps a meeting list page. It doubles as an example of a plugin written in Python |
+| Tag index, Semantic linker, Reading stats | Librarians that build a tag list, suggest related pages, and count words and reading time |
+
+### Write your own plugin
+
+You can write a plugin in TypeScript, C#, or Python. Each language has a small library (an SDK) that handles the talking to the app for you, so your code only has to say what to read and what to write. The three libraries use the same names. Reading a page is `ctx.wiki.read(path)` in TypeScript and Python, and `context.Wiki.ReadAsync(path)` in C#. A test checks that the three libraries stay in step, so a guide written for one language also helps in the others.
+
+Start with the [plugin guide](docs/plugins/README.md). It walks you through:
+
+- [the `plugin.json` file](docs/plugins/manifest-and-hooks.md), which names your plugin, lists what it may do, and sets when it runs
+- [the SDKs for TypeScript, C#, and Python](docs/plugins/sdks-and-libraries.md), with a small example in each language
+- [everything a plugin can ask the app to do](docs/plugins/host-apis.md)
+- [settings screens and hover explanations](docs/plugins/settings-ui-and-tags.md)
+- [rules that keep plugins safe and reliable](docs/plugins/architecture-and-robustness.md), such as how to stop cleanly when the user presses Stop
+
+The working plugins in [examples/plugins](examples/plugins/README.md) are a good place to copy from. If you can read and write lines of text in a language, you can also write a plugin without any SDK. [reading-stats-python](examples/plugins/reading-stats-python/worker.py) shows how.
+
 ## Features
 
 - **Two-Step Chain-of-Thought Ingest** — LLM analyzes first, then generates wiki pages with source traceability and incremental cache
 - **Multimodal Image Ingestion** — extract embedded images from PDFs, generate factual captions with a vision LLM, surface them in image-aware search results with lightbox preview and jump-to-source
 - **Multi-format Document Parsing** — ingest PDF, Office documents, EPUB/MOBI, Org mode, images, media, web clips, and batches of URLs, with built-in, cloud, or local MinerU PDF processing
+- **Plugins and connectors**: bring in mail, chats, meetings, tasks, documents, and code from other tools with plugins written in TypeScript, C#, or Python. See [Plugins](#plugins-bring-in-your-own-sources)
+- **Model roles**: give fast, medium, deep, and image tasks each their own model and thinking level, then choose which role Chat, Ingest, and each plugin use
+- **Triage of incoming sources**: hide passwords and similar secrets, drop newsletters and noise, and ask you about the items the app is unsure of on a Triage tab
 - **Flexible Model Configuration** — configure models per project, route Chat and Ingest independently, and manage custom providers, headers, and streaming output
 - **Source-grounded Retrieval** — use Read Sources Only mode to answer exclusively from original imported material
 - **Project Management & Migration** — export and import complete project archives across devices, and rebuild the Wiki index from existing pages
@@ -48,10 +91,10 @@
 - **Agent Skills** — scan and enable local `SKILL.md` folders, select skills with `/skill`, and let the Agent read skill instructions on demand
 - **Generated Outputs Preview** — Agent-created Markdown, HTML, images, and other workspace files appear as outputs with preview and quick folder access
 - **Mermaid Diagram Rendering** — render Mermaid code blocks directly in chat and preview, with compact syntax-error cards instead of raw parser output
-- **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries
+- **Async Review System** — LLM flags items for human judgment, predefined actions, pre-generated search queries, plus People and Triage tabs for name matches and uncertain sources
 - **Chrome Web Clipper** — one-click web page capture with auto-ingest into knowledge base
 - **Background worker and write gate**: Node.js background process for ingest, folder watching, librarians, and plugins, with atomic page version checks, owned sections, and per-page change history
-- **Built-in librarians and plugin host**: deterministic list builders, dated source linkers, people-name resolution, and external plugins in TypeScript, Python, or C# with OS credential storage and sandboxed HTML panels
+- **Built-in librarians and plugin host**: list builders, dated source links, people-name matching, weekly and monthly activity lists, and plugins in TypeScript, Python, or C# with secrets kept in the OS password store and optional custom settings screens
 - **Local HTTP API + MCP Server + AI Agent Skill** — built-in `127.0.0.1:19828` JSON API and bundled MCP server for hybrid search, file read, graph traversal, source rescan, and ingest queue control; ready-made [agent skill](https://github.com/nashsu/llm_wiki_skill) installs into Claude Code / Codex with one command (`npx skills add …`)
 
 ## What is this?
@@ -381,11 +424,53 @@ The original is platform-agnostic (abstract pattern). We handle concrete cross-p
 
 ### 20. Background worker, librarians, and plugins
 
-Long-running work runs in a dedicated Node.js background worker supervised by the Rust backend, keeping the app window responsive even while hundreds of sources are being processed:
+Long-running work runs in a separate background program (a Node.js worker) that the app starts and watches over. That keeps the app window quick to respond, even while hundreds of sources are being processed.
 
-- Every automated page edit passes through a write gate that checks file versions, records who wrote each change in `.llm-wiki/changes/`, and protects owned sections (`<!-- owner:section:start -->` to `<!-- owner:section:end -->`). Pages with `<!-- llm-wiki:no-agents -->` or `protected_from` in frontmatter are left alone, and manual edits inside an owned section are preserved automatically.
-- Built-in librarians keep structured lists accurate without sending full pages back through a language model. The list builder writes `wiki/lists/sources-inventory.md`, `wiki/lists/open-items.md`, and `wiki/lists/pages-by-type.md`. The source-list linker adds dated source backlinks to topic and person pages. The people-name resolver links unambiguous names, initials, and email addresses by rules, uses a small cached model call when multiple people share a name, and queues uncertain cases for review.
-- External plugins can import sources from outside tools or maintain wiki pages in TypeScript, Python, or C#. Plugins declare their permissions, settings schema, editable prompts, timer or event triggers, and optional sandboxed HTML panels in `plugin.json`. Secret fields are stored in the operating system credential store rather than in plain text files. See [examples/plugins/README.md](examples/plugins/README.md) for SDK details and working examples.
+- Every automatic page change passes through a write gate. It checks that the page did not change in the meantime, records who wrote each change in `.llm-wiki/changes/`, and protects owned sections (`<!-- owner:section:start -->` to `<!-- owner:section:end -->`). Pages with `<!-- llm-wiki:no-agents -->` or `protected_from` in their frontmatter are left alone, and your own edits inside an owned section are kept.
+- Built-in librarians keep lists correct without sending whole pages through a language model. The list builder writes `wiki/lists/sources-inventory.md`, `wiki/lists/open-items.md`, `wiki/lists/pages-by-type.md`, and weekly and monthly activity lists. The source-list linker adds dated links back to the sources on topic and person pages. The people-name resolver links names, initials, and email addresses to person pages. When several people share a name, it looks at who usually works with whom and on what, asks a small model only when that is not enough, and puts the cases it is still unsure about on the **People** tab of the Review page. Your answers there are saved in `.llm-wiki/people-rules.json` and used from then on.
+- After pages change, the app also updates the search index for them, lists the most linked pages first in `wiki/index.md`, and checks changed overview pages for problems.
+- Plugins bring in sources from other tools or look after wiki pages. See [Plugins](#plugins-bring-in-your-own-sources) above and the [plugin guide](docs/plugins/README.md).
+
+### 21. Activities and when they run
+
+Everything that runs on its own, such as processing sources, the librarians, and each plugin, is an activity. The **Activity** page shows each one as a card with its last result, and small labels (connector, content, librarian, maintenance) let you filter the list.
+
+Under **Settings → Activity** each activity has its own page with its settings and its triggers. A trigger can be a timer (every few seconds up to every few weeks), a calendar time (for example every Monday at 9:00, catching up on a run that was missed while the computer was off), a number of new sources or changed pages, the app starting, or another activity finishing. You can turn any activity off for all projects or for one project only.
+
+Some activities use rule files, such as the people rules or the lint settings. You can edit them inside the app. These files may contain `//` comments that explain each setting, and the app keeps your comments when it updates a file.
+
+### 22. Model roles
+
+Not every task needs the same model. Sorting a hundred emails needs a fast, cheap model, while reviewing a long overview page is worth a slower, smarter one. Under **Settings → LLM Models → Model roles** you set up four roles:
+
+| Role | Meant for |
+|---|---|
+| Light | Fast sorting and short summaries |
+| Medium | A second look at items the light model is unsure about |
+| Heavy | Deep analysis, such as reviewing overview pages |
+| Vision | Describing images and screenshots |
+
+For each role you pick a saved provider, an optional model, and a thinking level (how long the model may reason before it answers). Chat and Ingest each use a role, and a project can choose its own. Plugins ask for a role by name, so they keep working when you switch to a different provider. When a company network gateway blocks a request because it contains HTML, the app tries once more with the HTML removed.
+
+### 23. Sorting incoming sources (triage)
+
+Connectors can bring in a lot of material, and much of it does not belong in a wiki. Before a connector saves an item, a shared triage step looks at it:
+
+1. It hides things that look like passwords, keys, or account numbers.
+2. It drops newsletters, automatic notices, and other bulk mail by rules, without asking a model.
+3. It checks whether you already decided about a similar item. Your own decisions always count most.
+4. It asks the light model, and then the medium model for items that are still unclear.
+5. Whatever is still unclear goes to the **Triage** tab on the Review page. There you decide whether it is work, personal, or something to leave out. The app remembers your choice for next time.
+
+It also caches what it already decided, so unchanged items are not sent to a model again. Attachments get the same care: HR and salary files are skipped, spreadsheet exports are tidied, and images are described by the vision model, except small decorations such as logos.
+
+You can keep things out of your wiki on purpose. Under **Settings → Activity → Processing sources** you can edit two files. The exclude list (`.llm-wiki/exclude.txt`) skips senders, titles, or paths you never want imported. The data policy (`.llm-wiki/data-policy.json`) decides which AI providers may see sources marked as restricted. By default, only a model running on your own computer may.
+
+### 24. Other recent additions
+
+- **Start minimized**: under **Settings → General**, the app can start hidden in the system tray.
+- **Failed saves show up**: if saving the review list, a chat, or a setting fails, the Activity panel says so instead of losing the change without a word.
+- **Code quality checks**: the repository has quick, standard, and full check levels with tests, linters, and checks for error handlers that hide errors. See [scripts/quality/README.md](scripts/quality/README.md).
 
 ## Tech Stack
 
@@ -424,6 +509,7 @@ git clone https://github.com/nashsu/llm_wiki.git
 cd llm_wiki
 npm install
 npm --prefix mcp-server ci && npm run mcp:build   # mcp-server/dist is bundled as a Tauri resource
+npm run build:plugins  # builds the bundled plugins (the C# ones need the .NET 10 SDK on Windows)
 npm run tauri dev      # Development
 npm run tauri build    # Production build
 ```
@@ -441,12 +527,13 @@ npm run tauri build    # Production build
 1. Launch the app → Create a new project (choose a template)
 2. Go to **Settings** → Configure your LLM provider (API key + model)
 3. Optional: configure **Web Search** providers and source folder auto-watch in Settings
-4. Go to **Sources** → Import documents (PDF, DOCX, MD, etc.)
-5. Watch the **Activity Panel** — LLM automatically builds wiki pages
-6. Use **Chat** to query your knowledge base
-7. Browse the **Knowledge Graph** to see connections
-8. Check **Review** for items needing your attention
-9. Run **Lint** periodically to maintain wiki health
+4. Optional: turn on plugins under **Settings → Activity** to bring in mail, chats, or folders from other tools
+5. Go to **Sources** → Import documents (PDF, DOCX, MD, etc.)
+6. Watch the **Activity Panel** — LLM automatically builds wiki pages
+7. Use **Chat** to query your knowledge base
+8. Browse the **Knowledge Graph** to see connections
+9. Check **Review** for items needing your attention, including the People and Triage tabs
+10. Run **Lint** periodically to maintain wiki health
 
 ## Local HTTP API + MCP Server + AI Agent Skill
 
