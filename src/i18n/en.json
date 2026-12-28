@@ -757,7 +757,7 @@
           "activeDefault": "Use active model",
           "hint": "Choose a role for interactive chat and document ingest. Each role uses the provider, model, and thinking level set below.",
           "rolesTitle": "Model roles",
-          "rolesHint": "Set the provider, model, and thinking level for each role. Plugins such as Semantic Linker select one of these roles.",
+          "rolesHint": "Set the provider, model, and thinking level for each role. Plugins such as Semantic Linker select one of these roles. A thinking level set here wins over the provider's own setting for Chat and Ingest; auto keeps the provider's setting.",
           "roleDefault": "Use active model",
           "roleModelPlaceholder": "Provider default model",
           "roleThinking": "Thinking",
@@ -860,7 +860,7 @@
 
           "hint": "Controls reasoning for chat. Document ingest uses the separate setting below.",
           "ingestTitle": "Reasoning during ingest",
-          "ingestHint": "Off is usually right: ingest asks for structured output and thinking costs time without helping. Raise it only if the model refuses to run with reasoning disabled."
+          "ingestHint": "Off is usually right: ingest asks for structured output and thinking costs time without helping. Raise it only if the model refuses to run with reasoning disabled. If the Ingest role has its own thinking level (not auto), that one is used instead."
         },
         "contextSizeM": "{{value}}M characters",
         "contextSizeK": "{{value}}K characters",
@@ -1072,7 +1072,24 @@
       },
       "sourceProcessing": {
         "title": "Processing sources",
-        "description": "Settings for every queued source, whatever added it: the Sources folder, the Watched folder, a connector, or an import you started yourself."
+        "description": "Settings for every queued source, whatever added it: the Sources folder, the Watched folder, a connector, or an import you started yourself.",
+        "ai": {
+          "title": "AI model and instructions",
+          "description": "An AI model reads each source in two steps: first it notes the main people, ideas and findings, then it writes or updates wiki pages. It follows the rules in schema.md and the goal in purpose.md, both shown below. Images get a short description from the Vision role, and new pages are added to search with the embedding model.",
+          "role": "Model role",
+          "roleFromGlobal": "set in Settings, LLM Models",
+          "roleFromProject": "set for this project",
+          "model": "Model",
+          "noModel": "provider default",
+          "thinking": "Thinking level",
+          "openModels": "Change model or thinking level",
+          "schemaTitle": "Wiki schema",
+          "schemaDescription": "The rules for page types, folders and page headers. The AI must follow them when it writes pages.",
+          "schemaHover": "schema.md in the project folder. The table under \"Page Types\" also decides which folder each page type goes to. Changes apply to the next sources that are processed.",
+          "purposeTitle": "Wiki purpose",
+          "purposeDescription": "What this wiki is for and what matters in it. The AI uses it to decide what to write down.",
+          "purposeHover": "purpose.md in the project folder. Changes apply to the next sources that are processed."
+        }
       },
       "scheduledImport": {
         "title": "Watched folder",

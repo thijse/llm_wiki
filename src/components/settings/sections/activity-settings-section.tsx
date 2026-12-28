@@ -68,6 +68,7 @@ import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
 import { ScheduledImportSection } from "./scheduled-import-section"
 import { SourceProcessingSection, SourceWatchSection } from "./source-watch-section"
+import { IngestAiSection } from "./ingest-ai-section"
 
 export type ActivitySettingsSubsection = ActivityId | `plugin:${string}` | "manage-plugins"
 
@@ -863,12 +864,14 @@ export function ActivitySettingsSection({
   projectReady,
   subsection,
   onSubsectionChange,
+  onOpenModelSettings,
 }: {
   draft: SettingsDraft
   setDraft: DraftSetter
   projectReady: boolean
   subsection: ActivitySettingsSubsection
   onSubsectionChange: (next: ActivitySettingsSubsection) => void
+  onOpenModelSettings?: () => void
 }) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -1165,6 +1168,7 @@ export function ActivitySettingsSection({
           {subsection === "ingest" && (
             <div className="space-y-4">
               <SourceProcessingSection draft={draft} setDraft={setDraft} projectReady={projectReady} />
+              <IngestAiSection onOpenModelSettings={onOpenModelSettings} />
               {project?.path && (
                 <div className="space-y-3">
                   <CommentedJsonFileEditor

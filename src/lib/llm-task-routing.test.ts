@@ -86,6 +86,34 @@ describe("resolveTaskLlmConfig", () => {
   })
 })
 
+describe("thinking level set on a role", () => {
+  const routing = (mode: "auto" | "off" | "low" | "high") => ({
+    chatPresetId: null,
+    ingestPresetId: null,
+    chatRole: "heavy" as const,
+    ingestRole: "light" as const,
+    roleProfiles: { light: { presetId: null, reasoning: { mode } }, heavy: { presetId: null, reasoning: { mode } } },
+  })
+  const withProvider = { ...fallback, reasoning: { mode: "medium" as const }, ingestReasoning: { mode: "off" as const } }
+
+  it("is used by ingest when the ingest role has one", () => {
+    const resolved = resolveTaskLlmConfig("ingest", withProvider, {}, routing("high"))
+    expect(resolved.ingestReasoning).toEqual({ mode: "high" })
+    expect(resolved.reasoning).toEqual({ mode: "medium" })
+  })
+
+  it("is used by chat when the chat role has one", () => {
+    const resolved = resolveTaskLlmConfig("chat", withProvider, {}, routing("low"))
+    expect(resolved.reasoning).toEqual({ mode: "low" })
+    expect(resolved.ingestReasoning).toEqual({ mode: "off" })
+  })
+
+  it("keeps the provider's setting when the role says auto", () => {
+    expect(resolveTaskLlmConfig("ingest", withProvider, {}, routing("auto")).ingestReasoning).toEqual({ mode: "off" })
+    expect(resolveTaskLlmConfig("chat", withProvider, {}, routing("auto")).reasoning).toEqual({ mode: "medium" })
+  })
+})
+
 describe("resolveProjectLlmConfig", () => {
   it("does not duplicate API keys or custom headers into project profiles", () => {
     const profile = projectLlmProfile({

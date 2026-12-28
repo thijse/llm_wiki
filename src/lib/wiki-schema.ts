@@ -1,5 +1,5 @@
-import { readFile } from "@/commands/fs"
 import { parseFrontmatter } from "@/lib/frontmatter"
+import { readProjectInstructionFile } from "@/lib/project-instructions"
 
 export interface WikiSchemaRouting {
   typeDirs: Record<string, string>
@@ -17,12 +17,7 @@ export interface WikiSchemaRouteCorrection {
 export async function loadProjectWikiSchemaRouting(
   projectPath: string,
 ): Promise<WikiSchemaRouting | null> {
-  let raw = ""
-  try {
-    raw = await readFile(`${projectPath.replace(/\/+$/, "")}/schema.md`)
-  } catch {
-    return null
-  }
+  const raw = await readProjectInstructionFile(projectPath, "schema.md")
   if (!raw.trim()) return null
 
   const routing = parseWikiSchemaRouting(raw)

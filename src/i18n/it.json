@@ -757,7 +757,7 @@
           "activeDefault": "Usa il modello attivo",
           "hint": "Scegli un ruolo per la chat interattiva e l'elaborazione dei documenti. Ogni ruolo usa provider, modello e livello di ragionamento configurati qui sotto.",
           "rolesTitle": "Ruoli del modello",
-          "rolesHint": "Imposta provider, modello e livello di ragionamento per ogni ruolo. Plugin come Semantic Linker scelgono uno di questi ruoli.",
+          "rolesHint": "Imposta provider, modello e livello di ragionamento per ogni ruolo. Plugin come Semantic Linker scelgono uno di questi ruoli. Un livello di ragionamento impostato qui prevale su quello del provider per Chat ed elaborazione; auto mantiene quello del provider.",
           "roleDefault": "Usa il modello attivo",
           "roleModelPlaceholder": "Modello predefinito del provider",
           "roleThinking": "Ragionamento",
@@ -860,7 +860,7 @@
 
           "hint": "Controlla il ragionamento per la chat. L'elaborazione dei documenti usa l'impostazione separata qui sotto.",
           "ingestTitle": "Ragionamento durante l'ingest",
-          "ingestHint": "Di norma va tenuto spento: l'ingest chiede output strutturato e il ragionamento costa tempo senza migliorarlo. Alzalo solo se il modello si rifiuta di funzionare con il ragionamento disattivato."
+          "ingestHint": "Di norma va tenuto spento: l'ingest chiede output strutturato e il ragionamento costa tempo senza migliorarlo. Alzalo solo se il modello si rifiuta di funzionare con il ragionamento disattivato. Se il ruolo di elaborazione ha un proprio livello (non auto), viene usato quello."
         },
         "contextSizeM": "{{value}}M caratteri",
         "contextSizeK": "{{value}}K caratteri",
@@ -1072,7 +1072,24 @@
       },
       "sourceProcessing": {
         "title": "Elaborazione delle fonti",
-        "description": "Impostazioni per ogni fonte in coda, da qualunque parte arrivi: la cartella delle fonti, la cartella monitorata, un connettore o un'importazione avviata da te."
+        "description": "Impostazioni per ogni fonte in coda, da qualunque parte arrivi: la cartella delle fonti, la cartella monitorata, un connettore o un'importazione avviata da te.",
+        "ai": {
+          "title": "Modello di IA e istruzioni",
+          "description": "Un modello di IA legge ogni fonte in due passi: prima annota le persone, le idee e i risultati principali, poi scrive o aggiorna le pagine wiki. Segue le regole di schema.md e lo scopo di purpose.md, entrambi qui sotto. Le immagini ricevono una breve descrizione dal ruolo Vision e le nuove pagine vengono aggiunte alla ricerca con il modello di embedding.",
+          "role": "Ruolo del modello",
+          "roleFromGlobal": "impostato in Impostazioni, Modelli LLM",
+          "roleFromProject": "impostato per questo progetto",
+          "model": "Modello",
+          "noModel": "predefinito del provider",
+          "thinking": "Livello di ragionamento",
+          "openModels": "Cambia modello o livello di ragionamento",
+          "schemaTitle": "Schema della wiki",
+          "schemaDescription": "Le regole per tipi di pagina, cartelle e intestazioni. L'IA deve seguirle quando scrive le pagine.",
+          "schemaHover": "schema.md nella cartella del progetto. La tabella sotto \"Page Types\" decide anche in quale cartella va ogni tipo di pagina. Le modifiche valgono per le prossime fonti elaborate.",
+          "purposeTitle": "Scopo della wiki",
+          "purposeDescription": "A cosa serve questa wiki e cosa conta. L'IA lo usa per decidere cosa scrivere.",
+          "purposeHover": "purpose.md nella cartella del progetto. Le modifiche valgono per le prossime fonti elaborate."
+        }
       },
       "scheduledImport": {
         "title": "Cartella monitorata",

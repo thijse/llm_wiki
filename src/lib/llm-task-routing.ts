@@ -5,6 +5,7 @@ import type {
   ProjectLlmOverride,
   CustomLlmPreset,
   ProviderConfigs,
+  ReasoningConfig,
   TaskModelRoutingConfig,
 } from "@/stores/wiki-store"
 import { settings } from "@/ports"
@@ -111,7 +112,23 @@ export function resolveTaskLlmConfig(
       if (preset) return resolveConfig(preset, providerConfigs[legacyPresetId], fallback)
     }
   }
-  return resolveModelRoleConfig(role, fallback, providerConfigs, routing, customPresets)
+  const resolved = resolveModelRoleConfig(role, fallback, providerConfigs, routing, customPresets)
+  return withRoleReasoning(task, resolved, routing.roleProfiles?.[role]?.reasoning)
+}
+
+/**
+ * A thinking level set on the role wins over the provider's own setting for that task.
+ * "auto" on a role means "not set", so the provider's setting (for ingest: off by default) stays.
+ */
+function withRoleReasoning(
+  task: LlmTaskKind,
+  config: LlmConfig,
+  roleReasoning: ReasoningConfig | undefined,
+): LlmConfig {
+  if (!roleReasoning || roleReasoning.mode === "auto") return config
+  return task === "ingest"
+    ? { ...config, ingestReasoning: roleReasoning }
+    : { ...config, reasoning: roleReasoning }
 }
 
 /** Resolve against one atomic Zustand snapshot for imperative/background code. */

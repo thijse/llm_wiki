@@ -757,7 +757,7 @@
           "activeDefault": "使用当前活跃模型",
           "hint": "为交互聊天和文档摄取选择角色。每个角色使用下方配置的 Provider、模型和思考深度。",
           "rolesTitle": "模型角色",
-          "rolesHint": "为每个角色设置 Provider、模型和思考深度。Semantic Linker 等插件会选择其中一个角色。",
+          "rolesHint": "为每个角色设置 Provider、模型和思考深度。Semantic Linker 等插件会选择其中一个角色。这里设置的思考深度在 Chat 和 Ingest 中优先于 Provider 自己的设置；auto 表示沿用 Provider 的设置。",
           "roleDefault": "使用当前活跃模型",
           "roleModelPlaceholder": "使用 Provider 默认模型",
           "roleThinking": "思考深度",
@@ -860,7 +860,7 @@
 
           "hint": "控制聊天时的推理强度；文档摄取使用下方的独立设置。",
           "ingestTitle": "导入时的推理",
-          "ingestHint": "通常应关闭：导入需要结构化输出，推理只会增加耗时而无助于质量。仅当模型拒绝在关闭推理的情况下运行时才调高。"
+          "ingestHint": "通常应关闭：导入需要结构化输出，推理只会增加耗时而无助于质量。仅当模型拒绝在关闭推理的情况下运行时才调高。如果 Ingest 角色有自己的思考深度（不是 auto），则使用它。"
         },
         "contextSizeM": "{{value}}M 字符",
         "contextSizeK": "{{value}}K 字符",
@@ -1072,7 +1072,24 @@
       },
       "sourceProcessing": {
         "title": "处理来源",
-        "description": "适用于队列中每个来源的设置，无论它来自来源文件夹、监视文件夹、连接器，还是你自己开始的导入。"
+        "description": "适用于队列中每个来源的设置，无论它来自来源文件夹、监视文件夹、连接器，还是你自己开始的导入。",
+        "ai": {
+          "title": "AI 模型和说明",
+          "description": "AI 模型分两步读取每个来源：先记下主要的人物、观点和发现，再编写或更新 wiki 页面。它遵循 schema.md 中的规则和 purpose.md 中的目标，两者都在下方。图片由 Vision 角色生成简短描述，新页面会用嵌入模型加入搜索。",
+          "role": "模型角色",
+          "roleFromGlobal": "在“设置 > LLM 模型”中设置",
+          "roleFromProject": "为此项目单独设置",
+          "model": "模型",
+          "noModel": "Provider 默认模型",
+          "thinking": "思考深度",
+          "openModels": "更改模型或思考深度",
+          "schemaTitle": "Wiki 结构规则",
+          "schemaDescription": "页面类型、文件夹和页头的规则。AI 在编写页面时必须遵守。",
+          "schemaHover": "项目文件夹中的 schema.md。“Page Types”下的表格还决定每种页面放入哪个文件夹。修改对之后处理的来源生效。",
+          "purposeTitle": "Wiki 用途",
+          "purposeDescription": "这个 wiki 的用途以及其中重要的内容。AI 用它来决定记录什么。",
+          "purposeHover": "项目文件夹中的 purpose.md。修改对之后处理的来源生效。"
+        }
       },
       "scheduledImport": {
         "title": "监视文件夹",

@@ -12,6 +12,7 @@ import {
 import { streamChat } from "@/lib/llm-client"
 import { streamIngestChat } from "@/lib/ingest-llm-stream"
 import { resolveModelRoleConfig } from "@/lib/llm-task-routing"
+import { readProjectInstructionFile } from "@/lib/project-instructions"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
 import { activity as activityPort, chat, reviews, runs, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
@@ -826,8 +827,8 @@ async function autoIngestImpl(
 
   const [sourceContent, rawSchema, purpose, index, overview] = await Promise.all([
     tryReadSourceTextFile(sp),
-    tryReadFile(`${pp}/schema.md`),
-    tryReadFile(`${pp}/purpose.md`),
+    readProjectInstructionFile(pp, "schema.md"),
+    readProjectInstructionFile(pp, "purpose.md"),
     tryReadFile(`${pp}/wiki/index.md`),
     tryReadFile(`${pp}/wiki/overview.md`),
   ])
@@ -4244,8 +4245,8 @@ export async function startIngest(
 
   const [sourceContent, rawSchema, purpose, index] = await Promise.all([
     tryReadSourceTextFile(sp),
-    tryReadFile(`${pp}/wiki/schema.md`),
-    tryReadFile(`${pp}/wiki/purpose.md`),
+    readProjectInstructionFile(pp, "schema.md"),
+    readProjectInstructionFile(pp, "purpose.md"),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
   const schema = await loadCombinedSchema(rawSchema)
@@ -4333,7 +4334,7 @@ async function executeIngestWritesImpl(
     : null
 
   const [rawSchema, index] = await Promise.all([
-    tryReadFile(`${pp}/wiki/schema.md`),
+    readProjectInstructionFile(pp, "schema.md"),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
   const schema = await loadCombinedSchema(rawSchema)

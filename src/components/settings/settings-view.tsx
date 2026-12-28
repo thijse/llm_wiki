@@ -710,6 +710,7 @@ export function SettingsView() {
             projectReady={!!project}
             subsection={activitySubsection}
             onSubsectionChange={setActivitySubsection}
+            onOpenModelSettings={() => setActive("llm")}
           />
         )
       case "mineru":
