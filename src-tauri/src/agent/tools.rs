@@ -817,8 +817,14 @@ fn write_wiki_page_with_activity(
         run: None,
         tool: "wiki.write_page".to_string(),
     })?;
-    if let crate::write_gate::WriteOutcome::Conflict { .. } = outcome {
-        return Err("wiki.write_page refused: the page changed since it was read (baseVersion does not match)".to_string());
+    match outcome {
+        crate::write_gate::WriteOutcome::Conflict { .. } => {
+            return Err("wiki.write_page refused: the page changed since it was read (baseVersion does not match)".to_string());
+        }
+        crate::write_gate::WriteOutcome::Held { reason, .. } => {
+            return Err(format!("wiki.write_page refused: {reason}. Explain the disagreement to the user instead of writing."));
+        }
+        _ => {}
     }
     let persisted =
         fs::read(&path).map_err(|err| format!("Failed to verify persisted wiki page: {err}"))?;

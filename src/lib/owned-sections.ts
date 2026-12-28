@@ -124,6 +124,41 @@ export function restoreOwnedSections(
   return out
 }
 
+export interface OwnedSectionClash {
+  key: string
+  kept: string
+  dropped: string
+}
+
+/**
+ * For a merge of several pages into one: appends every owned section of `sources` that the
+ * merged page lost. When two pages hold different versions of the same section, the merged
+ * page keeps the first one (its own, then the sources in order) and the other is reported.
+ */
+export function carryOwnedSections(
+  merged: string,
+  sources: readonly string[],
+): { content: string; clashes: OwnedSectionClash[] } {
+  const kept = new Map(extractOwnedSections(merged).sections.map((s) => [s.key, s.block]))
+  const clashes: OwnedSectionClash[] = []
+  const missing: string[] = []
+  for (const source of sources) {
+    for (const sec of extractOwnedSections(source).sections) {
+      const existing = kept.get(sec.key)
+      if (existing === undefined) {
+        kept.set(sec.key, sec.block)
+        missing.push(sec.block)
+      } else if (existing !== sec.block && !clashes.some((c) => c.key === sec.key && c.dropped === sec.block)) {
+        clashes.push({ key: sec.key, kept: existing, dropped: sec.block })
+      }
+    }
+  }
+  if (missing.length === 0) return { content: merged, clashes }
+  const hadNewline = merged.endsWith("\n")
+  const content = `${merged.trimEnd()}\n\n${missing.join("\n\n")}${hadNewline ? "\n" : ""}`
+  return { content, clashes }
+}
+
 /**
  * Returns true when an existing page asks automated writers (or ingest) not to edit it.
  */

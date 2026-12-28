@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "@/commands/fs"
 import { currentWriteAuthor, withWriteAuthor } from "@/commands/write-context"
+import { moveChangeRecords } from "@/commands/change-records"
 import type { WikiProject, FileNode } from "@/types/wiki"
 import type { LlmConfig } from "@/stores/wiki-store"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
@@ -210,6 +211,9 @@ export async function migrateSourcePath(
       newSummaryCreated = true
       await withWriteAuthor(lifecycleAuthor, () => deleteFile(oldSummaryPath))
       summaryMoves.set(oldSummaryRel, newSummaryRel)
+      await withWriteAuthor(lifecycleAuthor, () =>
+        moveChangeRecords(pp, oldSummaryRel, newSummaryRel, "rename"),
+      ).catch((err: unknown) => console.warn("[source-lifecycle] failed to move change records:", err))
     }
     await moveIngestCacheEntry(pp, oldIdentity, newIdentity, summaryMoves)
     try {

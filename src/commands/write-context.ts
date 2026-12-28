@@ -62,3 +62,20 @@ export function withWriteAuthor<T>(who: WriteAuthor, fn: () => T): T {
 export function currentWriteAuthor(): WriteAuthor | undefined {
   return store().get()
 }
+
+/** The write gate's version of a text: the first 16 bytes of its SHA-256, as hex (`version_of` in Rust). */
+export async function textVersion(content: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content)))
+  return Array.from(digest.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/**
+ * Runs `write` so that it only succeeds if the file still holds `read`, the text the change is
+ * based on; otherwise the gate refuses it ("changed since it was read"). With `read` null (the
+ * file did not exist) `write` runs as before. Keeps the current author.
+ */
+export async function basedOn<T>(read: string | null, write: () => Promise<T>): Promise<T> {
+  if (read === null) return write()
+  const who: WriteAuthor = { author: "user", ...currentWriteAuthor(), baseVersion: await textVersion(read) }
+  return withWriteAuthor(who, write)
+}

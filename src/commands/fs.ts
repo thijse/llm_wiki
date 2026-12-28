@@ -20,10 +20,25 @@ export async function readFile(
   })
 }
 
+/** A write the gate held back: an automated author would undo a recent change, or the page loops. */
+export interface HeldWrite {
+  kind: "re-revert" | "loop"
+  reason: string
+}
+
+/** Reads the gate's "Held (<kind>): <reason>" error (see `gate_write` in fs.rs). */
+export function parseHeldWrite(err: unknown): HeldWrite | null {
+  const message = err instanceof Error ? err.message : String(err)
+  const match = /Held \((re-revert|loop)\): (.+)$/s.exec(message)
+  return match ? { kind: match[1] as HeldWrite["kind"], reason: match[2] } : null
+}
+
 export async function writeFile(path: string, contents: string): Promise<void> {
   assertAbsoluteFsPath("writeFile", path)
   return invoke<void>("write_file", { path, contents, who: currentWriteAuthor() })
 }
+
+
 
 export async function writeFileBase64(path: string, base64: string): Promise<void> {
   assertAbsoluteFsPath("writeFileBase64", path)

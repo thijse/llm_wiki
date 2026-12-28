@@ -1,5 +1,5 @@
 import { createDirectory, listDirectory, readFile, writeFile } from "@/commands/fs"
-import { withWriteAuthor } from "@/commands/write-context"
+import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { isProtectedFromIngest } from "@/lib/owned-sections"
 import { getFileStem, getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -267,7 +267,7 @@ export async function runListBuilder(
       if (next === existing) continue
       await withWriteAuthor(
         { author: "librarian:list-builder", reason: target.reason, run },
-        () => writeFile(target.path, next),
+        () => basedOn(existing, () => writeFile(target.path, next)),
       )
       writtenLists += 1
     }
@@ -304,7 +304,7 @@ export async function runListBuilder(
       if (nextIndex !== existingIndex) {
         await withWriteAuthor(
           { author: "librarian:list-builder", reason: "Linked list inventories in wiki/index.md", run },
-          () => writeFile(indexPath, nextIndex),
+          () => basedOn(existingIndex, () => writeFile(indexPath, nextIndex)),
         )
       }
     }

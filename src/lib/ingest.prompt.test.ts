@@ -367,8 +367,16 @@ describe("overview maintenance", () => {
     const original = "# Overview\n\nUser-maintained summary.\n"
     const updated = updateBoundedOverviewRecentSection(original, ["- [[entities/a]] — A"])
     expect(updated).toContain("User-maintained summary.")
-    expect(updated).toContain("<!-- llm-wiki:recent-start -->")
+    expect(updated).toContain("<!-- llm-wiki:recent:start -->")
     expect(updated).toContain("- [[entities/a]] — A")
+  })
+
+  it("converts the old recent-start/recent-end markers and keeps their entries", () => {
+    const old = "# Overview\n\n<!-- llm-wiki:recent-start -->\n## Recently Updated\n- [[b]] — B\n<!-- llm-wiki:recent-end -->\n\nAfter.\n"
+    const updated = updateBoundedOverviewRecentSection(old, ["- [[a]] — A"])
+    expect(updated).not.toContain("recent-start")
+    expect(updated).toContain("<!-- llm-wiki:recent:start -->\n## Recently Updated\n- [[a]] — A\n- [[b]] — B\n<!-- llm-wiki:recent:end -->")
+    expect(updated).toContain("After.")
   })
 
   it("updates the managed section idempotently and limits it to 50 entries", () => {

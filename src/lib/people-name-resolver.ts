@@ -11,7 +11,7 @@
  *    ambiguous mentions and ungrounded new-person proposals for the dedicated People review tab.
  */
 import { createDirectory, listDirectory, readFile, writeFile, writeFileAtomic } from "@/commands/fs"
-import { withWriteAuthor } from "@/commands/write-context"
+import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { isProtectedFromIngest } from "@/lib/owned-sections"
@@ -1384,7 +1384,7 @@ export async function runPeopleNameResolver(
             reason: "Linked person mentions to matching person pages",
             run,
           },
-          () => writeFile(page.fullPath, nextContent),
+          () => basedOn(page.content, () => writeFile(page.fullPath, nextContent)),
         )
         updatedPages += 1
       }
@@ -1415,7 +1415,7 @@ export async function runPeopleNameResolver(
             reason: "Updated known aliases from resolved mentions",
             run,
           },
-          () => writeFile(profile.fullPath, nextPerson),
+          () => basedOn(profile.existingContent, () => writeFile(profile.fullPath, nextPerson)),
         )
         updatedPages += 1
       }
@@ -1453,7 +1453,7 @@ export async function runPeopleNameResolver(
                 reason: `Linked ${fullName} to newly created person page`,
                 run,
               },
-              () => writeFile(fp, linked.content),
+              () => basedOn(current, () => writeFile(fp, linked.content)),
             )
             resolvedByRules += linked.replacements
           }

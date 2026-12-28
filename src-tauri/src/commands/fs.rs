@@ -1477,6 +1477,8 @@ fn gate_write(
             "Conflict: '{}' changed since it was read",
             path.display()
         )),
+        // The worker parses this text (`parseHeldWrite` in src/commands/fs.ts).
+        WriteOutcome::Held { kind, reason } => Err(format!("Held ({kind}): {reason}")),
         _ => Ok(()),
     }
 }
@@ -1589,13 +1591,16 @@ fn apply_text_selection_edit_inner(
         tool: "agent.selection_edit".to_string(),
     })
     .map_err(|err| format!("Failed to apply Agent selection edit: {err}"))?;
-    if let crate::write_gate::WriteOutcome::Conflict { .. } = outcome {
-        return Err(
+    match outcome {
+        crate::write_gate::WriteOutcome::Conflict { .. } => Err(
             "The file changed after the selection was captured. Re-select the text before applying the Agent suggestion."
                 .to_string(),
-        );
+        ),
+        crate::write_gate::WriteOutcome::Held { reason, .. } => {
+            Err(format!("The edit was not applied: {reason}"))
+        }
+        _ => Ok(updated),
     }
-    Ok(updated)
 }
 
 /// Apply one Agent-proposed replacement without overwriting intervening user

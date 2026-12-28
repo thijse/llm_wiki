@@ -1,11 +1,45 @@
 import { describe, expect, it } from "vitest"
 import {
+  carryOwnedSections,
   extractOwnedSections,
   isProtectedFromIngest,
   restoreOwnedSections,
   stripOwnedSectionMarkers,
 } from "./owned-sections"
 import { mergePageContent } from "./page-merge"
+
+describe("carryOwnedSections", () => {
+  const aliases = (text: string) =>
+    `<!-- people-linker:aliases:start -->\n${text}\n<!-- people-linker:aliases:end -->`
+
+  it("adds sections the merged page lost and reports different versions of the same section", () => {
+    const pageA = `# A\n\n${aliases("J. Jansen")}\n`
+    const pageB = `# B\n\n${aliases("Jan J.")}\n\n<!-- list-builder:refs:start -->\nrefs\n<!-- list-builder:refs:end -->\n`
+    const { content, clashes } = carryOwnedSections("# Merged\n\nBody.\n", [pageA, pageB])
+    expect(content).toContain(aliases("J. Jansen"))
+    expect(content).not.toContain("Jan J.")
+    expect(content).toContain("<!-- list-builder:refs:start -->")
+    expect(content.endsWith("\n")).toBe(true)
+    expect(clashes).toEqual([
+      { key: "people-linker:aliases", kept: aliases("J. Jansen"), dropped: aliases("Jan J.") },
+    ])
+  })
+
+  it("keeps the merged page's own version and changes nothing when all sections are there", () => {
+    const merged = `# M\n\n${aliases("Kept")}\n`
+    expect(carryOwnedSections(merged, [`# A\n\n${aliases("Kept")}\n`])).toEqual({ content: merged, clashes: [] })
+  })
+
+  it("recognises the new and the old form of the app's own markers as the same section", () => {
+    const oldForm = "<!-- llm-wiki:recent-start -->\n- a\n<!-- llm-wiki:recent-end -->"
+    const newForm = "<!-- llm-wiki:recent:start -->\n- a\n<!-- llm-wiki:recent:end -->"
+    expect(extractOwnedSections(oldForm).sections[0]?.key).toBe("llm-wiki:recent")
+    expect(extractOwnedSections(newForm).sections[0]?.key).toBe("llm-wiki:recent")
+    const images = "<!-- llm-wiki:embedded-images:start -->\n![x](y.png)\n<!-- llm-wiki:embedded-images:end -->\n\nAfter"
+    expect(extractOwnedSections(images).sections.map((s) => s.key)).toEqual(["llm-wiki:embedded-images"])
+    expect(extractOwnedSections(images).stripped).toContain("After")
+  })
+})
 
 describe("owned-sections", () => {
   it("extracts owned sections into placeholders and restores them after a merge", async () => {

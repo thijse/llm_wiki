@@ -9,6 +9,8 @@ import {
   writeFile,
   listDirectory,
 } from "@/commands/fs"
+import { basedOn } from "@/commands/write-context"
+import { moveChangeRecords } from "@/commands/change-records"
 import { streamChat } from "@/lib/llm-client"
 import { streamIngestChat } from "@/lib/ingest-llm-stream"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
@@ -1913,7 +1915,8 @@ async function updateWikiIndexDeterministically(
   if (candidates.length === 0) return false
 
   const indexPath = `${projectPath}/wiki/index.md`
-  const index = await readFile(indexPath).catch(() => "# Wiki Index\n")
+  const indexOnDisk = await readFile(indexPath).catch(() => null)
+  const index = indexOnDisk ?? "# Wiki Index\n"
   const knownTargets = new Set(
     Array.from(index.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g))
       .map((match) => normalizeIndexTarget(match[1])),
@@ -1931,12 +1934,30 @@ async function updateWikiIndexDeterministically(
   }
   if (additions.length === 0) return false
 
-  await writeFile(indexPath, updateBoundedRecentIndexSection(index, additions))
+  const nextIndex = updateBoundedRecentIndexSection(index, additions)
+  await basedOn(indexOnDisk, () => writeFile(indexPath, nextIndex))
   return true
 }
 
-const OVERVIEW_RECENT_START = "<!-- llm-wiki:recent-start -->"
-const OVERVIEW_RECENT_END = "<!-- llm-wiki:recent-end -->"
+const OVERVIEW_RECENT_START = "<!-- llm-wiki:recent:start -->"
+const OVERVIEW_RECENT_END = "<!-- llm-wiki:recent:end -->"
+// Older pages use these; they are read and replaced by the form above.
+const LEGACY_RECENT_START = "<!-- llm-wiki:recent-start -->"
+const LEGACY_RECENT_END = "<!-- llm-wiki:recent-end -->"
+
+function findRecentSection(overview: string): { start: number; contentStart: number; end: number; after: number } | null {
+  for (const [open, close] of [
+    [OVERVIEW_RECENT_START, OVERVIEW_RECENT_END],
+    [LEGACY_RECENT_START, LEGACY_RECENT_END],
+  ]) {
+    const start = overview.indexOf(open)
+    const end = overview.indexOf(close)
+    if (start >= 0 && end > start) {
+      return { start, contentStart: start + open.length, end, after: end + close.length }
+    }
+  }
+  return null
+}
 
 async function updateWikiOverviewDeterministically(
   projectPath: string,
@@ -1950,7 +1971,8 @@ async function updateWikiOverviewDeterministically(
   if (candidates.length === 0) return false
 
   const overviewPath = `${projectPath}/wiki/overview.md`
-  const overview = await readFile(overviewPath).catch(() => [
+  const overviewOnDisk = await readFile(overviewPath).catch(() => null)
+  const overview = overviewOnDisk ?? [
     "---",
     "type: overview",
     "title: Project Overview",
@@ -1960,7 +1982,7 @@ async function updateWikiOverviewDeterministically(
     "",
     "# Overview",
     "",
-  ].join("\n"))
+  ].join("\n")
   const additions: string[] = []
   for (const path of candidates) {
     const target = path.replace(/^wiki\//, "").replace(/\.md$/i, "")
@@ -1973,7 +1995,7 @@ async function updateWikiOverviewDeterministically(
   }
   const updated = updateBoundedOverviewRecentSection(overview, additions)
   if (updated === overview) return false
-  await writeFile(overviewPath, updated)
+  await basedOn(overviewOnDisk, () => writeFile(overviewPath, updated))
   return true
 }
 
@@ -1981,10 +2003,9 @@ export function updateBoundedOverviewRecentSection(
   overview: string,
   additions: string[],
 ): string {
-  const start = overview.indexOf(OVERVIEW_RECENT_START)
-  const end = overview.indexOf(OVERVIEW_RECENT_END)
-  const existing = start >= 0 && end > start
-    ? overview.slice(start + OVERVIEW_RECENT_START.length, end)
+  const section = findRecentSection(overview)
+  const existing = section
+    ? overview.slice(section.contentStart, section.end)
       .split("\n")
       .filter((line) => /^-\s+/.test(line))
     : []
@@ -1995,8 +2016,8 @@ export function updateBoundedOverviewRecentSection(
     ...recent,
     OVERVIEW_RECENT_END,
   ].join("\n")
-  if (start >= 0 && end > start) {
-    return `${overview.slice(0, start)}${block}${overview.slice(end + OVERVIEW_RECENT_END.length)}`
+  if (section) {
+    return `${overview.slice(0, section.start)}${block}${overview.slice(section.after)}`
   }
   return `${overview.trimEnd()}\n\n${block}\n`
 }
@@ -2126,12 +2147,19 @@ async function migrateLegacySourceSummaryIfSafe(
   try {
     await writeFile(canonicalFullPath, canonicalizeSourcesField(legacyContent, sourceIdentity))
     await deleteFile(legacyFullPath)
+    await moveSummaryRecords(pp, legacyPath, sourceSummaryPath)
   } catch (err) {
     console.warn(
       `[ingest] failed to migrate legacy source summary ${legacyPath} -> ${sourceSummaryPath}:`,
       err instanceof Error ? err.message : err,
     )
   }
+}
+
+async function moveSummaryRecords(pp: string, from: string, to: string): Promise<void> {
+  await moveChangeRecords(pp, from, to, "rename").catch((err: unknown) =>
+    console.warn(`[ingest] failed to move change records ${from} -> ${to}:`, err),
+  )
 }
 
 async function migrateExactLegacySourceSummaryIfSafe(
@@ -2173,6 +2201,7 @@ async function migrateExactLegacySourceSummaryIfSafe(
     try {
       await writeFile(canonicalFullPath, canonicalizeSourcesField(legacyContent, sourceIdentity))
       await deleteFile(legacyFullPath)
+      await moveSummaryRecords(pp, legacyPath, sourceSummaryPath)
       return true
     } catch (err) {
       console.warn(
@@ -2531,7 +2560,7 @@ async function writeFileBlocks(
         const existing = await tryReadFile(fullPath)
         const entry = stripLogEntryFrontmatter(content)
         const appended = existing ? `${existing}\n\n${entry}` : entry
-        await writeFile(fullPath, appended)
+        await basedOn(existing || null, () => writeFile(fullPath, appended))
       } else if (
         isListingPath(relativePath)
       ) {
@@ -2585,7 +2614,8 @@ async function writeFileBlocks(
         // The merge unions existing frontmatter arrays, so sanitize again to
         // remove legacy/generated paths that may already be stored on disk.
         const toWrite = canonicalizeSourcesField(merged, sourceFileName)
-        await writeFile(fullPath, toWrite)
+        // A page changed during the model call fails here; the task is retried and merges again.
+        await basedOn(existing || null, () => writeFile(fullPath, toWrite))
       }
       writtenPaths.push(relativePath)
       if (relativePath === sourceSummaryPath) summaryWritten = true
@@ -4107,16 +4137,14 @@ async function injectImagesIntoSourceSummary(
       })) as never,
       captionsBySha,
     )
-    const marker = "<!-- llm-wiki:embedded-images -->"
-    const wrapped = `\n\n${marker}\n${newSection.trim()}\n${marker}\n`
+    const wrapped = `\n\n<!-- llm-wiki:embedded-images:start -->\n${newSection.trim()}\n<!-- llm-wiki:embedded-images:end -->\n`
     if (existing) {
-      // Strip any prior injection (paired markers) so re-ingest
-      // doesn't accumulate stale references when images change.
-      const stripped = existing.replace(
-        new RegExp(`\\n*${marker}[\\s\\S]*?${marker}\\n*`, "g"),
-        "",
-      )
-      await writeFile(sourceSummaryFullPath, stripped.trimEnd() + wrapped)
+      // Strip any prior injection so re-ingest doesn't accumulate stale
+      // references; older pages use one marker twice instead of start/end.
+      const stripped = existing
+        .replace(/\n*<!-- llm-wiki:embedded-images:start -->[\s\S]*?<!-- llm-wiki:embedded-images:end -->\n*/g, "")
+        .replace(/\n*<!-- llm-wiki:embedded-images -->[\s\S]*?<!-- llm-wiki:embedded-images -->\n*/g, "")
+      await basedOn(existing, () => writeFile(sourceSummaryFullPath, stripped.trimEnd() + wrapped))
     } else {
       // Page is missing — write a minimal stub so the user actually
       // sees the images in the file tree. Without this fallback, the

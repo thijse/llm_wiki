@@ -4,18 +4,16 @@
  * - Proposals ("propose") and discussion notes ("discussion") go to the review queue.
  * - Protected pages, non-owner edits to owned sections, re-reverts, and 7-day flip loops
  *   automatically turn into discussion items instead of overwriting or edit-warring.
+ *   The write gate in Rust detects re-reverts and loops for every author; a held write
+ *   becomes a discussion here.
  */
-import { getChangeRecords, type ChangeRecord } from "@/commands/change-records"
-import { createDirectory, deleteFile, readFile, writeFile } from "@/commands/fs"
+import { createDirectory, deleteFile, parseHeldWrite, readFile, writeFile } from "@/commands/fs"
 import { withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { extractOwnedSections, isProtectedFromIngest } from "@/lib/owned-sections"
 import { normalizePath } from "@/lib/path-utils"
-import { contentVersionHex } from "@/lib/platform-services"
 import { reviewIdFor, type ReviewItem } from "@/lib/review-items"
 import { reviews } from "@/ports"
-
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60_000
 
 export type ChangeMode = "apply" | "propose" | "discussion"
 
@@ -78,51 +76,6 @@ function modifiesForeignOwnedSection(
   for (const sec of sections) {
     if (!authorOwnsSection(author, sec.key) && !newContent.includes(sec.block)) {
       return sec.key
-    }
-  }
-  return null
-}
-
-/**
- * Checks change records for re-revert (undoing a different author's latest edit)
- * or a flip loop (bouncing between two versions more than twice within 7 days).
- */
-export function detectEditConflictPattern(
-  recordsNewestFirst: readonly ChangeRecord[],
-  author: string,
-  proposedVersion: string,
-  nowMs = Date.now(),
-): { kind: "re-revert" | "loop"; reason: string } | null {
-  if (recordsNewestFirst.length >= 2) {
-    const latest = recordsNewestFirst[0]
-    const previous = recordsNewestFirst[1]
-    if (
-      latest &&
-      previous &&
-      latest.author !== author &&
-      previous.version &&
-      previous.version === proposedVersion &&
-      latest.version !== proposedVersion
-    ) {
-      return {
-        kind: "re-revert",
-        reason: `"${author}" tried to revert a change just made by "${latest.author}"`,
-      }
-    }
-  }
-
-  const cutoff = nowMs - SEVEN_DAYS_MS
-  const recent = recordsNewestFirst.filter((r) => {
-    const t = Date.parse(r.time)
-    return Number.isFinite(t) && t >= cutoff && Boolean(r.version)
-  })
-  if (recent.length >= 4) {
-    const distinct = new Set(recent.slice(0, 5).map((r) => r.version))
-    if (distinct.size <= 2 && distinct.has(proposedVersion)) {
-      return {
-        kind: "loop",
-        reason: `Page flipped between two versions ${recent.length} times this week`,
-      }
     }
   }
   return null
@@ -253,27 +206,6 @@ export async function submitChangeset(options: {
           })
           continue
         }
-
-        const records = await getChangeRecords(pp, fullPath).catch(() => [])
-        const nextVer = await contentVersionHex(change.content)
-        const pattern = detectEditConflictPattern(records, options.author, nextVer)
-        if (pattern) {
-          const reviewId = await addReviewEntry(
-            pp,
-            "discussion",
-            `Edit conflict (${pattern.kind}) on ${rel}`,
-            `${pattern.reason}.\nAuthor "${options.author}" gave reason: ${reason}`,
-            rel,
-            change.evidence,
-          )
-          receipts.push({
-            path: rel,
-            outcome: "discussion",
-            reviewId,
-            note: pattern.reason,
-          })
-          continue
-        }
       }
     }
 
@@ -284,15 +216,30 @@ export async function submitChangeset(options: {
       run: options.runId,
       baseVersion: change.baseVersion,
     }
-    if (action === "delete") {
-      await withWriteAuthor(who, () => deleteFile(fullPath))
-    } else {
-      if (typeof change.content !== "string") {
-        throw new Error(`Write to "${rel}" requires string content`)
+    try {
+      if (action === "delete") {
+        await withWriteAuthor(who, () => deleteFile(fullPath))
+      } else {
+        if (typeof change.content !== "string") {
+          throw new Error(`Write to "${rel}" requires string content`)
+        }
+        const parentDir = fullPath.split("/").slice(0, -1).join("/")
+        await createDirectory(parentDir)
+        await withWriteAuthor(who, () => writeFile(fullPath, change.content ?? ""))
       }
-      const parentDir = fullPath.split("/").slice(0, -1).join("/")
-      await createDirectory(parentDir)
-      await withWriteAuthor(who, () => writeFile(fullPath, change.content ?? ""))
+    } catch (err) {
+      const held = parseHeldWrite(err)
+      if (!held) throw err
+      const reviewId = await addReviewEntry(
+        pp,
+        "discussion",
+        `Edit conflict (${held.kind}) on ${rel}`,
+        `${held.reason}.\nAuthor "${options.author}" gave reason: ${reason}`,
+        rel,
+        change.evidence,
+      )
+      receipts.push({ path: rel, outcome: "discussion", reviewId, note: held.reason })
+      continue
     }
     receipts.push({ path: rel, outcome: "written" })
   }

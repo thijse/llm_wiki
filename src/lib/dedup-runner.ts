@@ -4,8 +4,11 @@
  * functions; everything below is about read/write/spawn-llm so
  * the algorithm core stays testable without mocks of all that.
  */
+import { moveChangeRecords } from "@/commands/change-records"
 import { listDirectory, readFile, writeFile, deleteFile } from "@/commands/fs"
+import { basedOn } from "@/commands/write-context"
 import { streamChat } from "@/lib/llm-client"
+import { carryOwnedSections } from "@/lib/owned-sections"
 import {
   candidatePairs,
   clusterByPairs,
@@ -15,7 +18,7 @@ import {
 } from "@/lib/dedup_embedding"
 import { loadEmbeddingConfig } from "@/lib/project-store"
 import { normalizePath } from "@/lib/path-utils"
-import { runs } from "@/ports"
+import { reviews, runs } from "@/ports"
 import type { EmbeddingConfig, LlmConfig } from "@/stores/wiki-store"
 import type { FileNode } from "@/types/wiki"
 
@@ -537,22 +540,51 @@ export async function executeMerge(
     await writeFile(`${backupDir}/${sanitized}`, b.content)
   }
 
-  // 3. Write canonical
-  await writeFile(`${pp}/${result.canonicalPath}`, result.canonicalContent)
+  // 3. Write canonical, with the owned sections of every merged page (the model may drop them).
+  const readByPath = new Map(allPages.map((p) => [p.path, p.content]))
+  const canonicalRead = readByPath.get(result.canonicalPath) ?? null
+  const carried = carryOwnedSections(
+    result.canonicalContent,
+    groupPages.map((p) => p.content),
+  )
+  result.canonicalContent = carried.content
+  await basedOn(canonicalRead, () => writeFile(`${pp}/${result.canonicalPath}`, carried.content))
 
   // 4. Apply rewrites
   for (const r of result.rewrites) {
-    await writeFile(`${pp}/${r.path}`, r.newContent)
+    await basedOn(readByPath.get(r.path) ?? null, () => writeFile(`${pp}/${r.path}`, r.newContent))
   }
 
-  // 5. Delete merged-away pages
+  // 5. Delete merged-away pages and move their change records to the canonical page.
   for (const dead of result.pagesToDelete) {
     try {
       await deleteFile(`${pp}/${dead}`)
+      await moveChangeRecords(pp, dead, result.canonicalPath, "merge")
     } catch (err) {
       // Surface as a warning — backup is still safe.
       console.warn(`[dedup] failed to delete ${dead}: ${err}`)
     }
+  }
+
+  if (carried.clashes.length > 0) {
+    const title = `Merged pages had different versions of ${carried.clashes.map((c) => c.key).join(", ")}`
+    await reviews().apply(pp, [
+      {
+        kind: "add",
+        items: [
+          {
+            type: "discussion",
+            title,
+            description: [
+              `The duplicate merge into ${result.canonicalPath} kept one version of each section. The other versions were:`,
+              ...carried.clashes.map((c) => `\n${c.key}:\n${c.dropped}`),
+            ].join("\n"),
+            affectedPages: [result.canonicalPath],
+            options: [{ label: "Keep merged page", action: "dismiss" }],
+          },
+        ],
+      },
+    ])
   }
 
   // 6. Rewrite index.md to drop merged-away entries.
@@ -564,7 +596,7 @@ export async function executeMerge(
     )
     const rewritten = rewriteIndexMd(indexEntry.content, removed)
     if (rewritten !== indexEntry.content) {
-      await writeFile(indexPath, rewritten)
+      await basedOn(indexEntry.content, () => writeFile(indexPath, rewritten))
     }
   }
 

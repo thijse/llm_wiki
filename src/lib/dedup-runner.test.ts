@@ -18,7 +18,15 @@ const {
   mockLoadNotDuplicates,
   mockReadFile,
   mockStreamChat,
+  mockWriteFile,
+  mockDeleteFile,
+  mockMoveChangeRecords,
+  mockReviewApply,
 } = vi.hoisted(() => ({
+  mockWriteFile: vi.fn(),
+  mockDeleteFile: vi.fn(),
+  mockMoveChangeRecords: vi.fn(),
+  mockReviewApply: vi.fn(),
   mockCandidatePairs: vi.fn(),
   mockClusterByPairs: vi.fn(),
   mockListDirectory: vi.fn(),
@@ -34,9 +42,16 @@ vi.mock("./llm-client", async () => {
 vi.mock("@/commands/fs", () => ({
   listDirectory: mockListDirectory,
   readFile: mockReadFile,
-  writeFile: vi.fn(),
-  deleteFile: vi.fn(),
+  writeFile: mockWriteFile,
+  deleteFile: mockDeleteFile,
 }))
+vi.mock("@/commands/change-records", () => ({
+  moveChangeRecords: mockMoveChangeRecords,
+}))
+vi.mock("@/ports", async () => {
+  const actual = await vi.importActual<typeof import("@/ports")>("@/ports")
+  return { ...actual, reviews: () => ({ apply: mockReviewApply }) }
+})
 vi.mock("@/lib/project-store", () => ({
   loadEmbeddingConfig: mockLoadEmbeddingConfig,
 }))
@@ -54,9 +69,11 @@ vi.mock("@/lib/dedup_embedding", () => ({
 import {
   boundedDetectorBatches,
   buildDedupLlmCall,
+  executeMerge,
   runDuplicateDetection,
   type DuplicateDetectionProgress,
 } from "./dedup-runner"
+import { textVersion } from "@/commands/write-context"
 import type { LlmConfig } from "@/stores/wiki-store"
 
 const cfg: LlmConfig = {
@@ -76,6 +93,10 @@ const FOO_REL = "wiki/entities/foo.md"
 const BAR_REL = "wiki/entities/bar.md"
 
 beforeEach(() => {
+  mockWriteFile.mockReset()
+  mockDeleteFile.mockReset()
+  mockMoveChangeRecords.mockReset()
+  mockReviewApply.mockReset()
   mockCandidatePairs.mockReset()
   mockClusterByPairs.mockReset()
   mockListDirectory.mockReset()
@@ -454,5 +475,66 @@ describe("runDuplicateDetection progress and errors", () => {
     mockStreamChat.mockImplementation(async (_c, _m, cb) => cb.onError(abort))
 
     await expect(runDuplicateDetection("/project", cfg)).rejects.toBe(abort)
+  })
+})
+
+describe("executeMerge", () => {
+  const aliases = (text: string) =>
+    `<!-- people-linker:aliases:start -->\n${text}\n<!-- people-linker:aliases:end -->`
+
+  it("keeps owned sections a careless merge dropped, moves change records, and reports clashing sections", async () => {
+    const pages: Record<string, string> = {
+      [FOO_PATH]: `---\ntype: entity\ntitle: foo\n---\nfoo body\n\n${aliases("F. Oo")}\n`,
+      [BAR_PATH]: `---\ntype: entity\ntitle: bar\n---\nbar body\n\n${aliases("B. Ar")}\n\n<!-- list-builder:refs:start -->\nrefs\n<!-- list-builder:refs:end -->\n`,
+    }
+    mockListDirectory.mockResolvedValue([
+      {
+        name: "wiki",
+        path: "/project/wiki",
+        is_dir: true,
+        children: [
+          {
+            name: "entities",
+            path: "/project/wiki/entities",
+            is_dir: true,
+            children: [
+              { name: "foo.md", path: FOO_PATH, is_dir: false },
+              { name: "bar.md", path: BAR_PATH, is_dir: false },
+            ],
+          },
+        ],
+      },
+    ])
+    mockReadFile.mockImplementation(async (path: string) => pages[path] ?? "")
+    // The model returns a merged page without any of the marked sections.
+    mockStreamChat.mockImplementation(async (_c, _m, cb) => {
+      cb.onToken("---\ntype: entity\ntitle: foo\n---\nMerged body\n")
+      cb.onDone()
+    })
+    const versions: Array<string | undefined> = []
+    const { currentWriteAuthor } = await import("@/commands/write-context")
+    mockWriteFile.mockImplementation(async () => {
+      versions.push(currentWriteAuthor()?.baseVersion)
+    })
+
+    await executeMerge("/project", { slugs: ["foo", "bar"], reason: "same", confidence: "high" }, "foo", cfg)
+
+    const canonicalWrite = mockWriteFile.mock.calls.find(([p]) => p === FOO_PATH)
+    const written = String(canonicalWrite?.[1])
+    expect(written).toContain("Merged body")
+    expect(written).toContain(aliases("F. Oo"))
+    expect(written).not.toContain("B. Ar")
+    expect(written).toContain("<!-- list-builder:refs:start -->")
+    expect(versions[mockWriteFile.mock.calls.findIndex(([p]) => p === FOO_PATH)]).toBe(
+      await textVersion(pages[FOO_PATH]),
+    )
+    expect(mockDeleteFile).toHaveBeenCalledWith(BAR_PATH)
+    expect(mockMoveChangeRecords).toHaveBeenCalledWith("/project", BAR_REL, FOO_REL, "merge")
+    expect(mockReviewApply).toHaveBeenCalledWith("/project", [
+      expect.objectContaining({
+        kind: "add",
+        items: [expect.objectContaining({ type: "discussion", description: expect.stringContaining("B. Ar") })],
+      }),
+    ])
   })
 })

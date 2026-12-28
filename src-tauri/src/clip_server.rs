@@ -656,8 +656,15 @@ fn handle_clip(body: &str) -> String {
         run: None,
         tool: "clip_server.save_clip".to_string(),
     });
-    if let Err(e) = write_result {
-        return format!(r#"{{"ok":false,"error":"Failed to write file: {}"}}"#, e);
+    match write_result {
+        Err(e) => {
+            return format!(r#"{{"ok":false,"error":"Failed to write file: {}"}}"#, e);
+        }
+        Ok(crate::write_gate::WriteOutcome::Conflict { .. })
+        | Ok(crate::write_gate::WriteOutcome::Held { .. }) => {
+            return r#"{"ok":false,"error":"A clip with this name already exists"}"#.to_string();
+        }
+        Ok(_) => {}
     }
 
     // Compute relative path using Path for cross-platform separator handling

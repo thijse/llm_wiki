@@ -622,6 +622,7 @@ macro_rules! app_invoke_handler {
             clip_server_status,
             take_pending_clips,
             write_gate::get_change_records,
+            write_gate::move_change_records,
             api_server_status,
             api_server_reload_config,
             agent_start_turn,

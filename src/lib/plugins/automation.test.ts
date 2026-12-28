@@ -16,11 +16,6 @@ const changeLog = new Map<
   Array<{ time: string; path: string; author: string; action: "create" | "update" | "delete"; version?: string }>
 >()
 
-vi.mock("@/commands/change-records", () => ({
-  getChangeRecords: async (_projectPath: string, filePath: string) =>
-    [...(changeLog.get(filePath) ?? [])].reverse(),
-}))
-
 vi.mock("@/commands/fs", () => ({
   createDirectory: async () => {},
   readFile: async (p: string) => {
@@ -30,10 +25,19 @@ vi.mock("@/commands/fs", () => ({
   },
   writeFile: async (p: string, content: string) => {
     const who = currentWriteAuthor()
+    const author = who?.author ?? "user"
     const prevExists = diskFiles.has(p)
-    diskFiles.set(p, content)
     const ver = await contentVersionHex(content)
     const list = changeLog.get(p) ?? []
+    // Same rule as the Rust write gate: an automated author may not undo the latest change of another.
+    const [latest, previous] = [...list].reverse()
+    if (
+      author !== "user" && latest && previous &&
+      latest.author !== author && previous.version === ver && latest.version !== ver
+    ) {
+      throw new Error(`Held (re-revert): "${author}" tried to undo a change just made by "${latest.author}"`)
+    }
+    diskFiles.set(p, content)
     list.push({
       time: new Date().toISOString(),
       path: p.replace(/^\/proj\//, ""),
@@ -45,6 +49,10 @@ vi.mock("@/commands/fs", () => ({
   },
   deleteFile: async (p: string) => {
     diskFiles.delete(p)
+  },
+  parseHeldWrite: (err: unknown) => {
+    const match = /Held \((re-revert|loop)\): (.+)$/s.exec(err instanceof Error ? err.message : String(err))
+    return match ? { kind: match[1], reason: match[2] } : null
   },
 }))
 

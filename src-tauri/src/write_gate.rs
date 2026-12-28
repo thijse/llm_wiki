@@ -62,6 +62,55 @@ pub enum WriteOutcome {
     Unchanged { version: Option<String> },
     /// The file changed since the writer read it; nothing written.
     Conflict { current: Option<String> },
+    /// An automated author would undo another author's recent change, or the page keeps flipping
+    /// between two versions; nothing written, the caller should open a discussion instead.
+    Held { kind: String, reason: String },
+}
+
+const LOOP_WINDOW: chrono::TimeDelta = chrono::TimeDelta::days(7);
+
+/// Section 8.5 of the design: no re-reverts, and no flip loops. `records` are newest first.
+pub fn detect_edit_conflict(
+    records: &[ChangeRecord],
+    author: &str,
+    proposed: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<(String, String)> {
+    if let [latest, previous, ..] = records {
+        if latest.author != author
+            && previous.version.as_deref() == Some(proposed)
+            && latest.version.as_deref() != Some(proposed)
+        {
+            return Some((
+                "re-revert".to_string(),
+                format!(
+                    "\"{author}\" tried to undo a change just made by \"{}\"",
+                    latest.author
+                ),
+            ));
+        }
+    }
+    let recent: Vec<&str> = records
+        .iter()
+        .filter(|r| {
+            chrono::DateTime::parse_from_rfc3339(&r.time)
+                .is_ok_and(|t| now.signed_duration_since(t) <= LOOP_WINDOW)
+        })
+        .filter_map(|r| r.version.as_deref())
+        .collect();
+    if recent.len() >= 4 {
+        let distinct: std::collections::BTreeSet<&str> = recent.iter().take(5).copied().collect();
+        if distinct.len() <= 2 && distinct.contains(proposed) {
+            return Some((
+                "loop".to_string(),
+                format!(
+                    "The page flipped between two versions {} times this week",
+                    recent.len()
+                ),
+            ));
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -288,6 +337,97 @@ pub fn change_records(root: &Path, relative: &str) -> Vec<ChangeRecord> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Moves the change records and owned-section hashes of `from` to `to` after a rename
+/// (`action` "rename") or a merge ("merge"), and records the move on `to`. When `to`
+/// already has records (a merge), both histories are kept in time order.
+pub fn move_records(
+    root: &Path,
+    from: &str,
+    to: &str,
+    action: &str,
+    author: &str,
+    reason: Option<String>,
+) -> Result<(), String> {
+    validate_author(author)?;
+    if !matches!(action, "rename" | "merge") {
+        return Err(format!("Unknown record move \"{action}\""));
+    }
+    if !is_project_content(from) || !is_project_content(to) || from == to {
+        return Err("Records can only move between two project content paths".to_string());
+    }
+    let _lock = ProjectLock::take(root)?;
+    let mut records = change_records(root, from);
+    records.extend(change_records(root, to));
+    records.sort_by(|a, b| a.time.cmp(&b.time));
+    for record in &mut records {
+        record.path = to.to_string();
+    }
+    let version = read_version(&root.join(to))?;
+    records.push(ChangeRecord {
+        time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        path: to.to_string(),
+        author: author.to_string(),
+        action: action.to_string(),
+        reason,
+        evidence: vec![from.to_string()],
+        run: None,
+        version,
+    });
+    if records.len() > MAX_RECORDS_PER_PAGE {
+        records.drain(..records.len() - MAX_RECORDS_PER_PAGE);
+    }
+    let lines: Vec<String> = records
+        .iter()
+        .map(|r| serde_json::to_string(r).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    write_atomic(&records_path(root, to), &format!("{}\n", lines.join("\n")))?;
+    if action == "rename" {
+        let hashes = load_section_hashes(root, from);
+        if !hashes.is_empty() && load_section_hashes(root, to).is_empty() {
+            save_section_hashes(root, to, &hashes)?;
+        }
+    }
+    for old in [records_path(root, from), section_owners_path(root, from)] {
+        if old.exists() {
+            fs::remove_file(&old)
+                .map_err(|e| format!("Failed to remove '{}': {e}", old.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Who moved a page, for [`move_change_records`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordMover {
+    pub author: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// Moves a page's change records along with a rename or merge (paths are project-relative).
+#[tauri::command]
+pub async fn move_change_records(
+    project_path: String,
+    from_path: String,
+    to_path: String,
+    action: String,
+    who: Option<RecordMover>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let who = who.unwrap_or_default();
+        move_records(
+            Path::new(&project_path),
+            &from_path.replace('\\', "/"),
+            &to_path.replace('\\', "/"),
+            &action,
+            who.author.as_deref().unwrap_or("user"),
+            who.reason,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The change records of a page (who changed it, when and why), newest first.
@@ -628,6 +768,18 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
     };
     if new_version == current {
         return Ok(WriteOutcome::Unchanged { version: current });
+    }
+
+    if let (Some(root), Some(rel), true, Some(proposed)) = (&root, &relative, gated, &new_version) {
+        if current.is_some() && !matches!(request.author.as_str(), "user" | "external") {
+            let mut records = change_records(root, rel);
+            records.reverse();
+            if let Some((kind, reason)) =
+                detect_edit_conflict(&records, &request.author, proposed, chrono::Utc::now())
+            {
+                return Ok(WriteOutcome::Held { kind, reason });
+            }
+        }
     }
 
     file_sync::mark_app_write_path(path);
@@ -1030,6 +1182,128 @@ Also known as: J. Jansen
         let after = fs::read_to_string(&page).unwrap();
         assert!(after.contains("Jan J."));
         assert!(!after.contains("Johnny"));
+    }
+
+    #[test]
+    fn version_matches_the_typescript_text_version() {
+        // `textVersion` in src/commands/write-context.ts pins the same value.
+        assert_eq!(version_of("# A\n"), "aa1237b773c38dbddef583c4868aaea7");
+    }
+
+    #[test]
+    fn holds_back_an_automated_re_revert_but_lets_the_user_through() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        let by = |author: &str, content: &str| {
+            let reason = (author != "user").then_some("r");
+            write(request(
+                page.clone(),
+                content,
+                BaseVersion::Any,
+                author,
+                reason,
+            ))
+            .unwrap()
+        };
+        by("plugin:linker", "# Cat\nLinked\n");
+        by("user", "# Cat\nUser wording\n");
+        let held = by("plugin:linker", "# Cat\nLinked\n");
+        assert!(matches!(held, WriteOutcome::Held { ref kind, .. } if kind == "re-revert"));
+        assert_eq!(fs::read_to_string(&page).unwrap(), "# Cat\nUser wording\n");
+        assert_eq!(change_records(dir.path(), "wiki/cat.md").len(), 2);
+        // A different change by the same plugin is fine.
+        assert!(matches!(
+            by("plugin:linker", "# Cat\nUser wording\nMore\n"),
+            WriteOutcome::Written { .. }
+        ));
+    }
+
+    #[test]
+    fn detects_a_flip_loop_within_a_week_only() {
+        let now = chrono::Utc::now();
+        let record = |author: &str, version: &str, days_ago: i64| ChangeRecord {
+            time: (now - chrono::TimeDelta::days(days_ago))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            path: "wiki/a.md".to_string(),
+            author: author.to_string(),
+            action: "update".to_string(),
+            reason: None,
+            evidence: Vec::new(),
+            run: None,
+            version: Some(version.to_string()),
+        };
+        // Newest first; the same author flips, so it is not a re-revert.
+        let recent = vec![
+            record("plugin:a", "v2", 0),
+            record("plugin:a", "v1", 1),
+            record("plugin:a", "v2", 2),
+            record("plugin:a", "v1", 3),
+        ];
+        let found = detect_edit_conflict(&recent, "plugin:a", "v1", now);
+        assert_eq!(found.map(|(kind, _)| kind).as_deref(), Some("loop"));
+        let old: Vec<_> = recent
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                r.time = (now - chrono::TimeDelta::days(30))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                r
+            })
+            .collect();
+        assert!(detect_edit_conflict(&old, "plugin:a", "v1", now).is_none());
+        assert!(detect_edit_conflict(&recent, "plugin:a", "v3", now).is_none());
+    }
+
+    #[test]
+    fn moves_change_records_with_a_renamed_or_merged_page() {
+        let dir = project();
+        let old = dir.path().join("wiki/sources/old.md");
+        let new = dir.path().join("wiki/sources/new.md");
+        write(request(
+            old.clone(),
+            "# Old\n",
+            BaseVersion::Any,
+            "ingest",
+            Some("Created"),
+        ))
+        .unwrap();
+        write(request(
+            new.clone(),
+            "# Old\n",
+            BaseVersion::Any,
+            "maintenance:source-lifecycle",
+            Some("Moved"),
+        ))
+        .unwrap();
+        fs::remove_file(&old).unwrap();
+        move_records(
+            dir.path(),
+            "wiki/sources/old.md",
+            "wiki/sources/new.md",
+            "rename",
+            "maintenance:source-lifecycle",
+            Some("Source renamed".to_string()),
+        )
+        .unwrap();
+        assert!(change_records(dir.path(), "wiki/sources/old.md").is_empty());
+        let moved = change_records(dir.path(), "wiki/sources/new.md");
+        let actions: Vec<_> = moved.iter().map(|r| r.action.as_str()).collect();
+        assert_eq!(actions, vec!["create", "create", "rename"]);
+        assert!(moved.iter().all(|r| r.path == "wiki/sources/new.md"));
+        assert_eq!(moved[2].evidence, vec!["wiki/sources/old.md".to_string()]);
+        assert_eq!(moved[2].version, Some(version_of("# Old\n")));
+
+        assert!(move_records(dir.path(), "wiki/a.md", "wiki/a.md", "merge", "user", None).is_err());
+        assert!(move_records(dir.path(), "wiki/a.md", "wiki/b.md", "copy", "user", None).is_err());
+        assert!(move_records(
+            dir.path(),
+            ".llm-wiki/x",
+            "wiki/b.md",
+            "merge",
+            "user",
+            None
+        )
+        .is_err());
     }
 
     #[test]

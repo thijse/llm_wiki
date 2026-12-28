@@ -3,9 +3,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { currentWriteAuthor, setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
-import { detectEditConflictPattern, submitChangeset } from "@/lib/change-service"
+import { submitChangeset } from "@/lib/change-service"
 import {
-  contentVersionHex,
   generateWithModelRole,
   getWikiReadiness,
   isProviderAllowedForDataClass,
@@ -22,7 +21,7 @@ import { createRunStops } from "@/lib/runs"
 const mockStreamChat = vi.hoisted(() => vi.fn())
 const mockInvoke = vi.hoisted(() => vi.fn())
 const mockEnqueueInactive = vi.hoisted(() => vi.fn(async () => ["task_1"]))
-const changeRecordsByFile = new Map<string, Array<{ time: string; path: string; author: string; action: "create" | "update" | "delete"; version?: string }>>()
+const heldWrites = new Set<string>()
 
 vi.mock("@/lib/llm-client", () => ({
   streamChat: mockStreamChat,
@@ -31,11 +30,6 @@ vi.mock("@/lib/llm-client", () => ({
 vi.mock("@/commands/host", () => ({
   invoke: mockInvoke,
   loadStore: async () => ({ get: async () => ({}) }),
-}))
-
-vi.mock("@/commands/change-records", () => ({
-  getChangeRecords: async (_projectPath: string, filePath: string) =>
-    changeRecordsByFile.get(filePath.replace(/\\/g, "/")) ?? [],
 }))
 
 vi.mock("@/lib/ingest-queue", () => ({
@@ -58,8 +52,15 @@ vi.mock("@/commands/fs", () => ({
   },
   readFile: async (p: string) => fs.readFile(p, "utf8"),
   writeFile: async (p: string, content: string) => {
+    if (heldWrites.has(p.replace(/\\/g, "/"))) {
+      throw new Error(`Held (re-revert): "plugin:linker" tried to undo a change just made by "user"`)
+    }
     await fs.mkdir(path.dirname(p), { recursive: true })
     await fs.writeFile(p, content, "utf8")
+  },
+  parseHeldWrite: (err: unknown) => {
+    const match = /Held \((re-revert|loop)\): (.+)$/s.exec(err instanceof Error ? err.message : String(err))
+    return match ? { kind: match[1], reason: match[2] } : null
   },
   writeFileAtomic: async (p: string, content: string) => {
     await fs.mkdir(path.dirname(p), { recursive: true })
@@ -76,7 +77,7 @@ describe("Phase 6 shared platform services", () => {
   let addedReviews: NewReviewItem[] = []
 
   beforeEach(async () => {
-    changeRecordsByFile.clear()
+    heldWrites.clear()
     addedReviews = []
     mockStreamChat.mockReset()
     mockInvoke.mockReset()
@@ -295,19 +296,15 @@ describe("Phase 6 shared platform services", () => {
     expect(receipts2[0]?.outcome).toBe("discussion")
     expect(addedReviews.some((r) => r.type === "discussion")).toBe(true)
 
-    // Re-revert detection: reverting a change just made by another author becomes a discussion.
-    const v1 = await contentVersionHex("# Reverted\n")
-    const v2 = await contentVersionHex("# Current\n")
-    expect(
-      detectEditConflictPattern(
-        [
-          { time: new Date().toISOString(), path: "wiki/a.md", author: "user", action: "update", version: v2 },
-          { time: new Date().toISOString(), path: "wiki/a.md", author: "plugin:linker", action: "update", version: v1 },
-        ],
-        "plugin:linker",
-        v1,
-      )?.kind,
-    ).toBe("re-revert")
+    // The write gate holds a re-revert back; the change becomes a discussion, not an error.
+    heldWrites.add(`${projectDir.replace(/\\/g, "/")}/wiki/concepts/three.md`)
+    const receipts3 = await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:linker",
+      changes: [{ path: "wiki/concepts/three.md", content: "# Old\n", reason: "Restore wording" }],
+    })
+    expect(receipts3[0]).toMatchObject({ outcome: "discussion", note: expect.stringContaining("tried to undo") })
+    expect(addedReviews.some((r) => r.title === "Edit conflict (re-revert) on wiki/concepts/three.md")).toBe(true)
   })
 
   it("submits source batches with receipts, skips unchanged items, enforces stable paths, and holds back bulk deletes", async () => {

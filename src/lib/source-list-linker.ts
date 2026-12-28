@@ -1,5 +1,5 @@
 import { listDirectory, readFile, writeFile } from "@/commands/fs"
-import { withWriteAuthor } from "@/commands/write-context"
+import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { isProtectedFromIngest } from "@/lib/owned-sections"
 import { getFileName, getFileStem, getRelativePath, normalizePath } from "@/lib/path-utils"
@@ -217,7 +217,7 @@ export async function runSourceListLinker(
           evidence: sorted.slice(0, 20).map((s) => s.relPath),
           run,
         },
-        () => writeFile(fullPath, next),
+        () => basedOn(content, () => writeFile(fullPath, next)),
       )
       updatedPages += 1
     }
