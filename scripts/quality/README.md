@@ -17,8 +17,9 @@ A few words used below:
 ## Quick start
 
 ```sh
-npm run lint                     # the default tools (oxlint, ipc); the same as: node scripts/quality/run.mjs
+npm run lint                     # the default tools (oxlint, ipc, silent-catch, architecture); the same as: node scripts/quality/run.mjs
 npm run lint:rust                # clippy (slow: it compiles the Rust code)
+npm run report:duplicates        # copied code, only counted (see "Checks for quickly written code")
 node scripts/quality/run.mjs --changed          # only the files you changed since the last commit
 node scripts/quality/run.mjs --help
 node scripts/quality/run.mjs --list-tools
@@ -203,7 +204,7 @@ New findings are listed in full; accepted ones only as a count. The format name 
 ```json
 {
   "baseline": "quality/baseline.json",
-  "defaultTools": ["oxlint", "ipc"],
+  "defaultTools": ["oxlint", "ipc", "silent-catch", "architecture"],
   "tools": {
     "oxlint": { "description": "...", "command": ["npx", "--no-install", "oxlint", "--type-aware", "-f", "json", "src"], "format": "oxlint-json", "okExitCodes": [0, 1] },
     "clippy": { "description": "...", "command": ["cargo", "clippy", "--all-targets", "--message-format=json"], "cwd": "src-tauri", "format": "cargo-json" }
@@ -245,6 +246,62 @@ The tool's name is stored as `finding.tool`, so the baseline, the policy and the
 
 Only for a tool that has no SARIF or JSON output: add a converter function to `adapters.mjs` (it takes the text and returns `{ findings, failures }`), add it to `ADAPTERS`, and write tests for a normal run, an empty run and a broken run.
 
+## Checks for quickly written code
+
+Code that is written fast, by people or by AI tools, tends to have the same weak spots: errors that disappear without a trace, code that reaches into parts of the program where it does not belong, tests that pass without testing anything, and the same helper copied into several files. The checks below look for exactly those. Each one was tried out first, and each one caught a mistake that was planted on purpose before it was added here.
+
+| Check | What it looks for | Outcome of a new finding | When it runs |
+|---|---|---|---|
+| `silent-catch` | Error handlers that do nothing, such as `.catch(() => {})` | BLOCK | Every lint run |
+| `architecture` | Folders that import from folders they should not use, and import cycles | BLOCK | Every lint run |
+| Test rules in Oxlint | Tests that test nothing, forgotten `.only`, a missing `await` before an `expect` | BLOCK, or REVIEW for the milder ones | Every lint run |
+| `duplicates` | Blocks of code that were copied | Only counted | By hand: `npm run report:duplicates` |
+| Mutation testing | Tests that do not notice when the code changes | Only read by a person | By hand, see below |
+
+The old findings of each check are in the baseline, so only new ones fail.
+
+### Errors that disappear (`silent-catch`)
+
+When the program saves a file and the save fails, the error is passed to the error handler of that action. If the handler is empty, nobody hears about it: the screen shows the change, but it was never written to disk. `scripts/quality/check-silent-catch.mjs` finds these empty handlers in `src/` (tests are skipped).
+
+What to do with a finding:
+
+- If the error matters (a save, a write, a setting), handle it: show a message, log it, or pass it on. First write a test that makes the action fail, and check that the test notices the problem.
+- If the error really does not matter, keep the empty handler and write a short comment inside it that says why. For example `.catch(() => { /* the folder may already exist */ })`. The check accepts a handler with a comment, because the comment tells the next reader that it was a choice.
+
+### Folder rules (`architecture`)
+
+The file `.fallowrc.json` divides `src/` into zones (groups of folders), such as `commands`, `lib`, `stores`, `worker` and `components`, and lists which zones each zone may import from. For example, the background worker (`src/worker`) may not use the screen's stores (`src/stores`), because the worker runs without a screen. An import of only a type (`import type ...`) is allowed in a few places, because it disappears when the program is built. Test files are in their own zone and may import anything.
+
+The tool, Fallow, follows every kind of import, also relative paths like `../stores/...`. It also reports import cycles: two files that import each other, which can make one of them load before the other is ready. To add a folder to `src/`, add it to a zone in `.fallowrc.json`.
+
+### Test rules
+
+These rules from Oxlint's `vitest` plugin apply to test files only (`.oxlintrc.json`, in the section for tests):
+
+| Rule | Why |
+|---|---|
+| `no-focused-tests` | `it.only` makes the test runner skip all other tests in the file. It is easy to forget. |
+| `valid-expect` | An `expect(...).resolves` or `.rejects` without `await` never fails the test. |
+| `no-identical-title`, `no-standalone-expect` | Two tests with the same name, or an `expect` outside a test. |
+| `expect-expect` (REVIEW) | A test with no `expect` passes whatever the code does. |
+| `no-disabled-tests` (REVIEW) | A skipped test (`it.skip`) is shown, so it is not forgotten. |
+
+### Copied code (`duplicates`)
+
+`npm run report:duplicates` runs `fallow dupes` through the runner and only counts the copied blocks. Built files and copied libraries are left out through `ignorePatterns` in `.fallowrc.json`. To see where the copies are, run `npx fallow dupes`. Not every copy has to be merged: a repeated piece of screen layout is often fine. Copies of the same calculation are worth merging, because a fix in one copy is easily missed in the other.
+
+### Mutation testing
+
+A mutation tool makes a small change to the code, for example it turns `>` into `>=` or `true` into `false`, and then runs the tests. If the tests still pass, that change "survived": the tests did not notice it. A surviving change shows a test that is missing or too weak. Fallow can do this for TypeScript files. It is slow, because the tests run again for every change, so use it on one or two small files with pure logic at a time:
+
+```sh
+npx fallow mutation --plan src/lib/source-watch-config.ts        # only lists the changes; runs nothing
+npx fallow mutation src/lib/source-watch-config.ts --max-mutants 60 --concurrency 6
+```
+
+The second command took about 3 minutes for 60 changes. Do not add it to a check level, and do not aim for a fixed score. Read the surviving changes, and add a test where one shows a real gap.
+
 ## For coding agents
 
 - Run `npm run check` (the quick level) after editing, and `npm run quality` (the standard level) before committing. When the output says `full advised`, tell the user, and run `npm run quality:full` before pushing or deploying. It takes much longer.
@@ -262,6 +319,7 @@ Only for a tool that has no SARIF or JSON output: add a converter function to `a
 | `findings.mjs` | The core logic: matching, outcomes, expiry dates, building and cleaning up baselines. |
 | `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
 | `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
+| `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
 | `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |
 | `checks.mjs` | Logic only for the check levels: options, checking the settings, choosing steps (`when`, `changedArgs`), advising a full run, the text output. |
 | `report.mjs` | Writes `quality/report.html` and adds runs to the run log. `run.mjs` and `check.mjs` use it. |

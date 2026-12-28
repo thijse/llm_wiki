@@ -168,10 +168,11 @@ describe("ingest-queue — persistence failures", () => {
     const firstWrite = createDeferred<void>()
     mockWriteFileAtomic.mockImplementationOnce(() => firstWrite.promise)
     const first = enqueueIngest(TEST_ID, "raw/sources/first.md")
-    const rejected = expect(first).rejects.toThrow("disk full")
+    // Attach the rejection handler before the write fails, so the rejection never counts as unhandled.
+    const firstOutcome = first.then(() => null, (err: unknown) => err)
     const second = enqueueIngest(TEST_ID, "raw/sources/second.md")
     firstWrite.reject(new Error("disk full"))
-    await rejected
+    expect(await firstOutcome).toMatchObject({ message: expect.stringContaining("disk full") })
     await expect(second).resolves.toBeTypeOf("string")
     const calls = mockWriteFileAtomic.mock.calls
     const persisted = JSON.parse(calls[calls.length - 1][1]) as IngestTask[]

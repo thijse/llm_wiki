@@ -82,16 +82,15 @@ describe("getHttpFetch — Node fallback", () => {
     // without the plugin's browser-only globals blowing up. A real
     // network error or a fetch rejection is fine; a ReferenceError
     // for `window` is the regression we're catching.
+    let failure: unknown = null
     try {
       await fn("http://127.0.0.1:1/", { method: "GET" })
     } catch (err) {
-      if (err instanceof ReferenceError && /window/i.test(err.message)) {
-        throw new Error(
-          `Node fallback regressed — getHttpFetch() returned something that touches window: ${err.message}`,
-        )
-      }
-      // Any other error (ECONNREFUSED / TypeError) is expected and fine.
+      failure = err
     }
+    // Any other error (ECONNREFUSED / TypeError) is expected and fine.
+    const touchesWindow = failure instanceof ReferenceError && /window/i.test(failure.message)
+    expect(touchesWindow).toBe(false)
   })
 
   it("is cached: two calls return the same function reference", async () => {

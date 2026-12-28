@@ -1,0 +1,178 @@
+{
+  "boundaries": {
+    "zones": [
+      {
+        "name": "tests",
+        "patterns": [
+          "src/**/*.test.ts",
+          "src/**/*.test.tsx",
+          "src/test-helpers/**"
+        ]
+      },
+      {
+        "name": "commands",
+        "patterns": [
+          "src/commands/**"
+        ]
+      },
+      {
+        "name": "components",
+        "patterns": [
+          "src/components/**",
+          "src/hooks/**",
+          "src/App.tsx",
+          "src/main.tsx"
+        ]
+      },
+      {
+        "name": "stores",
+        "patterns": [
+          "src/stores/**"
+        ]
+      },
+      {
+        "name": "i18n",
+        "patterns": [
+          "src/i18n/**"
+        ]
+      },
+      {
+        "name": "lib",
+        "patterns": [
+          "src/lib/**"
+        ]
+      },
+      {
+        "name": "ports",
+        "patterns": [
+          "src/ports/**"
+        ]
+      },
+      {
+        "name": "rpc",
+        "patterns": [
+          "src/rpc/**"
+        ]
+      },
+      {
+        "name": "types",
+        "patterns": [
+          "src/types/**"
+        ]
+      },
+      {
+        "name": "worker",
+        "patterns": [
+          "src/worker/**"
+        ]
+      },
+      {
+        "name": "plugin-sdk",
+        "patterns": [
+          "src/plugin-sdk/**"
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "from": "types",
+        "allow": []
+      },
+      {
+        "from": "rpc",
+        "allow": [
+          "types"
+        ]
+      },
+      {
+        "from": "commands",
+        "allow": [
+          "types",
+          "rpc"
+        ],
+        "allowTypeOnly": [
+          "lib",
+          "stores"
+        ]
+      },
+      {
+        "from": "stores",
+        "allow": [
+          "types",
+          "commands",
+          "lib",
+          "i18n",
+          "ports"
+        ]
+      },
+      {
+        "from": "lib",
+        "allow": [
+          "types",
+          "commands",
+          "rpc",
+          "ports",
+          "stores",
+          "i18n"
+        ],
+        "allowTypeOnly": [
+          "worker"
+        ]
+      },
+      {
+        "from": "ports",
+        "allow": [
+          "types",
+          "commands",
+          "lib",
+          "rpc",
+          "stores"
+        ]
+      },
+      {
+        "from": "worker",
+        "allow": [
+          "types",
+          "commands",
+          "lib",
+          "rpc",
+          "ports"
+        ],
+        "allowTypeOnly": [
+          "stores"
+        ]
+      },
+      {
+        "from": "plugin-sdk",
+        "allow": [
+          "types",
+          "lib",
+          "rpc"
+        ]
+      },
+      {
+        "from": "components",
+        "allow": [
+          "types",
+          "commands",
+          "lib",
+          "rpc",
+          "ports",
+          "stores",
+          "i18n",
+          "components"
+        ]
+      }
+    ]
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "dist-plugins/**",
+    "dist-worker/**",
+    "examples/**/worker.mjs",
+    "extension/Readability.js",
+    "extension/Turndown.js",
+    "src-tauri/**",
+    "mcp-server/dist/**"
+  ]
+}

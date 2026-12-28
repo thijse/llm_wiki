@@ -1,6 +1,6 @@
 {
   "baseline": "quality/baseline.json",
-  "defaultTools": ["oxlint", "ipc"],
+  "defaultTools": ["oxlint", "ipc", "silent-catch", "architecture"],
   "tools": {
     "oxlint": {
       "description": "TypeScript/React lint with type-aware rules (.oxlintrc.json)",
@@ -13,6 +13,24 @@
       "command": ["node", "scripts/quality/check-ipc.mjs", "--json"],
       "format": "findings-json",
       "okExitCodes": [0, 1]
+    },
+    "silent-catch": {
+      "description": "Promise error handlers that drop the error, such as .catch(() => {})",
+      "command": ["node", "scripts/quality/check-silent-catch.mjs", "--json"],
+      "format": "findings-json",
+      "okExitCodes": [0, 1]
+    },
+    "architecture": {
+      "description": "Import cycles and the folder rules in .fallowrc.json (fallow architecture, about 1 s)",
+      "command": ["npx", "--no-install", "fallow", "architecture", "--quiet", "--format", "sarif"],
+      "format": "sarif",
+      "okExitCodes": [0, 1]
+    },
+    "duplicates": {
+      "description": "Copied blocks of code (fallow dupes); a report for cleanup, not run by default",
+      "command": ["npx", "--no-install", "fallow", "dupes", "--quiet", "--format", "sarif"],
+      "format": "sarif",
+      "okExitCodes": [0]
     },
     "clippy": {
       "description": "Rust lints (slow: compiles the crate in check mode)",
@@ -36,7 +54,8 @@
       "clippy::allow_attributes_without_reason",
       "clippy::dbg_macro",
       "clippy::todo",
-      "clippy::unimplemented"
+      "clippy::unimplemented",
+      "silent-catch:silent-catch"
     ],
     "report": [
       "clippy::too_many_lines",
@@ -46,7 +65,8 @@
       "korsai:untyped-json",
       "korsai:bool-literal-argument",
       "korsai:single-instantiation-generic",
-      "korsai:long-file"
+      "korsai:long-file",
+      "duplicates:fallow/code-duplication"
     ]
   },
   "checks": {
@@ -67,11 +87,11 @@
     ],
     "steps": [
       { "name": "typecheck", "lane": "ts", "levels": ["quick", "standard", "full"], "when": ["src/", "scripts/", "tests/", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json", "vite.config.ts"], "command": ["npm", "run", "typecheck"] },
-      { "name": "lint-changed", "lane": "ts", "levels": ["quick"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", "quality/"], "command": ["node", "scripts/quality/run.mjs", "--changed"] },
+      { "name": "lint-changed", "lane": "ts", "levels": ["quick"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", ".fallowrc.json", "quality/"], "command": ["node", "scripts/quality/run.mjs", "--changed"] },
       { "name": "tests-changed", "lane": "ts", "levels": ["quick"], "when": ["src/", "scripts/", "tests/"], "command": ["npm", "run", "test:mocks", "--", "--changed", "--passWithNoTests", "--testTimeout=15000"] },
       { "name": "clippy-changed", "lane": "rust", "levels": ["quick"], "when": ["src-tauri/"], "command": ["node", "scripts/quality/run.mjs", "--tools=clippy", "--changed"] },
       { "name": "rust-tests-changed", "lane": "rust", "levels": ["quick"], "when": ["src-tauri/src/"], "changedArgs": { "under": "src-tauri/src/", "style": "rust-module" }, "command": ["cargo", "test", "--profile", "fast", "--lib", "--manifest-path", "src-tauri/Cargo.toml", "--"] },
-      { "name": "lint", "lane": "ts", "levels": ["standard", "full"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", "quality/", "package.json", "tsconfig.json", "tsconfig.app.json"], "command": ["npm", "run", "lint"] },
+      { "name": "lint", "lane": "ts", "levels": ["standard", "full"], "when": ["src/", "src-tauri/src/", ".oxlintrc.json", ".fallowrc.json", "scripts/quality/", "quality/", "package.json", "tsconfig.json", "tsconfig.app.json"], "command": ["npm", "run", "lint"] },
       { "name": "tests", "lane": "ts", "levels": ["standard", "full"], "when": ["src/", "scripts/", "tests/", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.app.json", "vite.config.ts"], "command": ["npm", "run", "test:mocks", "--", "--testTimeout=15000"] },
       { "name": "mcp-typecheck", "lane": "ts", "levels": ["standard", "full"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "run", "typecheck"] },
       { "name": "mcp-tests", "lane": "ts", "levels": ["standard", "full"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "test"] },
