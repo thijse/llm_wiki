@@ -36,7 +36,10 @@
   "updateBanner": {
     "message": "Доступна версия {{version}}",
     "openDownload": "Открыть страницу загрузки",
-    "dismiss": "Скрыть"
+    "dismiss": "Скрыть",
+    "runsActive": "Задача ещё выполняется ({{count}}). Установка сейчас её прервёт.",
+    "runsActive_other": "Задачи ещё выполняются ({{count}}). Установка сейчас их прервёт.",
+    "remindWhenIdle": "Напомнить, когда закончат"
   },
   "welcome": {
     "newProject": "Новый проект",

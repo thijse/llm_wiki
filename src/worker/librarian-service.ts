@@ -17,6 +17,7 @@ import {
   savePeopleRulesFileText,
 } from "@/lib/people-rules"
 import { stringifyCommentedJson } from "@/lib/commented-json"
+import { parseRepeatKey, repeatKeys } from "@/lib/repeat-keys"
 import { runSourceListLinker } from "@/lib/source-list-linker"
 import {
   getTriageInboxItems,
@@ -87,7 +88,9 @@ export function registerLibrarianService(peer: RpcPeer): void {
         ? rawId
         : "all"
     const trigger = isRecord(params) && typeof params.trigger === "string" ? params.trigger : undefined
-    return runLibrarians(stringParam(params, "projectPath"), id, trigger)
+    const projectPath = stringParam(params, "projectPath")
+    const key = parseRepeatKey(isRecord(params) ? params.idempotencyKey : undefined)
+    return repeatKeys.runOnce(projectPath, `librarians.run:${id}`, key, () => runLibrarians(projectPath, id, trigger))
   })
   peer.handle("librarians.stop", () => {
     stopLibrarian()

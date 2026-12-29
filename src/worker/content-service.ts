@@ -7,6 +7,7 @@ import {
   parseSourceRecords,
   parseSubmittedChanges,
 } from "@/lib/service-requests"
+import { parseRepeatKey, repeatKeys } from "@/lib/repeat-keys"
 import { getSourceSubmissionStatus, submitSourceBatch } from "@/lib/source-submission"
 import { isRecord, stringParam } from "@/rpc/params"
 import type { RpcPeer } from "@/rpc/peer"
@@ -56,13 +57,18 @@ export function registerContentService(peer: RpcPeer): void {
         warnings: [],
       }
     }
-    return submitSourceBatch({
-      projectPath: stringParam(params, "projectPath"),
-      importerId: importerIdFor(author),
-      author,
-      records,
-      ...parseSourceBatchOptions(p),
-    })
+    const projectPath = stringParam(params, "projectPath")
+    const key = parseRepeatKey(p.idempotencyKey)
+    // Dry runs return above, so a key here always belongs to a real submission.
+    return repeatKeys.runOnce(projectPath, `sources.submit:${author}`, key, () =>
+      submitSourceBatch({
+        projectPath,
+        importerId: importerIdFor(author),
+        author,
+        records,
+        ...parseSourceBatchOptions(p),
+      }),
+    )
   })
 
   peer.handle("sources.status", async (params) =>

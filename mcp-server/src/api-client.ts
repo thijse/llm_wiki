@@ -416,21 +416,23 @@ export class LlmWikiApiClient {
     return this.request(`/projects/${encodeURIComponent(projectId)}/runs`)
   }
 
-  async runLibrarians(projectId = "current", id = "all"): Promise<Record<string, unknown>> {
+  async runLibrarians(projectId = "current", id = "all", repeatKey?: string): Promise<Record<string, unknown>> {
     return this.request(`/projects/${encodeURIComponent(projectId)}/librarians/run`, {
       method: "POST",
       body: { id, trigger: "mcp" },
+      repeatKey,
     })
   }
 
   async runPlugin(
     projectId = "current",
     pluginId: string,
-    options: { command?: string; dryRun?: boolean } = {},
+    options: { command?: string; dryRun?: boolean; repeatKey?: string } = {},
   ): Promise<Record<string, unknown>> {
     return this.request(`/projects/${encodeURIComponent(projectId)}/plugins/run`, {
       method: "POST",
       body: { pluginId, trigger: "mcp", dryRun: options.dryRun === true, command: options.command },
+      repeatKey: options.repeatKey,
     })
   }
 
@@ -483,8 +485,9 @@ export class LlmWikiApiClient {
   async submitSources(
     projectId = "current",
     body: { client: string; records: unknown[]; [key: string]: unknown },
+    repeatKey?: string,
   ): Promise<Record<string, unknown>> {
-    return this.request(`/projects/${encodeURIComponent(projectId)}/sources/submit`, { method: "POST", body })
+    return this.request(`/projects/${encodeURIComponent(projectId)}/sources/submit`, { method: "POST", body, repeatKey })
   }
 
   async sourceStatus(projectId = "current", client: string, path: string): Promise<Record<string, unknown>> {
@@ -516,13 +519,17 @@ export class LlmWikiApiClient {
     }
   }
 
-  private async request(path: string, options: { method?: "GET" | "POST" | "DELETE"; body?: unknown; auth?: boolean } = {}): Promise<Record<string, unknown>> {
+  private async request(
+    path: string,
+    options: { method?: "GET" | "POST" | "DELETE"; body?: unknown; auth?: boolean; repeatKey?: string } = {},
+  ): Promise<Record<string, unknown>> {
     const url = `${this.baseUrl}${apiPath(path)}`
     const headers: Record<string, string> = { Accept: "application/json" }
     if (options.auth !== false && this.token?.trim()) {
       headers.Authorization = `Bearer ${this.token.trim()}`
     }
     if (options.body !== undefined) headers["Content-Type"] = "application/json"
+    if (options.repeatKey?.trim()) headers["Idempotency-Key"] = options.repeatKey.trim()
 
     let response: Response
     try {

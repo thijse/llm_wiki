@@ -75,7 +75,11 @@ export function runWorker(io: WorkerIo): RpcPeer {
     const nextSettings = recordParam(params, "settings") as WorkflowSettings
     worker.setSettings(nextSettings)
     if (nextSettings.project?.path) {
-      automation.notifyProjectOpened(nextSettings.project.path).catch(() => undefined)
+      const projectPath = nextSettings.project.path
+      automation.notifyProjectOpened(projectPath).catch(() => undefined)
+      automation.resumeInterrupted(projectPath).catch((err: unknown) => {
+        io.log("warn", `Could not check for interrupted runs: ${err instanceof Error ? err.message : String(err)}`)
+      })
     }
   })
   peer.handle("activity.list", () => worker.activityItems())
@@ -92,7 +96,7 @@ export function runWorker(io: WorkerIo): RpcPeer {
   registerLibrarianService(peer)
   registerEmbeddingService(peer, publish)
   registerContentService(peer)
-  const automation = registerPluginService(peer, { publish })
+  const automation = registerPluginService(peer, { publish, listRuns: (projectPath) => runLedger.list(projectPath) })
   // Load bundled & installed plugin subscriptions at worker start so after-activity chains are active immediately.
   automation.refreshFromRegistry().catch(() => undefined)
   const completedRunIds = new Set<string>()

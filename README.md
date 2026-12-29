@@ -572,6 +572,8 @@ LLM Wiki ships a built-in local HTTP API at `http://127.0.0.1:19828` (token-prot
 - `GET /api/v1/projects/{id}/runs`: list recent activity runs and statistics from the background worker
 - `POST /api/v1/projects/{id}/librarians/run`: run a built-in librarian (`list-builder`, `source-list-linker`, `people-name-resolver`, or `all`)
 - `POST /api/v1/projects/{id}/plugins/run`: run an installed plugin by `pluginId`
+- `POST /api/v1/projects/{id}/sources/submit`: add or update source documents from an outside program
+- Retries are safe on `plugins/run`, `librarians/run` and `sources/submit`: send an `Idempotency-Key` header (or an `idempotencyKey` field), and a retry with the same key within a day returns the first result (with `"repeated": true`) instead of doing the work twice
 - `GET /api/v1/projects/{id}/ingest/status` — ingest queue counts, paused state, and up to 100 unfinished tasks (`omittedTasks` counts the rest)
 - `POST /api/v1/projects/{id}/ingest/pause`, `…/ingest/resume`, `…/ingest/retry-failed`: control the ingest queue
 

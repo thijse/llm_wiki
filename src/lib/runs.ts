@@ -45,6 +45,18 @@ export interface RunRecord {
   stoppable?: boolean
   error?: string
   log: RunLogLine[]
+  /** How to start the run again after an interruption; only set for runs that can resume. */
+  resume?: RunResume
+  /** Set on the run that the worker started again; it is not resumed a second time. */
+  resumedFrom?: string
+}
+
+/** A plugin command to start again, with the input it had. */
+export interface RunResume {
+  pluginId: string
+  command: string
+  input?: Record<string, unknown>
+  idempotencyKey?: string
 }
 
 export interface RunStart {
@@ -55,6 +67,8 @@ export interface RunStart {
   trigger?: string
   step?: string
   progress?: RunProgress
+  resume?: RunResume
+  resumedFrom?: string
 }
 
 export interface RunUpdate {
@@ -142,7 +156,8 @@ export function runsPortFrom(apply: (op: RunOp) => void, stops: RunStops = creat
   }
 }
 
-function pathKey(path: string): string {
+/** A project path in one form, so `C:\W\` and `c:/w` count as the same project. */
+export function pathKey(path: string): string {
   const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "")
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//") ? normalized.toLowerCase() : normalized
 }
@@ -213,6 +228,17 @@ export function applyRunOp(runs: RunRecord[], op: RunOp): { runs: RunRecord[]; c
 /** Runs saved as running belonged to a process that is gone: they were interrupted. */
 export function markInterrupted(runs: RunRecord[], at: number): RunRecord[] {
   return runs.map((run) => (run.state === "running" ? { ...run, state: "interrupted", endedAt: at, stoppable: undefined } : run))
+}
+
+/**
+ * Interrupted runs to start once more: they can resume, were not themselves a resume
+ * (so a run that crashes the worker every time does not loop), and nothing resumed them yet.
+ */
+export function runsToResume(runs: RunRecord[]): RunRecord[] {
+  const alreadyResumed = new Set(runs.map((run) => run.resumedFrom).filter(Boolean))
+  return runs.filter(
+    (run) => run.state === "interrupted" && run.resume && !run.resumedFrom && !alreadyResumed.has(run.id),
+  )
 }
 
 function isRunRecord(value: unknown): value is RunRecord {

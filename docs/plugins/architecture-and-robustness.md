@@ -24,6 +24,7 @@ When a plugin adds a managed block to an existing wiki page (such as a person's 
 - Use `upsertHeaderOwnedSection` when the block belongs at the top of the page directly beneath the `# Title` heading (for example, profile cards and photos on `wiki/people/` pages).
 - Use `upsertOwnedSection` when the block belongs at the bottom of the page (for example, `See also` links).
 - Never overwrite content outside your own markers. If a user edits inside your owned markers in the LLM Wiki editor, the host records that human edit and stops automatic tools from overwriting it.
+- Don't undo another author's recent change. The write gate compares each owned section and each frontmatter field with its history. When your write would put one of them back the way it was before another author just changed it, or a section keeps switching between two versions within a week, the write is held and becomes a discussion item in Review. Other text on the page may change at the same time; that does not hide the undo. Ingest merges are not held this way: ingest gets the list of recent changes instead.
 
 ## Source sync safety (cursor vs full listing)
 
@@ -43,6 +44,8 @@ When calling `sources.submit`:
    - **Child MCP servers (for example `msteams-mcp`):** Spawn with `windowsHide: true`, attach `error` and `exit` handlers so pending RPC promises reject instead of hanging forever, enforce timeouts on `initialize` and tool calls, restrict callable tools to a read-only allowlist, and terminate the child process in a `finally` block.
    - **Windows Job Objects:** The host assigns spawned plugin processes to a Windows Job Object so any child helpers spawned by a plugin are cleaned up automatically if the plugin crashes or is stopped.
 5. **Handle `dryRun` and empty results gracefully.** Returning `{ summary: "Up to date; no new items" }` with zero records is normal and should succeed cleanly.
+6. **Plan for interruptions.** When the app or the background worker stops in the middle of a run, the run shows as "interrupted". If the command is marked `"resumable": true` in `plugin.json`, LLM Wiki starts it once more when the project opens, with `ctx.trigger` set to `"resume"`. Save progress with `ctx.state` as you go, so the second start continues instead of starting over (see [manifest-and-hooks.md](manifest-and-hooks.md)).
+7. **Starting the same work twice.** A program that starts a run through the local API or MCP can send a repeat-safe key (the `Idempotency-Key` header, or `idempotency_key` in MCP). A retry with the same key within a day gets the first result back instead of a second run.
 
 ## Testing requirements
 

@@ -36,7 +36,10 @@
   "updateBanner": {
     "message": "La versione {{version}} è disponibile",
     "openDownload": "Apri la pagina di download",
-    "dismiss": "Nascondi"
+    "dismiss": "Nascondi",
+    "runsActive": "{{count}} attività è ancora in corso. Installare ora la interrompe.",
+    "runsActive_other": "{{count}} attività sono ancora in corso. Installare ora le interrompe.",
+    "remindWhenIdle": "Avvisami quando finiscono"
   },
   "welcome": {
     "newProject": "Nuovo progetto",

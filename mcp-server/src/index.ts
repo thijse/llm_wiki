@@ -33,6 +33,10 @@ const CLIENT_PROPERTY = {
   type: "string",
   description: "Short name of your tool (letters, digits, - _ .). The app records your changes as api:<client>. Defaults to mcp.",
 }
+const IDEMPOTENCY_KEY_PROPERTY = {
+  type: "string",
+  description: "Optional. Send the same key when you retry (for example after a timeout): the app returns the first result instead of doing the work twice. Kept for a day.",
+}
 const MAX_TEXT_BYTES = 120_000
 const MAX_WRITE_PAGE_BYTES = 2 * 1024 * 1024
 
@@ -324,6 +328,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           checkpoint: { type: "string", description: "Your sync position, saved after the records are stored." },
           deleted_ids: { type: "array", items: { type: "string" }, description: "Ids removed upstream since the last call." },
           dry_run: { type: "boolean" },
+          idempotency_key: IDEMPOTENCY_KEY_PROPERTY,
         },
         required: ["records"],
         additionalProperties: false,
@@ -360,6 +365,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           project_id: PROJECT_ID_PROPERTY,
           id: { type: "string", description: "Librarian id, or 'all'. Defaults to all." },
+          idempotency_key: IDEMPOTENCY_KEY_PROPERTY,
         },
         additionalProperties: false,
       },
@@ -374,6 +380,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           plugin_id: { type: "string" },
           command: { type: "string", description: "Optional plugin command." },
           dry_run: { type: "boolean", description: "Only report what the plugin would change." },
+          idempotency_key: IDEMPOTENCY_KEY_PROPERTY,
         },
         required: ["plugin_id"],
         additionalProperties: false,
@@ -604,7 +611,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           checkpoint: optionalStringArg(args.checkpoint),
           deletedIds: stringArrayArg(args.deleted_ids),
           dryRun: boolArg(args.dry_run, false),
-        })
+        }, optionalStringArg(args.idempotency_key))
         return jsonResult(result, scope)
       }
       case "llm_wiki_source_status": {
@@ -621,7 +628,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "llm_wiki_run_librarians": {
         await assertMcpEnabled()
         const scope = await resolveProjectScope(args)
-        return jsonResult(await client.runLibrarians(scope.id, optionalStringArg(args.id) ?? "all"), scope)
+        const id = optionalStringArg(args.id) ?? "all"
+        return jsonResult(await client.runLibrarians(scope.id, id, optionalStringArg(args.idempotency_key)), scope)
       }
       case "llm_wiki_run_plugin": {
         await assertMcpEnabled()
@@ -630,6 +638,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const result = await client.runPlugin(scope.id, pluginId, {
           command: optionalStringArg(args.command),
           dryRun: boolArg(args.dry_run, false),
+          repeatKey: optionalStringArg(args.idempotency_key),
         })
         return jsonResult(result, scope)
       }

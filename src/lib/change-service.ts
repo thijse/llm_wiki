@@ -4,8 +4,8 @@
  * - Proposals ("propose") and discussion notes ("discussion") go to the review queue.
  * - Protected pages, non-owner edits to owned sections, re-reverts, and 7-day flip loops
  *   automatically turn into discussion items instead of overwriting or edit-warring.
- *   The write gate in Rust detects re-reverts and loops for every author; a held write
- *   becomes a discussion here.
+ *   The write gate in Rust detects re-reverts and loops for every automated author, per owned
+ *   section and frontmatter field; a held write becomes a discussion here.
  */
 import { createDirectory, deleteFile, parseHeldWrite, readFile, writeFile } from "@/commands/fs"
 import { textVersion, withWriteAuthor } from "@/commands/write-context"

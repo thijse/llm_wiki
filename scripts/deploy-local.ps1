@@ -3,7 +3,8 @@
 #   -Release     release build; needs a passed full check on this commit (npm run quality:full)
 #   -SkipChecks  no checks, for an urgent fix; says so loudly
 #   -NoBuild     install the existing build of the chosen profile
-#   -Force       stop the app even while an ingest is running (the queue resumes after the restart)
+#   -Force       stop the app even while an ingest or another run is working (the ingest queue and
+#                resumable plugin runs start again after the restart; other runs show as interrupted)
 # Windows only. The app's settings and projects are shared with any other install of the same app.
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\LLM Wiki Source",
@@ -22,21 +23,29 @@ $health = 'http://127.0.0.1:19828/health'
 
 $mode = if ($SkipChecks) { 'no checks' } elseif ($Release) { 'needs a passed full check' } else { 'standard checks' }
 Write-Host "deploy-local: $buildProfile build, $mode$(if ($NoBuild) { ', existing build' }) -> $InstallDir"
-Write-Host '  Options: -Release (needs npm run quality:full first), -SkipChecks (urgent fix), -NoBuild (reuse the build), -Force (stop during ingest), -InstallDir <folder>.'
+Write-Host '  Options: -Release (needs npm run quality:full first), -SkipChecks (urgent fix), -NoBuild (reuse the build), -Force (stop while work is running), -InstallDir <folder>.'
 
-function Test-IngestBusy {
-    if (-not (Test-Path $statePath)) { return $false }
+# What still works in the last opened project: the ingest queues and runs.json (saved within ~2 s of a change).
+function Get-BusyWork {
+    if (-not (Test-Path $statePath)) { return @() }
     $project = (Get-Content $statePath -Raw | ConvertFrom-Json).lastProject
-    if (-not $project) { return $false }
+    if (-not $project) { return @() }
     $dir = Join-Path $project.path '.llm-wiki'
+    $busy = @()
     $items = @(try { Get-Content "$dir\ingest-queue.json" -Raw | ConvertFrom-Json } catch { })
     $items += @(try { (Get-Content "$dir\file-change-queue.json" -Raw | ConvertFrom-Json).tasks } catch { })
-    [bool]($items | Where-Object { $_.status -in 'pending', 'processing' })
+    if ($items | Where-Object { $_.status -in 'pending', 'processing' }) { $busy += 'ingest' }
+    $runs = @(try { Get-Content "$dir\runs.json" -Raw | ConvertFrom-Json } catch { })
+    $busy += @($runs | Where-Object { $_.state -eq 'running' } | ForEach-Object { $_.activity })
+    @($busy | Select-Object -Unique)
 }
 
 function Stop-App {
     if (-not (Get-Process llm-wiki -ErrorAction SilentlyContinue)) { return }
-    if (-not $Force -and (Test-IngestBusy)) { throw 'An ingest is running; wait for it, or use -Force (the queue resumes after the restart).' }
+    $busy = if ($Force) { @() } else { @(Get-BusyWork) }
+    if ($busy.Count -gt 0) {
+        throw "Still working: $($busy -join ', '). Wait for it, or use -Force (the ingest queue and resumable runs start again after the restart)."
+    }
     Get-Process llm-wiki | Stop-Process
     Wait-Process llm-wiki -Timeout 20 -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -like '*com.llmwiki.app*' |

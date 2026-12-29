@@ -26,7 +26,8 @@
       "id": "run",
       "title": "Build tag index",
       "description": "Scan wiki frontmatter tags and update wiki/lists/tags-index.md.",
-      "supportsCancel": true
+      "supportsCancel": true,
+      "resumable": true
     },
     {
       "id": "preview",

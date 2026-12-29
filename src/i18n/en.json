@@ -36,7 +36,10 @@
   "updateBanner": {
     "message": "Version {{version}} is available",
     "openDownload": "Open download page",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "runsActive": "{{count}} task is still working. Installing now stops it.",
+    "runsActive_other": "{{count}} tasks are still working. Installing now stops them.",
+    "remindWhenIdle": "Remind me when they finish"
   },
   "welcome": {
     "newProject": "New Project",

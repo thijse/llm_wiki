@@ -1,10 +1,11 @@
-import { useCallback } from "react"
-import { Sparkles, X, Download } from "lucide-react"
+import { useCallback, useState } from "react"
+import { Sparkles, X, Download, BellRing } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore, shouldShowUpdateBanner } from "@/stores/update-store"
 import { saveUpdateCheckState } from "@/lib/project-store"
-import { toLatestReleaseUrl } from "@/lib/update-check"
+import { toLatestReleaseUrl, type UpdateStatus } from "@/lib/update-check"
+import { useRunStore } from "@/stores/run-store"
 
 /**
  * App-wide update-available banner.
@@ -28,12 +29,26 @@ import { toLatestReleaseUrl } from "@/lib/update-check"
  * just version + one CTA + close.
  */
 export function UpdateBanner() {
-  const { t } = useTranslation()
   const visible = useUpdateStore((s) => shouldShowUpdateBanner(s))
   const result = useUpdateStore((s) => s.lastResult)
+  // Installing an update closes the app, which would interrupt these runs.
+  const runningCount = useRunStore((s) => s.runs.filter((r) => r.state === "running").length)
+  if (!visible || !result || result.kind !== "available") return null
+  return <UpdateBannerContent result={result} runningCount={runningCount} />
+}
+
+/** The banner itself, for an available update and the number of runs still working. */
+export function UpdateBannerContent({
+  result,
+  runningCount,
+}: {
+  result: Extract<UpdateStatus, { kind: "available" }>
+  runningCount: number
+}) {
+  const { t } = useTranslation()
+  const [remindWhenIdle, setRemindWhenIdle] = useState(false)
 
   const handleOpen = useCallback(async () => {
-    if (!result || result.kind !== "available") return
     // Send the user to `/releases/latest`, NOT the tag-specific
     // page from `release.html_url`. /latest always follows GitHub's
     // redirect to whatever is currently the most recent release —
@@ -48,7 +63,6 @@ export function UpdateBanner() {
   }, [result])
 
   const handleDismiss = useCallback(async () => {
-    if (!result || result.kind !== "available") return
     // Mark THIS remote version as dismissed; helper hides banner.
     // Future newer releases re-pop because their version doesn't
     // match dismissedVersion anymore. Persist so the choice
@@ -62,7 +76,7 @@ export function UpdateBanner() {
     })
   }, [result])
 
-  if (!visible || !result || result.kind !== "available") return null
+  if (remindWhenIdle && runningCount > 0) return null
 
   return (
     // Visual style notes:
@@ -88,7 +102,25 @@ export function UpdateBanner() {
             defaultValue: `Version ${result.remote.replace(/^v/, "")} is available`,
           })}
         </span>
+        {runningCount > 0 && (
+          <span className="truncate text-muted-foreground">
+            {t("updateBanner.runsActive", {
+              count: runningCount,
+              defaultValue: "{{count}} tasks are still working. Installing now stops them.",
+            })}
+          </span>
+        )}
       </div>
+      {runningCount > 0 && !remindWhenIdle && (
+        <button
+          type="button"
+          onClick={() => setRemindWhenIdle(true)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors hover:bg-accent"
+        >
+          <BellRing className="h-3.5 w-3.5" />
+          {t("updateBanner.remindWhenIdle", { defaultValue: "Remind me when they finish" })}
+        </button>
+      )}
       <button
         type="button"
         onClick={handleOpen}

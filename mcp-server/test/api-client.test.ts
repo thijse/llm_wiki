@@ -44,6 +44,20 @@ test("health does not send authorization", async () => {
   assert.equal((calls[0]?.headers as Record<string, string> | undefined)?.Authorization, undefined)
 })
 
+test("work-starting calls send a repeat-safe key as the Idempotency-Key header", async () => {
+  const keys: Array<string | undefined> = []
+  const fetchImpl = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    keys.push((init?.headers as Record<string, string>)["Idempotency-Key"])
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  }
+  const client = new LlmWikiApiClient({ fetchImpl })
+  await client.runPlugin("current", "tagger", { repeatKey: " k1 " })
+  await client.runLibrarians("current", "all", "k2")
+  await client.submitSources("current", { client: "mail", records: [] }, "k3")
+  await client.runPlugin("current", "tagger")
+  assert.deepEqual(keys, ["k1", "k2", "k3", undefined])
+})
+
 test("search posts JSON body to current project", async () => {
   let body = ""
   const fetchImpl = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {

@@ -276,6 +276,9 @@ describe("plugin manifest, resources, and host execution", () => {
     })
     expect(nodeRun1.state).toBe("done")
     expect(nodeRun1.stats?.credentialsLoaded).toBe(1)
+    // Its "run" command is resumable: the run record says how to start it again; the preview's does not.
+    expect(runRecords.get(nodeRun1.runId)?.resume).toEqual({ pluginId: "tag-index", command: "run" })
+    expect(runRecords.get(previewRes.runId)?.resume).toBeUndefined()
     const tagPage = await fs.readFile(path.join(projectDir, "wiki/lists/tags-index.md"), "utf8")
     expect(tagPage).toContain("# Shared Tags")
     expect(tagPage).toContain("Tags in project.")

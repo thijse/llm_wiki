@@ -130,6 +130,116 @@ pub fn detect_edit_conflict(
     None
 }
 
+fn part_label(part: &str) -> String {
+    match part.split_once(':') {
+        Some(("section", key)) => format!("the section \"{key}\""),
+        Some(("field", name)) => format!("the field \"{name}\""),
+        _ => format!("\"{part}\""),
+    }
+}
+
+/// The same checks as [`detect_edit_conflict`], for each owned section and frontmatter field
+/// that the write changes (section 8.5: free text is not checked). `records` are newest first;
+/// the history of a part ends at the first record without fingerprints (written before them).
+pub fn detect_part_conflict(
+    records: &[ChangeRecord],
+    author: &str,
+    current: &BTreeMap<String, String>,
+    proposed: &BTreeMap<String, String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<(String, String)> {
+    let history: Vec<(&ChangeRecord, &BTreeMap<String, String>)> = records
+        .iter()
+        .map_while(|r| r.parts.as_ref().map(|p| (r, p)))
+        .collect();
+    if history.is_empty() {
+        return None;
+    }
+    let changed = current
+        .keys()
+        .chain(proposed.keys())
+        .filter(|k| current.get(*k) != proposed.get(*k))
+        .collect::<std::collections::BTreeSet<_>>();
+    for part in changed {
+        let wanted = proposed.get(part);
+        let values: Vec<Option<&String>> = history.iter().map(|(_, p)| p.get(part)).collect();
+        if let Some(i) = (0..values.len().saturating_sub(1)).find(|&i| values[i] != values[i + 1]) {
+            let changer = &history[i].0.author;
+            if changer != author && values[i + 1] == wanted && values[i] != wanted {
+                return Some((
+                    "re-revert".to_string(),
+                    format!(
+                        "\"{author}\" tried to undo a change to {} just made by \"{changer}\"",
+                        part_label(part)
+                    ),
+                ));
+            }
+        }
+        let mut flips: Vec<Option<&String>> = Vec::new();
+        for ((record, _), value) in history.iter().zip(&values) {
+            let recent = chrono::DateTime::parse_from_rfc3339(&record.time)
+                .is_ok_and(|t| now.signed_duration_since(t) <= LOOP_WINDOW);
+            if !recent {
+                break;
+            }
+            if flips.last() != Some(value) {
+                flips.push(*value);
+            }
+        }
+        if flips.len() >= 4 {
+            let distinct: std::collections::BTreeSet<_> = flips.iter().take(5).collect();
+            if distinct.len() <= 2 && flips.contains(&wanted) {
+                return Some((
+                    "loop".to_string(),
+                    format!(
+                        "{} flipped between two versions {} times this week",
+                        part_label(part),
+                        flips.len()
+                    ),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Top-level frontmatter fields with their raw value (continuation lines included).
+fn frontmatter_fields(content: &str) -> Vec<(String, String)> {
+    let Some(fm) = frontmatter_block(content) else {
+        return Vec::new();
+    };
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for line in fm.lines() {
+        let top_level = !line.starts_with([' ', '\t', '-', '#']);
+        match line.split_once(':') {
+            Some((name, value)) if top_level && !name.trim().is_empty() => {
+                fields.push((name.trim().to_string(), value.trim().to_string()));
+            }
+            _ => {
+                if let Some((_, value)) = fields.last_mut() {
+                    value.push('\n');
+                    value.push_str(line.trim_end());
+                }
+            }
+        }
+    }
+    fields
+}
+
+/// Fingerprints of a page's owned sections (`section:<key>`) and frontmatter fields
+/// (`field:<name>`), so the gate can tell which parts a write changes.
+pub fn page_parts(content: &str) -> BTreeMap<String, String> {
+    let short = |text: &str| version_of(text.trim())[..12].to_string();
+    let mut parts = BTreeMap::new();
+    for section in find_owned_sections(content) {
+        parts.insert(format!("section:{}", section.key), short(&section.body));
+    }
+    for (name, value) in frontmatter_fields(content) {
+        parts.insert(format!("field:{name}"), short(&value));
+    }
+    parts
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeRecord {
@@ -147,6 +257,10 @@ pub struct ChangeRecord {
     pub activity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// [`page_parts`] of the content after the change; `None` for deletions, binary files and
+    /// records written before parts were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<BTreeMap<String, String>>,
 }
 
 /// The content hash used as a page's version.
@@ -384,6 +498,9 @@ pub fn move_records(
         record.path = to.to_string();
     }
     let version = read_version(&root.join(to))?;
+    let parts = fs::read_to_string(root.join(to))
+        .ok()
+        .map(|text| page_parts(&text));
     records.push(ChangeRecord {
         time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         path: to.to_string(),
@@ -394,6 +511,7 @@ pub fn move_records(
         run: None,
         activity: activity_for(author, None),
         version,
+        parts,
     });
     if records.len() > MAX_RECORDS_PER_PAGE {
         records.drain(..records.len() - MAX_RECORDS_PER_PAGE);
@@ -871,10 +989,29 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
         if current.is_some() && !matches!(request.author.as_str(), "user" | "external") {
             let mut records = change_records(root, rel);
             records.reverse();
+            let now = chrono::Utc::now();
             if let Some((kind, reason)) =
-                detect_edit_conflict(&records, &request.author, proposed, chrono::Utc::now())
+                detect_edit_conflict(&records, &request.author, proposed, now)
             {
                 return Ok(WriteOutcome::Held { kind, reason });
+            }
+            // Ingest merges are not held per part: they get the recent changes as a note instead,
+            // and a held merge would fail the whole ingest task.
+            if let (Change::Content(content), Some(existing), false) = (
+                &change,
+                existing_text.as_deref(),
+                request.author == "ingest",
+            ) {
+                let found = detect_part_conflict(
+                    &records,
+                    &request.author,
+                    &page_parts(existing),
+                    &page_parts(content),
+                    now,
+                );
+                if let Some((kind, reason)) = found {
+                    return Ok(WriteOutcome::Held { kind, reason });
+                }
             }
         }
     }
@@ -926,6 +1063,10 @@ pub fn write(request: WriteRequest) -> Result<WriteOutcome, String> {
             run: request.run.clone(),
             activity: activity_for(&request.author, request.activity.as_deref()),
             version: new_version.clone(),
+            parts: match &change {
+                Change::Content(content) => Some(page_parts(content)),
+                _ => None,
+            },
         };
         if let Err(e) = append_record(root, &record) {
             eprintln!("[write-gate] could not record the change of {relative}: {e}");
@@ -1391,6 +1532,7 @@ Also known as: J. Jansen
             run: None,
             activity: None,
             version: None,
+            parts: None,
         };
         append_record(dir.path(), &record("user", "update", 40, 0)).unwrap();
         for n in 1..=12 {
@@ -1484,6 +1626,7 @@ Also known as: J. Jansen
             run: None,
             activity: None,
             version: None,
+            parts: None,
         };
         append_record(dir.path(), &at("2026-01-01T00:00:00Z", "wiki/a.md", "a1")).unwrap();
         append_record(dir.path(), &at("2026-01-03T00:00:00Z", "wiki/a.md", "a2")).unwrap();
@@ -1552,6 +1695,7 @@ Also known as: J. Jansen
             run: None,
             activity: None,
             version: Some(version.to_string()),
+            parts: None,
         };
         // Newest first; the same author flips, so it is not a re-revert.
         let recent = vec![
@@ -1573,6 +1717,168 @@ Also known as: J. Jansen
             .collect();
         assert!(detect_edit_conflict(&old, "plugin:a", "v1", now).is_none());
         assert!(detect_edit_conflict(&recent, "plugin:a", "v3", now).is_none());
+    }
+
+    #[test]
+    fn holds_back_a_re_revert_of_one_field_even_when_other_text_changed() {
+        let dir = project();
+        let page = dir.path().join("wiki/cat.md");
+        let by = |author: &str, content: &str| {
+            let reason = (author != "user").then_some("r");
+            write(request(
+                page.clone(),
+                content,
+                BaseVersion::Any,
+                author,
+                reason,
+            ))
+            .unwrap()
+        };
+        by("plugin:tagger", "---\ntype: concept\n---\n# Cat\nBody\n");
+        by("user", "---\ntype: animal\n---\n# Cat\nBody\n");
+        let held = by(
+            "plugin:tagger",
+            "---\ntype: concept\n---\n# Cat\nBody\nMore\n",
+        );
+        assert!(
+            matches!(held, WriteOutcome::Held { ref kind, ref reason }
+                if kind == "re-revert" && reason.contains("the field \"type\"")),
+            "{held:?}"
+        );
+        assert!(fs::read_to_string(&page).unwrap().contains("type: animal"));
+        // Keeping the user's value while changing other text is fine.
+        assert!(matches!(
+            by(
+                "plugin:tagger",
+                "---\ntype: animal\n---\n# Cat\nBody\nMore\n"
+            ),
+            WriteOutcome::Written { .. }
+        ));
+        // Ingest merges are never held per field.
+        assert!(matches!(
+            by("user", "---\ntype: pet\n---\n# Cat\nBody\nMore\n"),
+            WriteOutcome::Written { .. }
+        ));
+        assert!(matches!(
+            by(
+                "ingest",
+                "---\ntype: animal\n---\n# Cat\nBody\nMore\nMerged\n"
+            ),
+            WriteOutcome::Written { .. }
+        ));
+    }
+
+    #[test]
+    fn does_not_check_free_text_and_holds_back_re_adding_a_removed_section() {
+        let dir = project();
+        let page = dir.path().join("wiki/dog.md");
+        let by = |author: &str, content: &str| {
+            let reason = (author != "user").then_some("r");
+            write(request(
+                page.clone(),
+                content,
+                BaseVersion::Any,
+                author,
+                reason,
+            ))
+            .unwrap()
+        };
+        by("plugin:x", "# Dog\nOne\n");
+        by("user", "# Dog\nTwo\n");
+        assert!(matches!(
+            by("plugin:x", "# Dog\nOne\nExtra\n"),
+            WriteOutcome::Written { .. }
+        ));
+
+        let section = "<!-- linker:related:start -->\nSee [[cat]]\n<!-- linker:related:end -->\n";
+        by("plugin:linker", &format!("# Dog\nOne\nExtra\n\n{section}"));
+        by("user", "# Dog\nOne\nExtra\n");
+        let held = by(
+            "plugin:linker",
+            &format!("# Dog\nOne\nExtra\nNew line\n\n{section}"),
+        );
+        assert!(
+            matches!(held, WriteOutcome::Held { ref kind, ref reason }
+                if kind == "re-revert" && reason.contains("linker:related")),
+            "{held:?}"
+        );
+    }
+
+    #[test]
+    fn checks_parts_only_while_records_have_them_and_detects_a_loop_per_part() {
+        let now = chrono::Utc::now();
+        let parts = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let record =
+            |author: &str, p: Option<BTreeMap<String, String>>, days_ago: i64| ChangeRecord {
+                time: (now - chrono::TimeDelta::days(days_ago))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                path: "wiki/a.md".to_string(),
+                author: author.to_string(),
+                action: "update".to_string(),
+                reason: None,
+                evidence: Vec::new(),
+                run: None,
+                activity: None,
+                version: None,
+                parts: p,
+            };
+        let a = parts(&[("field:type", "a"), ("field:tags", "t")]);
+        let b = parts(&[("field:type", "b"), ("field:tags", "t")]);
+
+        // Records from before parts were recorded: nothing to compare with.
+        let legacy = vec![record("user", None, 0), record("plugin:p", None, 1)];
+        assert!(detect_part_conflict(&legacy, "plugin:p", &b, &a, now).is_none());
+        // The history stops at the first record without parts.
+        let mixed = vec![
+            record("user", Some(b.clone()), 0),
+            record("plugin:p", None, 1),
+        ];
+        assert!(detect_part_conflict(&mixed, "plugin:p", &b, &a, now).is_none());
+
+        // One author flips the type back and forth: a loop on that field only.
+        let flips = vec![
+            record("plugin:p", Some(b.clone()), 0),
+            record("plugin:p", Some(a.clone()), 1),
+            record("plugin:p", Some(b.clone()), 2),
+            record("plugin:p", Some(a.clone()), 3),
+        ];
+        let found = detect_part_conflict(&flips, "plugin:p", &b, &a, now);
+        assert!(
+            matches!(&found, Some((kind, reason)) if kind == "loop" && reason.contains("\"type\"")),
+            "{found:?}"
+        );
+        let other_field = parts(&[("field:type", "b"), ("field:tags", "u")]);
+        assert!(detect_part_conflict(&flips, "plugin:p", &b, &other_field, now).is_none());
+        let old: Vec<_> = flips
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                r.time = (now - chrono::TimeDelta::days(30))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                r
+            })
+            .collect();
+        assert!(detect_part_conflict(&old, "plugin:p", &b, &a, now).is_none());
+    }
+
+    #[test]
+    fn fingerprints_owned_sections_and_top_level_frontmatter_fields() {
+        let page = "---\ntitle: Cat\ntags:\n  - a\n  - b\n---\n# Cat\n<!-- x:y:start -->\nS\n<!-- x:y:end -->\n";
+        let parts = page_parts(page);
+        assert_eq!(
+            parts.keys().collect::<Vec<_>>(),
+            vec!["field:tags", "field:title", "section:x:y"]
+        );
+        let more_tags = page.replace("  - b\n", "  - b\n  - c\n");
+        let changed = page_parts(&more_tags);
+        assert_ne!(parts["field:tags"], changed["field:tags"]);
+        assert_eq!(parts["field:title"], changed["field:title"]);
+        assert!(page_parts("# No frontmatter\n").is_empty());
     }
 
     #[test]

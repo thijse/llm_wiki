@@ -71,6 +71,7 @@ When API unauthenticated mode is enabled, omit `LLM_WIKI_API_TOKEN`. If MCP acce
 - `llm_wiki_submit_sources` / `llm_wiki_source_status`: add or update source documents in `raw/sources/` and follow them through ingest. Each `client` keeps its own source ids and checkpoint.
 - `llm_wiki_runs`: recent runs with status and log.
 - `llm_wiki_run_librarians` / `llm_wiki_run_plugin`: start the built-in librarians or an installed plugin and wait for the result.
+- `llm_wiki_submit_sources`, `llm_wiki_run_librarians` and `llm_wiki_run_plugin` accept an optional `idempotency_key`. When you retry a call (for example after a timeout) with the same key, the app returns the first result instead of doing the work twice. Keys are kept for a day.
 - `llm_wiki_resolve_reviews` / `llm_wiki_dismiss_review`: resolve or dismiss Review tab items.
 - `llm_wiki_apply_proposal`: apply the page change stored in a proposal item. It is refused if the page changed since the proposal was made.
 - `llm_wiki_ingest_status`: ingest queue counts, paused state, and up to 100 unfinished tasks (the rest are counted).

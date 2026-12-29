@@ -53,6 +53,7 @@ Each entry in `commands` defines an action the user or automation engine can inv
 
 - `preview: true` marks a dry-run command. During a preview run, `ctx.dryRun` is `true`, and `changes.submit`, `sources.submit`, and `state.write` will not modify disk files.
 - `supportsCancel: true` enables the Stop button in the Activity UI and sends a `run.cancel` notification to the plugin when clicked.
+- `resumable: true` says the command may be started again after the app or the background worker stopped in the middle of a run. When the project opens again, LLM Wiki starts such a run once more, with the same input and `ctx.trigger` set to `"resume"`. Only set it when a second start is safe: the plugin saves its progress with `ctx.state` (or checkpoints) and continues from there, or it rebuilds its output from scratch. A resumed run that is stopped again is not started a third time. Preview runs and runs with one-time setting overrides are never resumed.
 
 ## Health check hook
 

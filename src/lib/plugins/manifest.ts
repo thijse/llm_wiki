@@ -37,6 +37,8 @@ export interface PluginCommandSpec {
   description?: string
   supportsCancel: boolean
   preview: boolean
+  /** Safe to start again after a crash: the plugin saves its progress and continues from it. */
+  resumable: boolean
 }
 
 export interface PluginPromptSpec {
@@ -486,7 +488,7 @@ function parseRuntime(raw: unknown): PluginRuntimeSpec {
 
 function parseCommands(raw: unknown): PluginCommandSpec[] {
   if (raw === undefined) {
-    return [{ id: "run", title: "Run now", supportsCancel: true, preview: false }]
+    return [{ id: "run", title: "Run now", supportsCancel: true, preview: false, resumable: false }]
   }
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new Error('Manifest "commands" must be a non-empty array')
@@ -509,6 +511,7 @@ function parseCommands(raw: unknown): PluginCommandSpec[] {
       description: typeof item.description === "string" ? item.description.trim() : undefined,
       supportsCancel: item.supportsCancel !== false,
       preview: item.preview === true || id === "preview",
+      resumable: item.resumable === true,
     }
   })
 }

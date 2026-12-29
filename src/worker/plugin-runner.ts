@@ -76,6 +76,8 @@ export interface PluginRunOptions {
   input?: Record<string, unknown>
   overrides?: Record<string, unknown>
   gracePeriodMs?: number
+  /** The interrupted run this run starts again. */
+  resumedFrom?: string
 }
 
 export interface PluginRunResult {
@@ -441,6 +443,17 @@ export class PluginRunner {
       projectPath,
       trigger: options.trigger ?? (dryRun ? "preview" : "manual"),
       step: "Starting",
+      // Overrides are not saved: they can hold settings the user only meant for this one run.
+      resume:
+        cmdSpec.resumable && !dryRun && !options.overrides
+          ? {
+              pluginId: summary.manifest.id,
+              command: commandId,
+              input: options.input,
+              idempotencyKey: options.idempotencyKey,
+            }
+          : undefined,
+      resumedFrom: options.resumedFrom,
     })
 
     let stopRequested = false

@@ -1,4 +1,5 @@
 import { refreshIndexEntries } from "@/lib/index-entries-service"
+import { parseRepeatKey, repeatKeys } from "@/lib/repeat-keys"
 import { settings } from "@/ports"
 import { setSchemaAddendaProvider } from "@/lib/schema-addenda"
 import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
@@ -6,18 +7,25 @@ import { isRecord, stringParam } from "@/rpc/params"
 import type { RpcPeer } from "@/rpc/peer"
 import { createWorkerAutomation, registerAutomationService } from "./automation-service"
 import { PluginRegistry } from "./plugin-registry"
+import type { RunRecord } from "@/lib/runs"
 import { PluginRunner, type HostBridge } from "./plugin-runner"
+import { createRunResumer } from "./resume-runs"
 
 export interface PluginServiceOptions {
   rootDir?: string
   bundledDir?: string
   publish?: (topic: string, payload: unknown) => void
+  /** The saved runs of a project, to find interrupted runs to resume. */
+  listRuns?: (projectPath: string) => Promise<RunRecord[]>
 }
 
 export function registerPluginService(
   peer: RpcPeer,
   options: PluginServiceOptions = {},
-): ReturnType<typeof createWorkerAutomation> & { refreshIndexEntries(projectPath: string): Promise<void> } {
+): ReturnType<typeof createWorkerAutomation> & {
+  refreshIndexEntries(projectPath: string): Promise<void>
+  resumeInterrupted(projectPath: string): Promise<string[]>
+} {
   let registryPromise: Promise<PluginRegistry> | null = null
   let runnerInstance: PluginRunner | null = null
 
@@ -191,17 +199,26 @@ export function registerPluginService(
     const pluginId = stringParam(params, "pluginId")
     const projectPath = stringParam(params, "projectPath")
     const p = isRecord(params) ? params : {}
-    const res = await runner.run({
-      pluginId,
+    const idempotencyKey = parseRepeatKey(p.idempotencyKey)
+    const scope = `plugins.run:${pluginId}${p.dryRun === true ? ":preview" : ""}`
+    const res = await repeatKeys.runOnce(
       projectPath,
-      command: typeof p.command === "string" ? p.command : undefined,
-      trigger: typeof p.trigger === "string" ? p.trigger : undefined,
-      dryRun: p.dryRun === true,
-      checkHealthFirst: p.checkHealthFirst === true,
-      idempotencyKey: typeof p.idempotencyKey === "string" ? p.idempotencyKey : undefined,
-      input: isRecord(p.input) ? p.input : undefined,
-      overrides: isRecord(p.overrides) ? p.overrides : undefined,
-    })
+      scope,
+      idempotencyKey,
+      () => runner.run({
+        pluginId,
+        projectPath,
+        command: typeof p.command === "string" ? p.command : undefined,
+        trigger: typeof p.trigger === "string" ? p.trigger : undefined,
+        dryRun: p.dryRun === true,
+        checkHealthFirst: p.checkHealthFirst === true,
+        idempotencyKey,
+        input: isRecord(p.input) ? p.input : undefined,
+        overrides: isRecord(p.overrides) ? p.overrides : undefined,
+      }),
+      // A stopped or skipped run did not do the work: a retry with the same key may try again.
+      (result) => result.state === "done",
+    )
     if (res.state === "stopped") {
       automation.engine.notifyStopped(`plugin:${pluginId}`, projectPath)
     }
@@ -247,5 +264,13 @@ export function registerPluginService(
     })
   })
 
-  return Object.assign(automation, { refreshIndexEntries: refreshEntries })
+  const resumer = createRunResumer({
+    listRuns: options.listRuns ?? (async () => []),
+    run: async (runOptions) => (await getRunner()).run(runOptions),
+  })
+
+  return Object.assign(automation, {
+    refreshIndexEntries: refreshEntries,
+    resumeInterrupted: (projectPath: string) => resumer.resumeInterrupted(projectPath),
+  })
 }

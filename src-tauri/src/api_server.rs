@@ -395,7 +395,7 @@ fn handle_request(
             handle_submit_changes(app, project_id, body)
         }
         (&Method::Post, ["projects", project_id, "sources", "submit"]) => {
-            handle_submit_sources(app, project_id, body)
+            handle_submit_sources(app, project_id, body, repeat_key(headers))
         }
         (&Method::Get, ["projects", project_id, "sources", "status"]) => {
             handle_source_status(app, project_id, query)
@@ -427,10 +427,10 @@ fn handle_request(
         }
         (&Method::Get, ["projects", project_id, "runs"]) => handle_project_runs(app, project_id),
         (&Method::Post, ["projects", project_id, "librarians", "run"]) => {
-            handle_run_librarians(app, project_id, body)
+            handle_run_librarians(app, project_id, body, repeat_key(headers))
         }
         (&Method::Post, ["projects", project_id, "plugins", "run"]) => {
-            handle_run_plugin(app, project_id, body)
+            handle_run_plugin(app, project_id, body, repeat_key(headers))
         }
         _ => err(404, "Not found"),
     }
@@ -3129,6 +3129,22 @@ fn parse_object_body(body: &str) -> Result<serde_json::Map<String, Value>, ApiRe
 }
 
 /// `client` from the body as an author name (`api:<client>`).
+/// The `Idempotency-Key` header: a retry with the same key returns the first result.
+fn repeat_key(headers: &[(String, String)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(key, _)| key == "idempotency-key")
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// The header wins over an `idempotencyKey` field in the body.
+fn with_repeat_key(params: &mut Value, header: Option<String>) {
+    if let (Some(key), Value::Object(map)) = (header, params) {
+        map.insert("idempotencyKey".to_string(), json!(key));
+    }
+}
+
 fn body_author(body: &serde_json::Map<String, Value>) -> String {
     api_author(body.get("client").and_then(Value::as_str))
 }
@@ -3279,7 +3295,12 @@ fn handle_submit_changes(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
 
 /// `POST /projects/{id}/sources/submit` with `{ client, records, ... }`: new or changed
 /// sources from an outside importer. Each client keeps its own source ids and checkpoint.
-fn handle_submit_sources(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+fn handle_submit_sources(
+    app: &AppHandle,
+    project_id: &str,
+    body: &str,
+    key: Option<String>,
+) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -3292,12 +3313,9 @@ fn handle_submit_sources(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
     body.remove("client");
     body.insert("projectPath".to_string(), json!(project.path));
     body.insert("author".to_string(), json!(author));
-    match call_worker_with_timeout(
-        app,
-        "sources.submit",
-        Value::Object(body),
-        Duration::from_secs(120),
-    ) {
+    let mut params = Value::Object(body);
+    with_repeat_key(&mut params, key);
+    match call_worker_with_timeout(app, "sources.submit", params, Duration::from_secs(120)) {
         Ok(result) => ok(json!({ "ok": true, "projectId": project.id, "result": result })),
         Err(response) => response,
     }
@@ -3336,7 +3354,12 @@ fn handle_project_runs(app: &AppHandle, project_id: &str) -> ApiResponse {
     }
 }
 
-fn handle_run_librarians(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+fn handle_run_librarians(
+    app: &AppHandle,
+    project_id: &str,
+    body: &str,
+    key: Option<String>,
+) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -3354,11 +3377,13 @@ fn handle_run_librarians(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
         .get("trigger")
         .and_then(Value::as_str)
         .unwrap_or("api");
-    let params = json!({
+    let mut params = json!({
         "projectPath": project.path,
         "id": id,
         "trigger": trigger,
+        "idempotencyKey": parsed.get("idempotencyKey"),
     });
+    with_repeat_key(&mut params, key);
     match call_worker_with_timeout(app, "librarians.run", params, Duration::from_secs(600)) {
         Ok(result) => {
             invalidate_graph_cache(&project.path);
@@ -3368,7 +3393,12 @@ fn handle_run_librarians(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
     }
 }
 
-fn handle_run_plugin(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+fn handle_run_plugin(
+    app: &AppHandle,
+    project_id: &str,
+    body: &str,
+    key: Option<String>,
+) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -3393,13 +3423,15 @@ fn handle_run_plugin(app: &AppHandle, project_id: &str, body: &str) -> ApiRespon
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let command = parsed.get("command").and_then(Value::as_str);
-    let params = json!({
+    let mut params = json!({
         "projectPath": project.path,
         "pluginId": plugin_id,
         "trigger": trigger,
         "dryRun": dry_run,
         "command": command,
+        "idempotencyKey": parsed.get("idempotencyKey"),
     });
+    with_repeat_key(&mut params, key);
     match call_worker_with_timeout(app, "plugins.run", params, Duration::from_secs(600)) {
         Ok(result) => {
             invalidate_graph_cache(&project.path);
@@ -3510,6 +3542,23 @@ fn load_source_watch_config(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn passes_the_idempotency_key_header_over_the_body_field() {
+        let headers = vec![
+            ("authorization".to_string(), "Bearer t".to_string()),
+            ("idempotency-key".to_string(), " sync-7 ".to_string()),
+        ];
+        let mut params = json!({ "pluginId": "p", "idempotencyKey": "from-body" });
+        with_repeat_key(&mut params, repeat_key(&headers));
+        assert_eq!(params["idempotencyKey"], "sync-7");
+
+        let mut body_only = json!({ "idempotencyKey": "from-body" });
+        with_repeat_key(&mut body_only, repeat_key(&[]));
+        assert_eq!(body_only["idempotencyKey"], "from-body");
+        let blank = vec![("idempotency-key".to_string(), "  ".to_string())];
+        assert_eq!(repeat_key(&blank), None);
+    }
 
     #[test]
     fn worker_errors_map_bad_input_to_400_and_silence_to_504() {
