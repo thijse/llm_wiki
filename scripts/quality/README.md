@@ -17,7 +17,7 @@ A few words used below:
 ## Quick start
 
 ```sh
-npm run lint                     # the default tools (oxlint, ipc, silent-catch, architecture); the same as: node scripts/quality/run.mjs
+npm run lint                     # the default tools (oxlint, ipc, silent-catch, architecture, docs, ui-text, wording); the same as: node scripts/quality/run.mjs
 npm run lint:rust                # clippy (slow: it compiles the Rust code)
 npm run report:duplicates        # copied code, only counted (see "Checks for quickly written code")
 node scripts/quality/run.mjs --changed          # only the files you changed since the last commit
@@ -106,6 +106,7 @@ The deep level runs tools that look at the whole program at once. Their output i
 |---|---|---|
 | `refactor-targets` | The TypeScript files most worth cleaning up, ranked by complexity, size, how many files depend on them, and unused code. Each comes with an estimate of the effort | `fallow health --targets` |
 | `duplicates` | Blocks of code that appear in more than one place | `fallow dupes` |
+| `i18n-report` | Translation keys no code seems to use, and translations that are still the English text | `scripts/quality/i18n-report.mjs` |
 | `change-coupling` | Pairs of files that nearly always change in the same commit, also across TypeScript and Rust. Such a pair often repeats a rule or a data shape that should live in one place | `scripts/quality/change-coupling.mjs` |
 | `rust-cycles` | Rust files that import each other in a circle, also over three or more files | `code-ranker check` (only when installed) |
 | `rust-structure` | Korsai's analysis across Rust functions | `korsai` (only when installed) |
@@ -329,6 +330,9 @@ Code that is written fast, by people or by AI tools, tends to have the same weak
 | `silent-catch` | Error handlers that do nothing, such as `.catch(() => {})` | BLOCK | Every lint run |
 | `architecture` | Folders that import from folders they should not use, and import cycles | BLOCK | Every lint run |
 | Test rules in Oxlint | Tests that test nothing, forgotten `.only`, a missing `await` before an `expect` | BLOCK, or REVIEW for the milder ones | Every lint run |
+| `docs` | Files and functions without the description comment that AGENTS.md asks for | BLOCK | Every lint run |
+| `ui-text` | Screen text written into the code instead of a translation key | BLOCK | Every lint run |
+| `wording` | Words and signs that make text read as AI-written | REVIEW | Every lint run |
 | `duplicates` | Blocks of code that were copied | Only counted | By hand: `npm run report:duplicates` |
 | Mutation testing | Tests that do not notice when the code changes | Only read by a person | By hand, see below |
 
@@ -360,6 +364,29 @@ These rules from Oxlint's `vitest` plugin apply to test files only (`.oxlintrc.j
 | `no-identical-title`, `no-standalone-expect` | Two tests with the same name, or an `expect` outside a test. |
 | `expect-expect` (REVIEW) | A test with no `expect` passes whatever the code does. |
 | `no-disabled-tests` (REVIEW) | A skipped test (`it.skip`) is shown, so it is not forgotten. |
+
+### Description comments (`docs`)
+
+AGENTS.md asks for a short description at the top of each file and above each function. `check-conventions.mjs --check=docs` looks for them:
+
+- TypeScript in `src/` (tests skipped): a comment at the top of the file, and a comment above every top-level function and every exported constant that holds a function. A line such as `// @ts-check` does not count as a description.
+- Rust in `src-tauri/src/`: a comment at the top of the file, and a comment above every `pub fn` and every `#[tauri::command]`. A comment above the attributes counts. The `#[cfg(test)]` module is skipped.
+
+The check only looks for a comment, not at what it says. When the check was added, about 1,900 older places had none; a documentation pass then wrote all of them, so the baseline holds no `docs` entries and every new file and function needs a description.
+
+### Screen text (`ui-text`)
+
+Every text the app shows goes through a translation key in `src/i18n` (see `.github/instructions/typescript.instructions.md`). `check-conventions.mjs --check=ui-text` finds words written straight into `.tsx` files: text between tags, and the attributes `title`, `placeholder`, `aria-label`, `alt` and `label`. Single technical tokens are left alone: addresses, paths, version numbers, command names and abbreviations such as `HTML`.
+
+The test `src/i18n/i18n-parity.test.ts` checks the bundles themselves: every language has the same keys, no text is empty, placeholders such as `{{name}}` are kept, and every key the code names exists. The deep level adds `i18n-report`: keys no code seems to use, and translations that are still the English text.
+
+Text in plugins is not translated. The names, descriptions and settings labels in `plugin.json` and `schemas/*.json`, and the messages a plugin sends while it runs, are shown as the plugin wrote them.
+
+### Wording (`wording`)
+
+AGENTS.md asks for plain wording. `check-conventions.mjs --check=wording` marks words and signs that often show up in AI-written text: filler words such as "leverage", "robust", "seamless" and "comprehensive", arrows used instead of words, and long dashes. It reads the English Markdown files (README, AGENTS.md, `docs/`, `.github/instructions/`, the plugin READMEs), the English translation bundle, and the text fields of the example plugin manifests and settings schemas. Code blocks, inline code, link targets and words in quotes are skipped.
+
+The findings are REVIEW: they never fail a run. They are a hint to read the sentence again, not proof that something is wrong. Change the list of words in `plain-language.mjs`.
 
 ### Copied code (`duplicates`)
 
@@ -398,6 +425,8 @@ The second command took about 3 minutes for 60 changes. Do not add it to a check
 | `check-docs-sync.mjs`, `docs-sync.mjs` | The docs check: code changes covered by `quality/docs-map.json` need a doc change or a `Docs-checked:` line. |
 | `check-resources.mjs`, `bundled-resources.mjs` | A custom check that every file the Tauri configs bundle with the app is in git or made by the build command, in the `findings-json` format. |
 | `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
+| `check-conventions.mjs`, `doc-comments.mjs`, `ui-text.mjs`, `plain-language.mjs` | The checks for the AGENTS.md conventions: description comments, screen text and wording, in the `findings-json` format. |
+| `i18n-report.mjs`, `i18n-usage.mjs` | The translation report of the deep level. |
 | `change-coupling.mjs`, `coupling.mjs` | The change-coupling report of the deep level: pairs of files that keep changing in the same commits. |
 | `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |
 | `checks.mjs` | Logic only for the check levels: options, checking the settings, choosing steps (`when`, `changedArgs`), advising a full run, the text output. |
