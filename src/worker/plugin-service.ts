@@ -1,3 +1,11 @@
+/**
+ * The worker's "plugins.*" calls: installing, listing, configuring and running plugins. It creates
+ * the plugin registry and the plugin runner the first time they are needed, asking the Rust core
+ * where the plugin folders are.
+ *
+ * It also sets up the automatic activities and starts interrupted plugin runs again when a
+ * project opens.
+ */
 import { refreshIndexEntries } from "@/lib/index-entries-service"
 import { parseRepeatKey, repeatKeys } from "@/lib/repeat-keys"
 import { settings } from "@/ports"
@@ -19,6 +27,7 @@ export interface PluginServiceOptions {
   listRuns?: (projectPath: string) => Promise<RunRecord[]>
 }
 
+/** Registers the plugin and automation calls and returns the automation helpers for the worker's start-up code. */
 export function registerPluginService(
   peer: RpcPeer,
   options: PluginServiceOptions = {},

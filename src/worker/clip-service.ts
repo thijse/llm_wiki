@@ -1,3 +1,7 @@
+/**
+ * The worker's calls to start and stop the clip watcher, which picks up pages saved with the
+ * browser clipper so they can be added to the wiki.
+ */
 import { startClipWatcher, stopClipWatcher } from "@/lib/clip-watcher"
 import type { RpcPeer } from "@/rpc/peer"
 

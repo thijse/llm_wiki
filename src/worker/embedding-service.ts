@@ -1,3 +1,7 @@
+/**
+ * The worker's calls that rebuild the search index of page embeddings (number lists that describe
+ * the meaning of each page) and report how far the rebuild has come.
+ */
 import { embedAllPages, subscribeEmbeddingReindexState, getEmbeddingReindexState } from "@/lib/embedding"
 import { settings } from "@/ports"
 import type { RpcPeer } from "@/rpc/peer"

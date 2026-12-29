@@ -1,3 +1,7 @@
+/**
+ * The worker's calls that start, stop and rerun the watching of project folders for changed
+ * source files, for the open project or for all projects.
+ */
 import {
   checkSourcesNow,
   rescanProjectFileSync,

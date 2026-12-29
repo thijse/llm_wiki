@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the app's zoom level. New levels are kept within the allowed range;
+ * the zoom constants and helpers are passed on from `lib/zoom-level` for convenience.
+ */
 import { create } from "zustand"
 import { DEFAULT_ZOOM_LEVEL, clampZoomLevel } from "@/lib/zoom-level"
 

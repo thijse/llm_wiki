@@ -19,6 +19,7 @@ pub struct JobObject(HANDLE);
 unsafe impl Send for JobObject {}
 
 impl JobObject {
+    /// Creates a job that ends all its processes when it is closed, and puts the given process in it.
     pub fn assign(process: RawHandle) -> Result<Self, String> {
         // SAFETY: plain Win32 calls with valid arguments; the job handle is owned by the returned
         // value (closed on drop, or here on failure) and `process` is a live process handle.

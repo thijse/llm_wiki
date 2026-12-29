@@ -237,14 +237,17 @@ export class RpcPeer {
   }
 }
 
+/** Tells whether a value is a plain object (not null and not an array). */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+/** Returns the message of an Error, or the value as text for anything else that was thrown. */
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** Builds the error named "AbortError" that a cancelled call fails with, like the one fetch uses. */
 function abortError(): Error {
   const error = new Error("The operation was aborted")
   error.name = "AbortError"

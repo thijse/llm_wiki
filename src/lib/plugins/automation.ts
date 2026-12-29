@@ -50,6 +50,7 @@ export interface AutomationStateStore {
   ): ActivityTriggerRuntimeState
 }
 
+/** Keeps trigger state per subscriber and project in memory only; an unknown pair starts with empty state. */
 export function createMemoryAutomationStateStore(): AutomationStateStore {
   const map = new Map<string, ActivityTriggerRuntimeState>()
   const keyOf = (targetId: string, projectPath: string) =>
@@ -137,18 +138,25 @@ interface BucketState {
   suppressedSignature: string | null
 }
 
+/** Map key for one subscriber, subscription and project; the path is normalized and lower-cased so spellings match. */
 function bucketKey(targetId: string, subId: string, projectPath: string): string {
   return `${targetId}\0${subId}\0${normalizePath(projectPath).toLowerCase()}`
 }
 
+/** Map key for pausing one subscriber in one project, built the same way as `bucketKey`. */
 function pauseKey(targetId: string, projectPath: string): string {
   return `${targetId}\0${normalizePath(projectPath).toLowerCase()}`
 }
 
+/** Turns a set of paths into one text that does not depend on their order, to spot duplicate runs. */
 function pathSignature(paths: readonly string[]): string {
   return [...paths].sort().join("\n")
 }
 
+/**
+ * Tells whether an event should wake this subscription: right event type, chain not too long, not caused by
+ * the subscriber itself or an ignored author, and touching one of the watched folders when folders are set.
+ */
 function matchesSubscription(
   sub: PluginSubscriptionSpec,
   subscriberTargetId: string,

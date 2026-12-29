@@ -1,3 +1,8 @@
+/**
+ * The platform host for the background worker. Shared code calls the same host functions as in
+ * the app window, and here they are sent to the Rust core as JSON-RPC messages instead of Tauri
+ * calls. The settings store can only be read from the worker.
+ */
 import type { Host, HostEvent, KeyValueStore, Unlisten } from "@/commands/host"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"

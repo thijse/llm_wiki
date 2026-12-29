@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the file watcher's queue of changed source files,
+ * whether the queue is being worked on, and the last error.
+ */
 import { create } from "zustand"
 import type { FileChangeTask } from "@/commands/file-sync"
 

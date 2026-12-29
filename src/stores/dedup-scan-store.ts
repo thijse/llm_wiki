@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the latest scan for duplicate wiki pages: its progress,
+ * any error, and the groups of pages it found. Keeping it here lets the results survive a page switch.
+ */
 import { create } from "zustand"
 import type { DuplicateGroup } from "@/lib/dedup"
 import type { DuplicateDetectionProgress } from "@/lib/dedup-runner"

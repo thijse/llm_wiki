@@ -1,3 +1,7 @@
+/**
+ * The worker's call that scans a project for duplicate pages. Only one scan runs at a time, the
+ * user can stop it from the runs list, and its progress is sent to the window as events.
+ */
 import { runDuplicateDetection } from "@/lib/dedup-runner"
 import type { DuplicateGroup } from "@/lib/dedup"
 import { runs, settings } from "@/ports"

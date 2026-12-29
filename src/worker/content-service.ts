@@ -1,3 +1,11 @@
+/**
+ * The worker's content calls for outside programs, such as the local HTTP API and the MCP server.
+ * They can submit page changes and source files and ask whether the wiki is ready, using the same
+ * services as plugins.
+ *
+ * Every call must name an author of the form "api:<client>". The author is checked here so that
+ * outside programs cannot pose as a plugin or the user.
+ */
 import { submitChangeset } from "@/lib/change-service"
 import { getWikiReadiness } from "@/lib/platform-services"
 import {

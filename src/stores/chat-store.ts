@@ -1,3 +1,9 @@
+/**
+ * Shared window state (a zustand store) for the chat: the list of conversations, their messages,
+ * the reply that is still streaming in, and the chat options such as web search and agent mode.
+ *
+ * It also turns the messages on screen into the message format that is sent to a language model.
+ */
 import { create } from "zustand"
 import type { ChatMessage, ContentBlock } from "@/lib/llm-client"
 import i18n from "@/i18n"
@@ -99,11 +105,13 @@ export interface ChatState {
 
 let messageCounter = 0
 
+/** Makes a message id from the time, a counter and a random part, so ids stay unique within a session. */
 function nextId(): string {
   messageCounter += 1
   return `msg_${Date.now()}_${messageCounter}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** Makes a new conversation id from the time and a random part. */
 function generateConversationId(): string {
   return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
@@ -372,6 +380,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 }))
 
+/** Turns on-screen messages into model messages: plain text, or text followed by image blocks when images are attached. */
 export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
   return messages.map((m) => {
     // No images → keep the legacy string shape. Providers and the

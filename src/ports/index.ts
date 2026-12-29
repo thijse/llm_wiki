@@ -130,10 +130,12 @@ declare global {
   var __llmWikiWorkflowPorts: WorkflowPorts | undefined
 }
 
+/** Sets the ports for this process; the window and the worker each call it once at start-up. */
 export function installWorkflowPorts(ports: WorkflowPorts): void {
   globalThis.__llmWikiWorkflowPorts = ports
 }
 
+/** Returns the installed ports, or throws when start-up has not installed them yet. */
 function ports(): WorkflowPorts {
   const installed = globalThis.__llmWikiWorkflowPorts
   if (!installed) {
@@ -142,34 +144,42 @@ function ports(): WorkflowPorts {
   return installed
 }
 
+/** Returns a fresh snapshot of the workflow settings from the installed ports. */
 export function settings(): WorkflowSettings {
   return ports().settings()
 }
 
+/** Returns the port for adding and updating items in the activity list. */
 export function activity(): ActivityPort {
   return ports().activity
 }
 
+/** Returns the port for the review items that wait for the user. */
 export function reviews(): ReviewsPort {
   return ports().reviews
 }
 
+/** Returns the port that records workflow runs. */
 export function runs(): RunsPort {
   return ports().runs
 }
 
+/** Returns the port for the open project and its files. */
 export function workspace(): WorkspacePort {
   return ports().workspace
 }
 
+/** Returns the port for the deep research tasks. */
 export function research(): ResearchPort {
   return ports().research
 }
 
+/** Returns the ingest queue port: the worker's own queue, or in the window a client that asks the worker. */
 export function ingestQueue(): IngestQueuePort {
   return ports().ingestQueue
 }
 
+/** Returns the chat port, or throws when called outside the app window, where there is no chat. */
 export function chat(): ChatPort {
   const get = ports().chat
   if (!get) throw new Error("The chat-driven ingest is only available in the app window")

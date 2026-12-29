@@ -1,3 +1,7 @@
+/**
+ * Window-side access to the change records that the write gate in the Rust core keeps for each page.
+ * An AI author uses these records to see who changed a page recently and why, before it edits the page.
+ */
 import { invoke } from "./host"
 import { currentWriteAuthor } from "./write-context"
 

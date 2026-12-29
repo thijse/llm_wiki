@@ -1,3 +1,10 @@
+/**
+ * The worker's calls for the ingest queue, the list of source files waiting to be turned into wiki
+ * pages. The window and the local API add, stop, retry and remove tasks through these calls.
+ *
+ * After each change the worker sends the window a fresh snapshot of the queue, at most every 200
+ * milliseconds, so the window can show the queue without asking for it.
+ */
 import {
   cancelAllTasks,
   clearAllTasks,
@@ -81,6 +88,7 @@ export function queueSnapshot() {
 
 const QUEUE_EVENT_INTERVAL_MS = 200
 
+/** Registers the "ingest.*" calls and sends a queue snapshot to the window after every queue change. */
 export function registerIngestService(peer: RpcPeer, publish: Publish): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   const publishQueue = () => {

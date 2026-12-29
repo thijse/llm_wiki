@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the check for a newer app version: the last result,
+ * the version the user chose to skip, and whether the check runs at start-up.
+ */
 import { create } from "zustand"
 import type { UpdateStatus } from "@/lib/update-check"
 

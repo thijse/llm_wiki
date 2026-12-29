@@ -1,3 +1,11 @@
+/**
+ * When an Activity (a built-in job or a plugin) should start on its own: at start-up, every so often,
+ * at set clock times, or after other work such as an ingest or page edits. This file holds the types
+ * for those triggers and turns saved settings into clean values with safe limits.
+ *
+ * It also works out when a timer or clock schedule is due, turns a trigger into event subscriptions
+ * for the automation engine, and writes short descriptions of a trigger for the screen.
+ */
 import { isRecord } from "@/rpc/params"
 import type { PluginSubscriptionSpec, WikiDomainEventType } from "./manifest"
 
@@ -65,6 +73,7 @@ export interface ActivityTriggerRuntimeState {
   pendingChangedPages: string[]
 }
 
+/** The trigger state of an Activity that has never run: no last run and nothing waiting. */
 export function emptyTriggerRuntimeState(): ActivityTriggerRuntimeState {
   return {
     lastRunAt: 0,
@@ -74,6 +83,7 @@ export function emptyTriggerRuntimeState(): ActivityTriggerRuntimeState {
   }
 }
 
+/** Reads saved trigger state, replacing missing or invalid numbers with 0 and dropping repeated page paths. */
 export function normalizeTriggerRuntimeState(raw: unknown): ActivityTriggerRuntimeState {
   if (!isRecord(raw)) return emptyTriggerRuntimeState()
   return {
@@ -97,6 +107,7 @@ export function normalizeTriggerRuntimeState(raw: unknown): ActivityTriggerRunti
 const VALID_INTERVAL_UNITS: readonly IntervalUnit[] = ["seconds", "minutes", "hours", "days", "weeks"]
 const VALID_RECURRENCES: readonly CalendarRecurrence[] = ["daily", "weekdays", "weekly", "monthly"]
 
+/** Turns a time such as "9:05" into "09:05"; returns null when it is not a valid 24-hour time. */
 export function normalizeClockTime(raw: string): string | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim())
   if (!m) return null
@@ -108,6 +119,10 @@ export function normalizeClockTime(raw: string): string | null {
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
 }
 
+/**
+ * Reads saved trigger settings and keeps every value within safe limits, filling in defaults such as
+ * every 15 minutes or 09:00. Also accepts the older `everyMinutes` field.
+ */
 export function normalizeActivityTriggerConfig(raw: unknown): ActivityTriggerConfig {
   if (!isRecord(raw)) return {}
   const out: ActivityTriggerConfig = {}
@@ -221,6 +236,7 @@ export function normalizeActivityTriggerConfig(raw: unknown): ActivityTriggerCon
   return out
 }
 
+/** Returns the length of one timer period in milliseconds, counting at least 1 unit. */
 export function intervalDurationMs(spec: IntervalTriggerSpec): number {
   const n = Math.max(1, Math.floor(spec.every))
   switch (spec.unit) {
@@ -237,6 +253,7 @@ export function intervalDurationMs(spec: IntervalTriggerSpec): number {
   }
 }
 
+/** Turns a number of seconds into the largest whole unit, for example 7200 seconds into every 2 hours. */
 export function secondsToIntervalSpec(seconds: number): IntervalTriggerSpec {
   const s = Math.max(1, Math.floor(seconds))
   if (s % (7 * 86_400) === 0) return { enabled: true, every: s / (7 * 86_400), unit: "weeks" }
@@ -266,6 +283,7 @@ export function computeIntervalDue(
   return { dueNow: false, nextDelayMs: Math.max(50, periodMs - elapsed) }
 }
 
+/** Tells whether a clock schedule runs on this date; a monthly day past the month's end means its last day. */
 function matchesCalendarDay(spec: CalendarTriggerSpec, year: number, monthIndex: number, day: number): boolean {
   const date = new Date(year, monthIndex, day, 12, 0, 0, 0)
   const dow = date.getDay()
@@ -286,6 +304,7 @@ function matchesCalendarDay(spec: CalendarTriggerSpec, year: number, monthIndex:
   }
 }
 
+/** Reads the valid clock times as hours and minutes, earliest first; with none valid it uses 09:00. */
 function parseSortedClockMinutes(times: readonly string[]): Array<{ hh: number; mm: number }> {
   const parsed: Array<{ hh: number; mm: number }> = []
   for (const raw of times) {
@@ -298,6 +317,7 @@ function parseSortedClockMinutes(times: readonly string[]): Array<{ hh: number; 
   return parsed.sort((a, b) => a.hh - b.hh || a.mm - b.mm)
 }
 
+/** Returns the most recent scheduled time up to now, looking back at most 35 days, or null when there is none. */
 export function latestCalendarSlotAtOrBefore(spec: CalendarTriggerSpec, nowMs: number): number | null {
   const clockSlots = parseSortedClockMinutes(spec.times)
   const base = new Date(nowMs)
@@ -317,6 +337,7 @@ export function latestCalendarSlotAtOrBefore(spec: CalendarTriggerSpec, nowMs: n
   return null
 }
 
+/** Returns the next scheduled time after now, looking ahead at most 370 days, or null when there is none. */
 export function nextCalendarSlotAfter(spec: CalendarTriggerSpec, nowMs: number): number | null {
   const clockSlots = parseSortedClockMinutes(spec.times)
   const base = new Date(nowMs)
@@ -336,6 +357,10 @@ export function nextCalendarSlotAfter(spec: CalendarTriggerSpec, nowMs: number):
   return null
 }
 
+/**
+ * Decides whether a clock schedule should run now: a slot that just passed (within 5 seconds) runs, and an older
+ * missed slot runs only with catch-up turned on. Also returns how long to wait for the next slot.
+ */
 export function computeCalendarDue(
   spec: CalendarTriggerSpec,
   state: Pick<ActivityTriggerRuntimeState, "lastRunAt" | "lastCalendarSlotMs">,
@@ -378,6 +403,7 @@ export function computeCalendarDue(
   }
 }
 
+/** Works out a plugin's default trigger settings from the event subscriptions in its manifest that are on by default. */
 export function extractTriggerFromSubscriptions(subs: readonly PluginSubscriptionSpec[]): ActivityTriggerConfig {
   const out: ActivityTriggerConfig = { afterActivities: [] }
   const afterSet = new Set<string>()
@@ -422,6 +448,7 @@ export function extractTriggerFromSubscriptions(subs: readonly PluginSubscriptio
   return out
 }
 
+/** Combines default trigger settings with the user's changes: each trigger the user set replaces the default one. */
 export function mergeEffectiveTrigger(
   baseConfig: ActivityTriggerConfig,
   override: ActivityTriggerConfig | undefined,
@@ -446,6 +473,10 @@ export function mergeEffectiveTrigger(
   return merged
 }
 
+/**
+ * Turns trigger settings into the event subscriptions the automation engine runs, one per active trigger.
+ * Keeps the ignored authors and the decision-step choice of the manifest's own subscriptions.
+ */
 export function buildSubscriptionsFromTrigger(
   effective: ActivityTriggerConfig,
   baseSubs: readonly PluginSubscriptionSpec[],
@@ -517,6 +548,7 @@ export function buildSubscriptionsFromTrigger(
 
 const WEEKDAY_SHORT_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 
+/** Describes each active trigger in a short English phrase for the screen, such as "Every 2 hours". */
 export function describeTriggerParts(
   config: ActivityTriggerConfig | undefined,
   resolveActivityName?: (id: string) => string,
@@ -580,6 +612,7 @@ export function describeTriggerParts(
   return parts
 }
 
+/** Tells whether at least one trigger is turned on, so the Activity can start without a click. */
 export function hasActiveTrigger(config: ActivityTriggerConfig | undefined): boolean {
   if (!config) return false
   if (config.onStartup) return true
@@ -622,6 +655,7 @@ export interface NeverTriggeredActivity {
   reason: NeverTriggeredReason
 }
 
+/** Lists the Activities that will never start on their own in this project, each with the reason why. */
 export function findNeverTriggeredActivities(
   items: readonly ActivityTriggerAuditInput[],
 ): NeverTriggeredActivity[] {

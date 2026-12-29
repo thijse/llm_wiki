@@ -18,6 +18,8 @@ pub struct SearchPlaces {
 
 pub const NODE_EXE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 
+/// Finds Node and the worker script: first the environment variables, then the app's resource
+/// folder, then PATH for Node or the repository build for the script. Returns an error when either is missing.
 pub fn resolve(places: &SearchPlaces) -> Result<Launch, String> {
     let node = places
         .node_env

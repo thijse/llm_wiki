@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the background worker's latest status, and since when it
+ * has not been ready, so the window can warn when the worker stays down.
+ */
 import { create } from "zustand"
 import type { WorkerStatus } from "@/commands/worker"
 

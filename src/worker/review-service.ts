@@ -1,3 +1,8 @@
+/**
+ * The worker's calls for the review list, the items that wait for the user to approve or dismiss
+ * them. The worker is the only program that writes a project's review file, so changes that
+ * arrive at the same time do not overwrite each other.
+ */
 import { loadReviewItems, saveReviewItems } from "@/lib/persist"
 import { applyReviewOps, type ReviewItem, type ReviewOp } from "@/lib/review-items"
 import { normalizePath } from "@/lib/path-utils"
@@ -17,6 +22,7 @@ export interface ReviewApplyResult {
   notFound: string[]
 }
 
+/** Tells whether a value is a list that contains only text. */
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string")
 }
@@ -87,6 +93,7 @@ export function createReviewService(publish: Publish) {
 
 export type ReviewService = ReturnType<typeof createReviewService>
 
+/** Registers the "reviews.*" calls that change, load and score the review items of a project. */
 export function registerReviewService(peer: RpcPeer, service: ReviewService): void {
   peer.handle("reviews.apply", (params) =>
     service.apply(stringParam(params, "projectPath"), parseReviewOps(isRecord(params) ? params.ops : undefined)),

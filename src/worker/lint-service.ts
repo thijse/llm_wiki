@@ -1,8 +1,13 @@
+/**
+ * The worker's calls that start and stop a lint pass, the check that looks for problems in the
+ * wiki's pages such as pages without links.
+ */
 import { normalizeLintConfig, type LintConfig } from "@/lib/lint-config"
 import { lintPass, stopLintPass } from "@/lib/lint-pass"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
 
+/** Reads the optional lint settings from the call; returns undefined when none were sent. */
 function configParam(params: unknown): LintConfig | undefined {
   const config = isRecord(params) && isRecord(params.config) ? params.config : null
   if (!config) return undefined

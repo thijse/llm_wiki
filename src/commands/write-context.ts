@@ -48,19 +48,23 @@ declare global {
   var __llmWikiWriteContext: WriteContextStore | undefined
 }
 
+/** Returns the process's author store, creating the simple window store the first time when none was set. */
 function store(): WriteContextStore {
   globalThis.__llmWikiWriteContext ??= simpleStore()
   return globalThis.__llmWikiWriteContext
 }
 
+/** Replaces the author store; the worker installs one that follows each run across `await`. */
 export function setWriteContextStore(next: WriteContextStore): void {
   globalThis.__llmWikiWriteContext = next
 }
 
+/** Runs `fn` with this author, so every write and delete inside it is recorded under that author. */
 export function withWriteAuthor<T>(who: WriteAuthor, fn: () => T): T {
   return store().run(who, fn)
 }
 
+/** Returns the author of the work running now, or undefined, which the write gate treats as the user. */
 export function currentWriteAuthor(): WriteAuthor | undefined {
   return store().get()
 }

@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the runs of Activities, such as ingest or plugin runs, in all projects.
+ * Old finished runs are trimmed; it also remembers when the user last looked at the Activity page.
+ */
 import { create } from "zustand"
 import { applyRunOp, sameProject, trimRuns, type RunOp, type RunRecord } from "@/lib/runs"
 

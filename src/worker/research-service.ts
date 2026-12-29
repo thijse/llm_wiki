@@ -1,3 +1,7 @@
+/**
+ * The worker's calls that add deep research tasks to the queue and start it, or clear the task list.
+ * Deep research searches the web and writes a report for each task.
+ */
 import { startResearchQueue } from "@/lib/deep-research"
 import { settings } from "@/ports"
 import type { RpcPeer } from "@/rpc/peer"

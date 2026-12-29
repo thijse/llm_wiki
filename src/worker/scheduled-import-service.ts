@@ -1,3 +1,8 @@
+/**
+ * The worker's calls for the watched import folder, a folder that is scanned on a timer so new
+ * files in it are imported into the wiki. The window starts and stops the timer and can ask for a
+ * scan right away.
+ */
 import { scanAndImport, startScheduledImport, stopScheduledImport } from "@/lib/scheduled-import"
 import { normalizeSourceFileFilters } from "@/lib/source-watch-config"
 import type { RpcPeer } from "@/rpc/peer"
@@ -8,6 +13,7 @@ import type { ScheduledImportConfig, SourceFileFilters } from "@/stores/wiki-sto
 /** JSON-RPC "invalid params". */
 const INVALID_PARAMS = -32602
 
+/** Reads and checks the watched folder settings from the call; throws an "invalid params" error when a field is wrong. */
 function configParam(params: unknown): ScheduledImportConfig {
   const config = recordParam(params, "config")
   if (
@@ -28,6 +34,7 @@ function configParam(params: unknown): ScheduledImportConfig {
   }
 }
 
+/** Reads the optional file filters, which decide which files are imported; returns undefined when none were sent. */
 function filtersParam(params: unknown): SourceFileFilters | undefined {
   return isRecord(params) && isRecord(params.filters) ? normalizeSourceFileFilters(params.filters) : undefined
 }

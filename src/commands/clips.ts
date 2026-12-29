@@ -1,3 +1,6 @@
+/**
+ * Collects the web pages that the browser extension clipped into a project while the window was busy.
+ */
 import { invoke } from "./host"
 
 export interface PendingClip {

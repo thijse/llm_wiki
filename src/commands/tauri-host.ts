@@ -1,3 +1,8 @@
+/**
+ * The platform implementation for the app window: it passes commands, events and settings stores
+ * straight to the Tauri APIs. HTTP requests to model and search providers go through Tauri's HTTP
+ * plugin instead of the browser's fetch.
+ */
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { load } from "@tauri-apps/plugin-store"

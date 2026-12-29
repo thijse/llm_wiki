@@ -1,3 +1,11 @@
+/**
+ * Runs the automatic activities in the background worker. It registers the built-in librarians
+ * (list builder, source list linker, people name resolver and the weekly hub review) and every
+ * installed plugin with the automation engine, which starts them when wiki events or timers fire.
+ *
+ * It also answers the window's "automation.*" calls, for example to pause or resume an activity
+ * or to change when it runs. Trigger settings and run state are saved through the plugin registry.
+ */
 import { runHubReview } from "@/lib/hub-maintenance"
 import { runListBuilder } from "@/lib/list-builder"
 import { normalizePath } from "@/lib/path-utils"
@@ -49,6 +57,10 @@ const HUB_REVIEW_WEEKLY: PluginSubscriptionSpec = {
   enabledByDefault: true,
 }
 
+/**
+ * Creates the automation engine with the built-in librarians and returns helpers to sync plugins and triggers.
+ * Until the plugin registry is loaded, run state is kept in memory only.
+ */
 export function createWorkerAutomation(options?: {
   getRegistry?: () => Promise<PluginRegistry>
   getRunner?: () => Promise<PluginRunner>
@@ -281,10 +293,12 @@ const DOMAIN_EVENT_TYPES: readonly WikiDomainEventType[] = [
   "activity.completed",
 ]
 
+/** Tells whether a text is one of the known wiki event types, so unknown events from callers are refused. */
 function isDomainEventType(val: string): val is WikiDomainEventType {
   return DOMAIN_EVENT_TYPES.some((e) => e === val)
 }
 
+/** Registers the worker's "automation.*" calls, which the window uses to control the automatic activities. */
 export function registerAutomationService(
   peer: RpcPeer,
   automation: ReturnType<typeof createWorkerAutomation>,

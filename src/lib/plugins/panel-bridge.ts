@@ -69,6 +69,7 @@ const WIKI_PANEL_BOOTSTRAP_SCRIPT = `
 </script>
 `
 
+/** Prepares a plugin panel's HTML for its frame: removes the panel's own security policy and adds the strict one and the `WikiPanel` script. */
 export function buildIsolatedPanelSrcDoc(rawHtml: string): string {
   // Strip any existing meta CSP from the plugin so it cannot weaken the host's policy.
   const withoutCsp = rawHtml.replace(
@@ -97,6 +98,10 @@ export interface PanelBridgeHostCallbacks {
   openWikiPage?(relWikiPath: string): void
 }
 
+/**
+ * Answers one request from a plugin panel, such as reading or changing the settings draft or running a declared command.
+ * Secret fields are never shown to the panel and cannot be changed by it; unknown requests throw.
+ */
 export async function handlePanelBridgeRequest(
   host: PanelBridgeHostCallbacks,
   method: string,

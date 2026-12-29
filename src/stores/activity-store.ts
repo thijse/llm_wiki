@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the list of recent jobs, such as ingest, lint, queries and saves.
+ * Each item shows its progress text and the files it wrote; newest items come first.
+ */
 import { create } from "zustand"
 
 export interface ActivityItem {

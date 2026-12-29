@@ -1,3 +1,11 @@
+/**
+ * Types and checks for a plugin's `plugin.json` file (its manifest) and for the settings it declares.
+ * Every value read from a manifest is checked here, so the rest of the app can trust the result.
+ *
+ * The file also holds the built-in settings presets that a plugin can include by name, the merge of
+ * those presets with the plugin's own settings, the checks of saved settings against the settings
+ * description, and the filling-in of prompt templates.
+ */
 import { isRecord } from "@/rpc/params"
 
 export type PluginKind = "librarian" | "importer" | "tool"
@@ -182,6 +190,7 @@ export interface InstalledPluginSummary {
   promptWarnings: string[]
 }
 
+/** Tells whether a plugin is switched on and not turned off for this project; folder paths are compared loosely. */
 export function isPluginEnabledForProject(
   plugin: Pick<InstalledPluginSummary, "enabled" | "disabledProjects">,
   projectPath?: string,
@@ -296,6 +305,7 @@ const PRESET_DEFINITIONS: Record<
   },
 }
 
+/** Reads the list of preset names, throwing on an unknown name; duplicates are dropped and an empty list gives undefined. */
 function parseSettingsPresets(raw: unknown): PluginSettingsPresetId[] | undefined {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw)) {
@@ -312,6 +322,10 @@ function parseSettingsPresets(raw: unknown): PluginSettingsPresetId[] | undefine
   return out.length > 0 ? out : undefined
 }
 
+/**
+ * Combines the preset settings with the plugin's own settings, where the plugin's fields win. Builds setting
+ * groups in a fixed order, unless the plugin brings its own groups.
+ */
 export function mergeConfigWithPresets(
   presets: readonly PluginSettingsPresetId[] | undefined,
   customSchema: PluginConfigSchema | null,
@@ -400,6 +414,7 @@ export const KNOWN_PROMPT_PLACEHOLDERS = [
   "language",
 ] as const
 
+/** Returns the trimmed text value of a field, and throws when it is missing or empty. */
 function requireString(obj: Record<string, unknown>, key: string, context: string): string {
   const val = obj[key]
   if (typeof val !== "string" || val.trim() === "") {
@@ -408,6 +423,7 @@ function requireString(obj: Record<string, unknown>, key: string, context: strin
   return val.trim()
 }
 
+/** Returns the path with forward slashes, and throws when it is absolute or could leave the plugin folder. */
 export function assertSafePackageRelPath(relPath: string, label: string): string {
   const normalized = relPath.replace(/\\/g, "/").trim()
   if (normalized === ".") return "."
@@ -422,22 +438,30 @@ export function assertSafePackageRelPath(relPath: string, label: string): string
   return normalized
 }
 
+/** Tells whether a value is one of the known plugin kinds. */
 function isPluginKind(val: unknown): val is PluginKind {
   return typeof val === "string" && ALLOWED_KINDS.some((k) => k === val)
 }
 
+/** Tells whether a value is one of the known ways to start a plugin process. */
 function isRuntimeKind(val: unknown): val is PluginRuntimeKind {
   return typeof val === "string" && ALLOWED_RUNTIMES.some((k) => k === val)
 }
 
+/** Tells whether a value is a settings field type that the settings form supports. */
 function isFieldType(val: unknown): val is PluginFieldType {
   return typeof val === "string" && ALLOWED_FIELD_TYPES.some((k) => k === val)
 }
 
+/** Tells whether a value is a known settings field format, such as `secret` or `path`. */
 function isFieldFormat(val: unknown): val is PluginFieldFormat {
   return typeof val === "string" && ALLOWED_FORMATS.some((k) => k === val)
 }
 
+/**
+ * Reads how to start the plugin. A Node plugin needs an entry script (or takes the first argument);
+ * other kinds need a program, where `python` and `uv` have a default.
+ */
 function parseRuntime(raw: unknown): PluginRuntimeSpec {
   if (!isRecord(raw)) {
     throw new Error('Manifest "runtime" must be an object')
@@ -486,6 +510,7 @@ function parseRuntime(raw: unknown): PluginRuntimeSpec {
   return { kind, executable, args, workingDirectory, nodeVersion }
 }
 
+/** Reads the plugin's commands; without a list the plugin gets one "Run now" command. Throws on bad or repeated ids. */
 function parseCommands(raw: unknown): PluginCommandSpec[] {
   if (raw === undefined) {
     return [{ id: "run", title: "Run now", supportsCancel: true, preview: false, resumable: false }]
@@ -516,6 +541,7 @@ function parseCommands(raw: unknown): PluginCommandSpec[] {
   })
 }
 
+/** Reads the plugin's prompt files; an unknown model role falls back to `light`. */
 function parsePrompts(raw: unknown): PluginPromptSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "prompts" must be an array')
@@ -537,6 +563,7 @@ function parsePrompts(raw: unknown): PluginPromptSpec[] {
   })
 }
 
+/** Reads an optional list of texts, trimming each one and dropping empty ones; throws when it is not a list of texts. */
 function stringList(raw: unknown, field: string): string[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) {
@@ -568,14 +595,17 @@ const ALLOWED_TAGS: readonly ActivityCategoryTag[] = [
   "maintenance",
 ]
 
+/** Tells whether a value is a wiki event that a plugin may subscribe to. */
 function isDomainEvent(val: unknown): val is WikiDomainEventType {
   return typeof val === "string" && ALLOWED_DOMAIN_EVENTS.some((e) => e === val)
 }
 
+/** Tells whether a value is one of the known Activity category tags. */
 function isActivityCategoryTag(val: unknown): val is ActivityCategoryTag {
   return typeof val === "string" && ALLOWED_TAGS.some((t) => t === val)
 }
 
+/** Returns the plugin's own tags, or guesses them from its kinds when it has none. */
 export function inferPluginTags(manifest: Pick<PluginManifest, "kinds" | "tags">): ActivityCategoryTag[] {
   if (manifest.tags && manifest.tags.length > 0) return manifest.tags
   const derived = new Set<ActivityCategoryTag>()
@@ -588,6 +618,10 @@ export function inferPluginTags(manifest: Pick<PluginManifest, "kinds" | "tags">
   return Array.from(derived)
 }
 
+/**
+ * Reads the events a plugin wants to react to, accepting both the old and the new field names.
+ * Fills in defaults, such as a 2 second wait to group events and the `run` command.
+ */
 function parseSubscriptions(raw: unknown): PluginSubscriptionSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "subscriptions" must be an array')
@@ -654,6 +688,10 @@ const PROTECTED_PROJECT_DOTFILES = new Set([
   ".llm-wiki/runs.json",
 ])
 
+/**
+ * Checks the path of a JSON file that a plugin manages: a relative `.json` path that stays inside its folder.
+ * Project files must sit in `.llm-wiki/` and may not be one of the app's own files.
+ */
 export function assertSafeManagedFilePath(
   relPath: string,
   scope: PluginManagedFileScope,
@@ -684,6 +722,7 @@ export function assertSafeManagedFilePath(
   return normalized
 }
 
+/** Reads the JSON files a plugin manages, and makes a default header text when the manifest gives none. */
 function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "managedFiles" must be an array')
@@ -733,6 +772,7 @@ function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
   })
 }
 
+/** Reads the plugin's own panels (small web pages shown in the app); each entry file must stay in the plugin folder. */
 function parsePanels(raw: unknown): PluginPanelSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "panels" must be an array')
@@ -748,6 +788,10 @@ function parsePanels(raw: unknown): PluginPanelSpec[] {
   })
 }
 
+/**
+ * Checks a parsed `plugin.json` and returns it in a clean form, with defaults filled in.
+ * Throws a readable error on the first problem, for example a bad id or an unsupported protocol version.
+ */
 export function parsePluginManifest(raw: unknown): PluginManifest {
   if (!isRecord(raw)) {
     throw new Error("Plugin manifest must be a JSON object")
@@ -859,6 +903,7 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
   }
 }
 
+/** Reads a plugin's settings description (a JSON Schema object); throws on a field type the form cannot show. */
 export function parsePluginConfigSchema(raw: unknown): PluginConfigSchema {
   if (!isRecord(raw) || raw.type !== "object" || !isRecord(raw.properties)) {
     throw new Error('Config schema must be a JSON Schema object with "type": "object" and "properties"')
@@ -893,6 +938,7 @@ export function parsePluginConfigSchema(raw: unknown): PluginConfigSchema {
   return { type: "object", properties, required }
 }
 
+/** Reads how the settings form groups its fields; anything malformed is skipped instead of causing an error. */
 export function parsePluginUiSchema(raw: unknown): PluginUiSchema {
   if (!isRecord(raw) || !Array.isArray(raw.groups)) {
     return { groups: [] }
@@ -908,6 +954,7 @@ export function parsePluginUiSchema(raw: unknown): PluginUiSchema {
   return { groups }
 }
 
+/** Reads a version such as "v22.1" as three numbers, with missing parts as 0; returns null when it is not a version. */
 function parseSemverTuple(version: string): [number, number, number] | null {
   const cleaned = version.trim().replace(/^v/i, "")
   const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(cleaned)
@@ -915,6 +962,7 @@ function parseSemverTuple(version: string): [number, number, number] | null {
   return [Number(m[1]), Number(m[2] ?? "0"), Number(m[3] ?? "0")]
 }
 
+/** Compares two versions: negative when `a` is older, 0 when equal, positive when `a` is newer. */
 function compareSemver(a: [number, number, number], b: [number, number, number]): number {
   for (let i = 0; i < 3; i += 1) {
     if (a[i] !== b[i]) return a[i] - b[i]
@@ -922,6 +970,10 @@ function compareSemver(a: [number, number, number], b: [number, number, number])
   return 0
 }
 
+/**
+ * Checks whether the app's Node version meets a plugin's `>=` or `^` requirement. An unreadable app
+ * version passes; an unreadable requirement fails with a reason.
+ */
 export function checkNodeVersionRequirement(
   requirement: string | undefined,
   currentNodeVersion: string,
@@ -953,6 +1005,7 @@ export function checkNodeVersionRequirement(
   return { ok: true }
 }
 
+/** Returns, sorted, the `{{name}}` placeholders in a prompt that the app does not know how to fill. */
 export function validatePromptPlaceholders(
   promptText: string,
   allowed: readonly string[] = KNOWN_PROMPT_PLACEHOLDERS,
@@ -966,6 +1019,7 @@ export function validatePromptPlaceholders(
   return Array.from(unknown).sort()
 }
 
+/** Fills the `{{name}}` placeholders of a prompt from `values`; placeholders without a value stay as they are. */
 export function renderPromptTemplate(
   template: string,
   values: Record<string, string>,
@@ -975,6 +1029,7 @@ export function renderPromptTemplate(
   )
 }
 
+/** Returns the names of the settings fields that hold secrets, which are stored apart from the other settings. */
 export function secretFieldNames(schema: PluginConfigSchema | null): string[] {
   if (!schema) return []
   return Object.entries(schema.properties)
@@ -982,6 +1037,7 @@ export function secretFieldNames(schema: PluginConfigSchema | null): string[] {
     .map(([key]) => key)
 }
 
+/** Collects the default settings from the schema and then the manifest, where the manifest wins; secrets are left out. */
 export function schemaDefaults(
   manifest: PluginManifest,
   schema: PluginConfigSchema | null,
@@ -1004,6 +1060,7 @@ export function schemaDefaults(
   return out
 }
 
+/** Checks saved settings against the settings description and returns readable error messages; secrets are not checked. */
 export function validateSettingsAgainstSchema(
   values: Record<string, unknown>,
   schema: PluginConfigSchema | null,

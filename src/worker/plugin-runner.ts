@@ -1,3 +1,12 @@
+/**
+ * Starts plugin programs as separate processes and talks to them with JSON-RPC over their standard
+ * input and output. It runs a plugin's commands, health checks and event checks, and stops a run
+ * when the user asks.
+ *
+ * While a plugin runs, this file answers its calls to the host: reading the wiki, submitting
+ * changes and sources, using the AI models and reading credentials. A plugin may only use the
+ * services it declared as capabilities in its plugin.json.
+ */
 import { spawn, type ChildProcessByStdio } from "node:child_process"
 import { createHash } from "node:crypto"
 import * as path from "node:path"
@@ -106,10 +115,15 @@ interface FinishPayload {
   error?: string
 }
 
+/** Returns the first 32 hex characters of the text's SHA-256 hash, used as the version of a page. */
 function versionOfText(content: string): string {
   return createHash("sha256").update(Buffer.from(content, "utf8")).digest("hex").slice(0, 32)
 }
 
+/**
+ * Builds the environment variables for a plugin process: only the system basics, so the app's
+ * own variables and secrets are not passed on. Python is set to UTF-8 and to ignore user packages.
+ */
 function minimalChildEnv(): NodeJS.ProcessEnv {
   const keys = [
     "PATH",
@@ -136,6 +150,10 @@ function minimalChildEnv(): NodeJS.ProcessEnv {
   return env
 }
 
+/**
+ * Works out which program to start for a plugin, with which arguments and in which folder.
+ * Node plugins run on the app's own Node after a version check; others run their declared program.
+ */
 function resolveSpawnSpec(summary: InstalledPluginSummary): {
   executable: string
   args: string[]
@@ -179,6 +197,10 @@ const ALLOWED_MEDIA_EXTENSIONS = new Set([
 ])
 const MAX_MEDIA_BASE64_CHARS = 14_000_000
 
+/**
+ * Places a plugin's media path under wiki/media and returns it. Throws for paths that could
+ * leave that folder, hidden names, and file types other than images.
+ */
 function assertSafeMediaRelPath(relPath: string): string {
   let norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
   if (!norm.startsWith("wiki/media/")) {
@@ -197,6 +219,7 @@ function assertSafeMediaRelPath(relPath: string): string {
   return norm
 }
 
+/** Returns the sorted paths of all Markdown files in a file tree, including those in subfolders. */
 function flattenMarkdown(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   const walk = (items: readonly FileNode[]) => {
@@ -212,11 +235,13 @@ function flattenMarkdown(nodes: readonly FileNode[]): string[] {
   return out.sort()
 }
 
+/** Tells whether the plugin declared at least one of the given capabilities in its plugin.json. */
 function hasCapability(manifest: PluginManifest, ...allowed: string[]): boolean {
   if (manifest.capabilities.length === 0) return false
   return allowed.some((cap) => manifest.capabilities.includes(cap))
 }
 
+/** Throws an error back to the plugin when it calls a host service it did not declare as a capability. */
 function requireCapability(manifest: PluginManifest, ...allowed: string[]): void {
   if (!hasCapability(manifest, ...allowed)) {
     throw new RpcError(
@@ -226,6 +251,7 @@ function requireCapability(manifest: PluginManifest, ...allowed: string[]): void
   }
 }
 
+/** Keeps only the finite numbers from a plugin's run statistics; returns undefined when none are left. */
 function parseStats(raw: unknown): Record<string, number> | undefined {
   if (!isRecord(raw)) return undefined
   const out: Record<string, number> = {}
@@ -235,6 +261,7 @@ function parseStats(raw: unknown): Record<string, number> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+/** Reads the page and source links a plugin reported for its run, skipping entries without a path. */
 function parseRefs(raw: unknown): RunRef[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const refs: RunRef[] = []
@@ -250,6 +277,7 @@ function parseRefs(raw: unknown): RunRef[] | undefined {
   return refs.length > 0 ? refs : undefined
 }
 
+/** Starts the plugin process without a shell or window, with piped input and output and the minimal environment. */
 function spawnChild(spec: {
   executable: string
   args: string[]

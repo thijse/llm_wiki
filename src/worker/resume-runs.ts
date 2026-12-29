@@ -12,6 +12,7 @@ export interface ResumeDeps {
   run(options: PluginRunOptions): Promise<PluginRunResult>
 }
 
+/** Creates the resumer, which remembers which projects it already checked since the worker started. */
 export function createRunResumer(deps: ResumeDeps) {
   const checked = new Set<string>()
   return {

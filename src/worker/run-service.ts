@@ -1,3 +1,8 @@
+/**
+ * The worker's calls for the run record, the saved list of workflow and plugin runs with their
+ * progress and results. The window sends run changes here, lists a project's runs, and asks to
+ * stop a run.
+ */
 import { loadRunsFile, saveRunsFile } from "@/lib/persist"
 import { createRunLedger, type RunLedger } from "@/lib/run-ledger"
 import type { RunOp, RunStops } from "@/lib/runs"
@@ -19,6 +24,7 @@ export function createWorkerRunLedger(publish: Publish): RunLedger {
   })
 }
 
+/** Checks that each run change has a known kind and a run id, and throws an "invalid params" error otherwise. */
 function parseRunOps(value: unknown): RunOp[] {
   if (!Array.isArray(value)) throw new RpcError(INVALID_PARAMS, 'Parameter "ops" must be an array')
   return value.map((op, index) => {
@@ -31,6 +37,7 @@ function parseRunOps(value: unknown): RunOp[] {
   })
 }
 
+/** Registers the "runs.*" calls that change, list and stop runs. */
 export function registerRunService(peer: RpcPeer, ledger: RunLedger, stops: RunStops): void {
   peer.handle("runs.apply", (params) => {
     for (const op of parseRunOps(isRecord(params) ? params.ops : undefined)) ledger.apply(op)

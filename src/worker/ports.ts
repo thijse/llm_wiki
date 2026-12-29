@@ -1,3 +1,8 @@
+/**
+ * The workflow ports for the background worker, so shared workflow code can run outside the app
+ * window. The worker has no screen, so activity items, research tasks and other changes are sent
+ * to the window as events instead.
+ */
 import type { ActivityItem } from "@/stores/activity-store"
 import type { ResearchTask } from "@/stores/research-store"
 import type { WorkflowPorts, WorkflowSettings } from "@/ports"

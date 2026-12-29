@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for web research tasks: each task searches the web for a topic,
+ * writes a summary and saves it as a wiki page. The store holds the queue and a limit on how many run at once.
+ */
 import { create } from "zustand"
 import type { WebSearchResult } from "@/lib/web-search"
 
@@ -40,6 +44,7 @@ const ACTIVE_RESEARCH_STATUSES = new Set<ResearchTask["status"]>([
   "saving",
 ])
 
+/** Follows the chain of re-runs back to the original task and returns its id; stops safely on a loop. */
 function researchLineageRoot(tasksById: ReadonlyMap<string, ResearchTask>, taskId: string): string {
   let current = taskId
   const visited = new Set<string>()
@@ -52,6 +57,7 @@ function researchLineageRoot(tasksById: ReadonlyMap<string, ResearchTask>, taskI
   return current
 }
 
+/** Tells whether another task from the same original task is still queued or running, to avoid a second re-run. */
 export function hasActiveResearchRerun(tasks: readonly ResearchTask[], taskId: string): boolean {
   const tasksById = new Map(tasks.map((task) => [task.id, task]))
   const root = researchLineageRoot(tasksById, taskId)
@@ -62,6 +68,7 @@ export function hasActiveResearchRerun(tasks: readonly ResearchTask[], taskId: s
   )
 }
 
+/** Makes a new queued task with a fresh id, leaving out optional fields that are empty. */
 function createResearchTask(
   input: Pick<ResearchTask, "topic" | "searchQueries" | "sourceReviewId" | "rerunOfTaskId">,
 ): ResearchTask {

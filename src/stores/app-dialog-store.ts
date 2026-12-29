@@ -1,3 +1,8 @@
+/**
+ * The app's own message and confirmation dialogs, used instead of the browser's `alert` and `confirm`.
+ * Requests wait in a queue and are shown one at a time; each call returns a promise that settles when
+ * the user closes its dialog.
+ */
 import { create } from "zustand"
 
 export type AppDialogVariant = "default" | "destructive"
@@ -47,6 +52,7 @@ export const useAppDialogStore = create<AppDialogState>((set, get) => ({
 
 let nextDialogId = 1
 
+/** Queues a dialog and returns a promise that gives true when the user confirms and false otherwise. */
 function enqueueDialog(
   kind: DialogRequest["kind"],
   options: AppDialogOptions,
@@ -69,6 +75,7 @@ const appDialogApi = {
     enqueueDialog("confirm", options),
 }
 
+/** Gives components the `alert` and `confirm` functions; the same object is returned on every call. */
 export function useAppDialog() {
   return appDialogApi
 }

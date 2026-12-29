@@ -1,3 +1,8 @@
+/**
+ * Shared window state (a zustand store) for the Review queue: questions and suggestions that wait for
+ * the user's decision. When the background worker owns the project's `review.json`, changes made here
+ * are also sent to the worker, which saves them.
+ */
 import { create } from "zustand"
 import {
   applyReviewOps,
@@ -42,6 +47,7 @@ export function setReviewForwarder(next: ReviewForwarder | null): void {
   forwarder = next
 }
 
+/** Returns the function that sends review changes to the worker, or null when the window owns the file. */
 export function reviewForwarder(): ReviewForwarder | null {
   return forwarder
 }

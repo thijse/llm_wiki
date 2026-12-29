@@ -1,3 +1,11 @@
+/**
+ * Keeps track of the installed plugins in the background worker. It reads each plugin's folder
+ * (plugin.json, its settings schemas and its prompts), installs and removes plugins, and turns
+ * them on or off per project.
+ *
+ * It also stores the files that belong to plugins outside their folders: their settings, their
+ * saved state per project, and the trigger settings and run state of the automatic activities.
+ */
 import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
@@ -68,11 +76,13 @@ export interface PluginSettingsSnapshot {
   effectivePrompts: Record<string, string>
 }
 
+/** Reads a JSON file that may contain comments. */
 async function readJsonFile(filePath: string): Promise<unknown> {
   const text = await fs.readFile(filePath, "utf8")
   return parseCommentedJson(text)
 }
 
+/** Writes a file through a temporary file and a rename, so a crash never leaves a half-written file. */
 async function writeTextAtomic(filePath: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true })
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
@@ -80,10 +90,12 @@ async function writeTextAtomic(filePath: string, content: string): Promise<void>
   await fs.rename(tmp, filePath)
 }
 
+/** Writes data as indented JSON in the same safe way as writeTextAtomic. */
 async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
   await writeTextAtomic(filePath, `${JSON.stringify(data, null, 2)}\n`)
 }
 
+/** Tells whether a file or folder exists, without throwing when it does not. */
 async function pathExists(p: string): Promise<boolean> {
   try {
     await fs.access(p)
@@ -93,6 +105,10 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * Reads and checks a plugin folder: its plugin.json, entry file, settings schemas and prompt files.
+ * Throws when a required file is missing; unknown prompt placeholders only give warnings.
+ */
 async function loadPackageFromDir(
   packageDir: string,
   enabled: boolean,

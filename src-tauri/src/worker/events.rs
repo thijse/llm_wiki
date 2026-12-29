@@ -25,6 +25,7 @@ pub struct EventLog {
 }
 
 impl EventLog {
+    /// Creates an empty log that keeps at most `capacity` events; event ids start at 1.
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
@@ -33,6 +34,7 @@ impl EventLog {
         }
     }
 
+    /// Adds an event with the next id and returns it; the oldest events are dropped when the log is full.
     pub fn push(&mut self, topic: String, payload: Value) -> RelayedEvent {
         let event = RelayedEvent {
             id: self.next_id,
@@ -47,6 +49,8 @@ impl EventLog {
         event
     }
 
+    /// Returns the events after the given id. When some of those were already dropped, it returns
+    /// all kept events and sets `reset`, so the window knows it must load everything again.
     pub fn since(&self, after: u64) -> EventsSince {
         let Some(oldest) = self.items.front().map(|e| e.id) else {
             return EventsSince {

@@ -1,3 +1,10 @@
+/**
+ * The workflow ports for the app window. They connect the shared workflow code to the window's
+ * stores (activity, reviews, research, chat and the wiki itself).
+ *
+ * The ingest queue is the exception: the background worker owns it, so the window's port only
+ * forwards calls to the worker.
+ */
 import { installWorkflowPorts } from "@/ports"
 import { useActivityStore } from "@/stores/activity-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -23,6 +30,7 @@ const workerQueue: IngestQueuePort = {
     (await queueClient()).discardInactiveProjectTasksForSources(...args),
 }
 
+/** Makes a path comparable: normalizes slashes, and lowercases Windows drive and network paths, which ignore case. */
 function pathKey(path: string): string {
   const normalized = normalizePath(path)
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//")

@@ -112,6 +112,7 @@ enum RunEnd {
 }
 
 impl WorkerSupervisor {
+    /// Creates a supervisor in the starting state; no process runs until `start` is called.
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
@@ -143,14 +144,17 @@ impl WorkerSupervisor {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Returns a copy of the worker's current state, versions and last error.
     pub fn status(&self) -> WorkerStatus {
         self.lock().status.clone()
     }
 
+    /// Tells whether the worker has started and can take calls.
     pub fn is_ready(&self) -> bool {
         self.lock().status.state == WorkerState::Ready
     }
 
+    /// Returns the relayed worker events after the given id, so a reloaded window can catch up.
     pub fn events_since(&self, after: u64) -> EventsSince {
         self.lock().events.since(after)
     }
@@ -198,6 +202,8 @@ impl WorkerSupervisor {
         }
     }
 
+    /// Calls a worker method and waits for the answer, giving up after `timeout`.
+    /// Errors are returned as a plain message.
     pub async fn request(
         &self,
         method: &str,
@@ -697,11 +703,14 @@ fn append_log(path: &std::path::Path, line: &str) {
 
 // ── Tauri commands for the app window ──────────────────────────────────────
 
+/// Tauri command that returns the worker's current state to the app window.
 #[tauri::command]
 pub fn worker_status(state: tauri::State<'_, WorkerSupervisor>) -> WorkerStatus {
     state.status()
 }
 
+/// Tauri command that lets the app window call a worker method and wait for the answer.
+/// Uses the default timeout when the window gives none.
 #[tauri::command]
 pub async fn worker_call<R: Runtime>(
     app: AppHandle<R>,
@@ -718,6 +727,7 @@ pub async fn worker_call<R: Runtime>(
         .await
 }
 
+/// Tauri command that sends the worker a message from the app window without waiting for an answer.
 #[tauri::command]
 pub fn worker_notify(
     state: tauri::State<'_, WorkerSupervisor>,
@@ -727,11 +737,13 @@ pub fn worker_notify(
     state.notify(&method, params.unwrap_or(Value::Null));
 }
 
+/// Tauri command that gives the app window the worker events it missed after the given id.
 #[tauri::command]
 pub fn worker_events_since(state: tauri::State<'_, WorkerSupervisor>, after: u64) -> EventsSince {
     state.events_since(after)
 }
 
+/// Tauri command that ends the worker process and clears its failure count, so a new one starts at once.
 #[tauri::command]
 pub fn worker_restart(state: tauri::State<'_, WorkerSupervisor>) {
     state.restart();

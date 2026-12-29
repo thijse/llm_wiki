@@ -1,3 +1,8 @@
+/**
+ * The worker's calls for the queue that merges duplicate pages. The window adds, pauses, retries
+ * or cancels merges through these calls, and gets a snapshot of the queue as an event at most
+ * every 200 milliseconds while it changes.
+ */
 import {
   cancelTask,
   enqueueMerge,
@@ -16,6 +21,7 @@ import type { Publish } from "./ports"
 /** Merge-queue functions the app window may call, as `dedupQueue.<name>` with `{ args: [...] }`. */
 const METHODS = { cancelTask, enqueueMerge, pauseQueue, restoreQueue, resumeProcessing, retryTask } as const
 
+/** Returns the current merge tasks together with their summary counts, as sent to the window. */
 export function dedupQueueSnapshot() {
   return { tasks: getQueue(), summary: getQueueSummary() }
 }

@@ -1,3 +1,10 @@
+/**
+ * The main shared window state (a zustand store): the open project, its file tree, the page being
+ * shown, and which view of the app is active.
+ *
+ * It also holds the settings the app works with, such as the language model, search, embedding,
+ * file watching and API settings, together with the types for those settings.
+ */
 import { create } from "zustand"
 import type { WikiProject, FileNode } from "@/types/wiki"
 import { DEFAULT_SOURCE_WATCH_CONFIG } from "@/lib/source-watch-config"
@@ -257,6 +264,7 @@ export interface GraphUiState {
   graphSpacingDraft: number
 }
 
+/** Returns fresh default settings for the graph view, with new empty sets so callers never share them. */
 export function createDefaultGraphUiState(): GraphUiState {
   return {
     colorMode: "type",

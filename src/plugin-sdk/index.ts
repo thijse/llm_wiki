@@ -41,6 +41,7 @@ export {
   type ExtractedJsonComments,
 }
 
+/** Turns text into a lowercase file-name-safe slug of at most 48 characters, or "item" when nothing usable is left. */
 export function slugify(value: string): string {
   const s = value
     .toLowerCase()
@@ -51,6 +52,7 @@ export function slugify(value: string): string {
   return s || "item"
 }
 
+/** Returns the first 16 bytes of the SHA-256 hash of the text as hex, used as the page version for wiki writes. */
 export async function contentVersionHex(content: string): Promise<string> {
   const bytes = new TextEncoder().encode(content)
   const digest = await crypto.subtle.digest("SHA-256", bytes)
@@ -62,6 +64,10 @@ export async function contentVersionHex(content: string): Promise<string> {
   return hex
 }
 
+/**
+ * Replaces the plugin's marked section in a page, or adds it at the end when it is missing.
+ * When there is no page yet, it builds one from the optional header text and the section.
+ */
 export function upsertOwnedSection(
   existingContent: string | null,
   pluginId: string,
@@ -420,10 +426,15 @@ export interface PluginDefinition {
   commands: Record<string, (ctx: PluginRunContext) => Promise<PluginCommandOutput | void>>
 }
 
+/** Returns the plugin definition unchanged; it exists so plugin code gets type checking on its definition. */
 export function definePlugin(definition: PluginDefinition): PluginDefinition {
   return definition
 }
 
+/**
+ * Starts the plugin process: it talks JSON-RPC with the host over standard input and output,
+ * answers the host's calls with the plugin's commands, and exits when standard input closes.
+ */
 export function startPluginWorker(definition: PluginDefinition): void {
   let boundPluginId = ""
   let boundProjectPath = ""
@@ -818,6 +829,10 @@ export interface CommonConnectorConfig {
   sourceFolder: string
 }
 
+/**
+ * Reads the settings most importers share, with safe defaults for missing or invalid values.
+ * The source folder is the first non-empty value among the given setting keys.
+ */
 export function readCommonConnectorConfig(
   ctx: Pick<PluginRunContext, "config">,
   folderKeys: readonly string[] = ["sourceFolder", "exportFolder", "reposRoot"],
@@ -861,6 +876,10 @@ export interface PluginFolderEntry {
   includeSubdirs: boolean
 }
 
+/**
+ * Turns a folder setting (one path, a list of paths, or a list of folder objects) into folder entries.
+ * Duplicate paths are merged, ignoring case and slashes, and keep subfolders if any copy asked for them.
+ */
 export function normalizeFolderEntries(raw: unknown): PluginFolderEntry[] {
   const out: PluginFolderEntry[] = []
   const seen = new Map<string, number>()
@@ -896,6 +915,7 @@ export function normalizeFolderEntries(raw: unknown): PluginFolderEntry[] {
   return out
 }
 
+/** Collects the folders from all the given setting keys into one list without duplicates. */
 export function readConfiguredFolders(
   ctx: Pick<PluginRunContext, "config">,
   folderKeys: readonly string[] = [
@@ -927,6 +947,7 @@ export function readConfiguredFolders(
   return combined
 }
 
+/** Like readConfiguredFolders, but throws a configuration error that tells the user to add a folder when none is set. */
 export function requireConfiguredFolders(
   ctx: Pick<PluginRunContext, "config">,
   pluginDisplayName: string,
@@ -992,6 +1013,7 @@ export async function discoverFoldersMatching(
   return Array.from(found.values()).sort((a, b) => a.localeCompare(b))
 }
 
+/** Returns the single configured source folder, or throws a configuration error that tells the user to choose one. */
 export function requireConfiguredFolder(
   ctx: Pick<PluginRunContext, "config">,
   pluginDisplayName: string,
@@ -1006,6 +1028,7 @@ export function requireConfiguredFolder(
   return sourceFolder
 }
 
+/** Splits a setting on commas and new lines into trimmed, non-empty items; uses the fallback when the value is not text. */
 export function splitCsvList(value: unknown, fallback: string = ""): string[] {
   const str = typeof value === "string" ? value : fallback
   return str
@@ -1014,6 +1037,7 @@ export function splitCsvList(value: unknown, fallback: string = ""): string[] {
     .filter(Boolean)
 }
 
+/** Counts the accepted, unchanged and held-back deletions in the host's answer to a source submit. */
 export function parseSourceSubmitCounts(submitRes: unknown): {
   accepted: number
   unchanged: number
@@ -1030,6 +1054,10 @@ export function parseSourceSubmitCounts(submitRes: unknown): {
   return { accepted, unchanged, held }
 }
 
+/**
+ * Sends an importer's source records to the host, saves the next plugin state, and builds the run summary.
+ * In a dry run it only reports what would be sent.
+ */
 export async function submitConnectorBatch(
   ctx: PluginRunContext,
   options: {

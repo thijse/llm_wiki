@@ -1,3 +1,11 @@
+/**
+ * Sets up the background worker, the Node process that does long-running work such as ingest,
+ * imports and plugins. It connects the worker to the Rust core over a JSON-RPC channel, installs
+ * the worker's platform host and workflow ports, and registers all worker services.
+ *
+ * It also checks at start-up that the app and the worker use the same protocol version, and
+ * takes the settings the app window sends.
+ */
 import { setHost } from "@/commands/host"
 import { setWriteContextStore, type WriteAuthor } from "@/commands/write-context"
 import { AsyncLocalStorage } from "node:async_hooks"

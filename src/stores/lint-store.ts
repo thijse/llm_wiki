@@ -1,3 +1,7 @@
+/**
+ * Shared window state (a zustand store) for the problems that the wiki health check (lint) found,
+ * such as broken links. Each problem gets an id so the user can fix or dismiss it one by one.
+ */
 import { create } from "zustand"
 import type { LintResult } from "@/lib/lint"
 
@@ -14,6 +18,7 @@ export interface LintItem {
   createdAt: number
 }
 
+/** Turns one lint result into a list item with a new unique id and the current time. */
 function lintResultToItem(result: LintResult): LintItem {
   return {
     type: result.type,
@@ -29,6 +34,7 @@ function lintResultToItem(result: LintResult): LintItem {
   }
 }
 
+/** Raises the id counter past the ids of loaded items, so new items never reuse an existing id. */
 function syncCounterFromItems(items: readonly LintItem[]): void {
   for (const item of items) {
     const match = /^lint-(\d+)$/.exec(item.id)

@@ -1,3 +1,10 @@
+/**
+ * The worker's calls for the built-in librarians, the helpers that tidy the wiki: the list
+ * builder, the source list linker, the people name resolver and the hub review.
+ *
+ * It runs them on request, one run at a time, and also handles the people resolver's settings,
+ * rule files and review decisions and the triage inbox.
+ */
 import { runHubReview } from "@/lib/hub-maintenance"
 import { runListBuilder } from "@/lib/list-builder"
 import {
@@ -31,10 +38,15 @@ export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-r
 
 let activeController: AbortController | null = null
 
+/** Asks the librarian run in progress to stop; does nothing when no run is active. */
 export function stopLibrarian(): void {
   activeController?.abort()
 }
 
+/**
+ * Runs one librarian, or all rule-based ones, on a project and returns their results.
+ * Throws when another librarian run is still in progress.
+ */
 export async function runLibrarians(
   projectPath: string,
   id: LibrarianId = "all",
