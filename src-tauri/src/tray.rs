@@ -1,3 +1,6 @@
+//! The icon in the system tray (the notification area). Its menu shows the
+//! window again or quits the app, and a left click shows the window.
+
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -12,6 +15,7 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Creates the tray icon with its "Show" and "Quit" menu and the app icon.
 pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show LLM Wiki", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit LLM Wiki", true, None::<&str>)?;

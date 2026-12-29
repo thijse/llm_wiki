@@ -1,3 +1,7 @@
+/**
+ * A settings block that decides which files in a source folder are picked up.
+ * The user ticks file types and types folders, extensions and name patterns to leave out, plus a size limit.
+ */
 import { useEffect, useMemo, useState } from "react"
 import { ShieldAlert } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -17,6 +21,7 @@ interface Props {
 
 type ListField = "dirs" | "extensions" | "globs"
 
+/** Splits text typed in a list box at commas and new lines, and drops empty items. */
 function updateListValue(value: string): string[] {
   return value
     .split(/[,\n]/)
@@ -24,6 +29,7 @@ function updateListValue(value: string): string[] {
     .filter(Boolean)
 }
 
+/** Joins list items with commas for showing in a text box. */
 function joinList(values: readonly string[]): string {
   return values.join(", ")
 }

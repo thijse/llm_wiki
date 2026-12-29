@@ -1,3 +1,7 @@
+/**
+ * The links panel next to a wiki page. It lists the pages this page links to, the pages that link back to it, and links that point to pages that don't exist yet.
+ * The user can open any linked page, or create a missing page from an AI-written draft.
+ */
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CornerUpLeft, FileQuestion, Link2, Loader2, Plus, Sparkles, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -10,6 +14,7 @@ import { normalizeSelectionReplacement } from "@/lib/selection-edit"
 
 const EMPTY_LINKS: PageLinksResponse = { outgoing: [], backlinks: [], missing: [] }
 
+/** Loads the links of one page and shows them in three sections. It reloads when the wiki data changes. */
 export function PageLinksPanel({ filePath, onClose }: { filePath: string; onClose: () => void }) {
   const { t } = useTranslation()
   const project = useWikiStore((state) => state.project)
@@ -131,6 +136,7 @@ export function PageLinksPanel({ filePath, onClose }: { filePath: string; onClos
   )
 }
 
+/** One titled list of links. For missing pages each row has a button to create the page. */
 function LinkSection({
   icon: Icon,
   title,
@@ -188,6 +194,7 @@ function LinkSection({
   )
 }
 
+/** Asks the AI model to write a full Markdown page for a missing link title and returns the text it wrote. */
 async function generateMissingPageDraft(
   llmConfig: ReturnType<typeof useWikiStore.getState>["llmConfig"],
   title: string,

@@ -1,3 +1,10 @@
+/**
+ * The skills list. Skills are instruction files the chat agent can use for a task. The list shows the skills
+ * found for the open project and where each one comes from.
+ *
+ * The user can search the list, switch single skills or all skills on or off, and scan for skills again. The
+ * choices are saved with the project's chat preferences.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { invoke } from "@tauri-apps/api/core"
@@ -14,10 +21,15 @@ interface AvailableAgentSkill {
   source: string
 }
 
+/** Returns the translated name of the place a skill comes from, or the raw name when there is no translation. */
 function sourceLabel(source: string, t: ReturnType<typeof useTranslation>["t"]) {
   return t(`chat.skillSources.${source}`, { defaultValue: source })
 }
 
+/**
+ * Draws the skills list and scans for skills when it opens. Switched-off skills stay off even when they are
+ * not found for a while.
+ */
 export function SkillsSection() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

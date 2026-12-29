@@ -1,3 +1,8 @@
+/**
+ * A small graph shown in the references panel under a chat answer. It draws the pages found through the
+ * knowledge graph together with the pages they are related to, so the user can see how the cited pages
+ * connect. Clicking a node opens that page.
+ */
 import { useEffect, useMemo, useState } from "react"
 import Graph from "graphology"
 import { SigmaContainer, useLoadGraph, useRegisterEvents, useSigma } from "@react-sigma/core"
@@ -14,6 +19,7 @@ interface ReferenceGraphData {
   edges: Array<{ source: string; target: string }>
 }
 
+/** Builds the nodes and links from the references that came from the graph search and their listed relations. */
 function buildReferenceGraph(references: MessageReference[]): ReferenceGraphData {
   const byTitle = new Map(references.map((reference) => [reference.title, reference]))
   const nodes = new Map<string, ReferenceGraphData["nodes"][number]>()
@@ -40,6 +46,7 @@ function buildReferenceGraph(references: MessageReference[]): ReferenceGraphData
   return { nodes: [...nodes.values()], edges: [...edges.values()] }
 }
 
+/** Places the nodes on a circle, with found pages larger and in another colour, and loads them into the view. */
 function ReferenceGraphLoader({ data }: { data: ReferenceGraphData }) {
   const loadGraph = useLoadGraph()
 
@@ -70,6 +77,7 @@ function ReferenceGraphLoader({ data }: { data: ReferenceGraphData }) {
   return null
 }
 
+/** Shows a hand cursor over nodes and opens the matching reference when a node is clicked. */
 function ReferenceGraphEvents({ data, onOpenReference }: ReferenceKnowledgeGraphProps & { data: ReferenceGraphData }) {
   const registerEvents = useRegisterEvents()
   const sigma = useSigma()
@@ -101,6 +109,7 @@ function ReferenceGraphEvents({ data, onOpenReference }: ReferenceKnowledgeGraph
   return null
 }
 
+/** Draws the graph in light or dark colours to match the app; nothing is shown when there is no link to draw. */
 export function ReferenceKnowledgeGraph({ references, onOpenReference }: ReferenceKnowledgeGraphProps) {
   const data = useMemo(() => buildReferenceGraph(references), [references])
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"))

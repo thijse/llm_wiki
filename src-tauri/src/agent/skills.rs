@@ -1,3 +1,8 @@
+//! Finds and loads agent skills: folders with a SKILL.md file of task
+//! instructions. Skills are looked up in the project's .llm-wiki/skills folder
+//! and in the skill folders of Claude, Codex and other agents in the user's
+//! home folder.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,11 +31,14 @@ pub struct AvailableAgentSkill {
     pub source: String,
 }
 
+/// Lists the skills the window can offer in the agent chat for this project.
 #[tauri::command]
 pub fn agent_list_skills(project_path: String) -> Vec<AvailableAgentSkill> {
     list_available_skills(&project_path)
 }
 
+/// Loads the full instructions of the requested skills by name. Names that are
+/// invalid or not found are skipped.
 pub fn load_project_skills(project_path: &str, requested: &[String]) -> Vec<AgentSkill> {
     if requested.is_empty() {
         return Vec::new();

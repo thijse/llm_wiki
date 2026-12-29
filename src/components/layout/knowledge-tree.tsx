@@ -1,3 +1,7 @@
+/**
+ * The "knowledge" tab of the left panel. It lists the wiki pages grouped by page type, such as entities, concepts and sources, plus the raw source files.
+ * The user opens a page by clicking it and can delete a page with two clicks.
+ */
 import { useState, useEffect, useCallback, useMemo } from "react"
 import {
   FileText, Users, Lightbulb, BookOpen, HelpCircle, GitMerge, BarChart3, TrendingUp, Target, ChevronRight, ChevronDown, Layout, Globe, Trash2,
@@ -43,10 +47,12 @@ const TYPE_CONFIG: Record<string, { icon: typeof FileText; label: string; color:
   query:       { icon: HelpCircle,  label: "Queries",      color: "text-green-500",  order: 9 },
 }
 
+/** Returns the icon, label, colour and sort order for a page type, with a plain default for unknown types. */
 function typeConfig(type: string): { icon: typeof FileText; label: string; color: string; order: number } {
   return TYPE_CONFIG[type] ?? { icon: FileText, label: wikiTypeLabel(type), color: "text-muted-foreground", order: 99 }
 }
 
+/** Reads all wiki pages, groups them by type and shows them as folding groups. It reloads when the wiki data changes. */
 export function KnowledgeTree() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -313,6 +319,7 @@ export function KnowledgeTree() {
   )
 }
 
+/** Lists the files in the project's raw/sources folder, after the source filters, as one flat list. */
 function useRawSources(project: WikiProject | null) {
   const [sources, setSources] = useState<FileNode[]>([])
 
@@ -336,6 +343,7 @@ function useRawSources(project: WikiProject | null) {
   return sources
 }
 
+/** Reads a page's type and title from its frontmatter. Without one, the title comes from the file name. */
 function parsePageInfo(path: string, fileName: string, content: string): WikiPageInfo {
   let type = "other"
   let title = fileName.replace(".md", "").replace(/-/g, " ")
@@ -444,6 +452,7 @@ function DeleteButton({
   )
 }
 
+/** Collects every Markdown file in a folder tree into one list. */
 function flattenMdFiles(nodes: FileNode[]): FileNode[] {
   const files: FileNode[] = []
   for (const node of nodes) {

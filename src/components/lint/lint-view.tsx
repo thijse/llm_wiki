@@ -1,3 +1,11 @@
+/**
+ * The wiki health check page (lint). It runs a check of the wiki and lists the problems it finds, such as
+ * pages nothing links to, links to pages that do not exist and pages without links, split into warnings and
+ * notes. An optional deeper check asks the AI model to look at the content as well.
+ *
+ * The user can open the page a problem is about, apply the suggested fix, delete a page nothing links to,
+ * fix or dismiss a selection of items at once, and change the check rules, for example the pages to ignore.
+ */
 import { useState, useCallback, useEffect, useMemo } from "react"
 import {
   Link2Off,
@@ -37,6 +45,7 @@ import {
   type LintConfig,
 } from "@/lib/lint-config"
 
+/** Splits the check results into warnings and everything else, keeping their order. */
 export function groupLintResultsForDisplay(results: readonly LintItem[]): {
   warnings: LintItem[]
   infos: LintItem[]
@@ -55,10 +64,12 @@ export function groupLintResultsForDisplay(results: readonly LintItem[]): {
   return { warnings, infos }
 }
 
+/** The result list is shown once a check has run in this view or when saved results exist. */
 export function shouldShowLintResults(hasRun: boolean, itemCount: number): boolean {
   return hasRun || itemCount > 0
 }
 
+/** Draws the health check page and handles running the check, fixing items and saving the rules. */
 export function LintView() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -620,6 +631,7 @@ export function LintView() {
   )
 }
 
+/** The heading above the warnings or the notes, with an icon and the number of items. */
 function SectionHeader({
   icon: Icon,
   label,
@@ -641,6 +653,7 @@ function SectionHeader({
   )
 }
 
+/** One problem with the page it is on, an explanation, any suggested link and the buttons to act on it. */
 function LintCard({
   item,
   fixing,

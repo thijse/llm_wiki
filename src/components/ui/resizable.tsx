@@ -1,3 +1,6 @@
+/**
+ * Panels whose size the user can change by dragging the line between them, built on the react-resizable-panels library.
+ */
 import {
   Group,
   Panel,
@@ -9,6 +12,7 @@ import {
 
 import { cn } from "@/lib/utils"
 
+/** A row or column of resizable panels. The direction defaults to a row. */
 function ResizablePanelGroup({
   className,
   direction,
@@ -27,10 +31,12 @@ function ResizablePanelGroup({
   )
 }
 
+/** One panel inside a resizable group. */
 function ResizablePanel({ ...props }: PanelProps) {
   return <Panel data-slot="resizable-panel" {...props} />
 }
 
+/** The line between two panels that the user drags, optionally with a visible grip. */
 function ResizableHandle({
   withHandle,
   className,

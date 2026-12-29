@@ -1,3 +1,7 @@
+/**
+ * The narrow bar of icons on the far left of the window. The user switches between the main views here, such as the wiki, sources, search, graph, review, activities and settings.
+ * Small badges show how many items wait for review, activities that need attention, running research and an available update.
+ */
 import { useState, useEffect } from "react"
 import {
   FileText, FolderOpen, Search, Network, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles, Activity,
@@ -34,6 +38,7 @@ interface IconSidebarProps {
   onSwitchProject: () => void
 }
 
+/** Draws the view icons with their badges and a button to switch to another project. */
 export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
   const { t } = useTranslation()
   const activeView = useWikiStore((s) => s.activeView)

@@ -1,3 +1,7 @@
+//! Gives a first guess of what a user message asks for, such as a web search,
+//! a graph question or a wiki write, by looking for clear keywords. The guess
+//! only adds hints to the prompt; the model's planner decides which tools run.
+
 use serde::{Deserialize, Serialize};
 
 use super::types::{AgentMode, AgentToolOptions};
@@ -29,6 +33,8 @@ pub struct RouterDecision {
     pub rationale: String,
 }
 
+/// Picks an intent from keywords in English and Chinese, and records which tool
+/// hints to show. Messages without a clear keyword are marked as ambiguous.
 pub fn route_query(message: &str, mode: AgentMode, tools: &AgentToolOptions) -> RouterDecision {
     let lower = message.to_lowercase();
     let trimmed = message.trim();

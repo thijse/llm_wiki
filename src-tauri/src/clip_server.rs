@@ -1,3 +1,7 @@
+//! The small local HTTP server on port 19827 that the browser extension uses
+//! to save web clips. It tells the extension which projects exist, accepts
+//! clips and keeps a list of new clips until the window picks them up.
+
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -60,6 +64,7 @@ pub fn get_daemon_status() -> &'static str {
     }
 }
 
+/// Returns the path of the project the window has open, or an empty string.
 pub fn current_project_path() -> String {
     CURRENT_PROJECT
         .lock()
@@ -67,6 +72,7 @@ pub fn current_project_path() -> String {
         .unwrap_or_default()
 }
 
+/// Returns the known projects as (name, path) pairs, as last sent by the window.
 pub fn all_projects() -> Vec<(String, String)> {
     ALL_PROJECTS
         .lock()
@@ -74,6 +80,8 @@ pub fn all_projects() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// Starts the clip server on a background thread. It retries binding the port
+/// and restarts the server a limited number of times after a failure.
 pub fn start_clip_server(app: AppHandle) {
     thread::spawn(move || {
         let mut restart_count: u32 = 0;

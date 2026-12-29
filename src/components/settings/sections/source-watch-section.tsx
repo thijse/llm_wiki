@@ -1,3 +1,6 @@
+/**
+ * The settings of the Sources folder activity, which watches the project's raw/sources folder for new or changed files and queues them for processing.
+ */
 import { FolderSync } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
@@ -11,6 +14,7 @@ interface Props {
   projectReady: boolean
 }
 
+/** Gives the cleaned-up folder watch settings from the draft, and a function that changes some of them. */
 function useSourceWatchDraft({ draft, setDraft }: Pick<Props, "draft" | "setDraft">) {
   const config = normalizeSourceWatchConfig(draft.sourceWatchConfig)
   const updateConfig = (patch: Partial<typeof config>) => {

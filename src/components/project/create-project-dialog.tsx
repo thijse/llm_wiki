@@ -1,3 +1,7 @@
+/**
+ * The dialog for creating a new wiki project. The user enters a name, picks a folder, a template and the language the wiki is written in.
+ * Creating the project makes its folders and starting files from the chosen template.
+ */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { open } from "@tauri-apps/plugin-dialog"
@@ -31,6 +35,7 @@ export interface CreateProjectFormStatus {
   footerError: string
 }
 
+/** Checks that name, folder and language are filled in, and picks the message for the dialog's footer. */
 export function getCreateProjectFormStatus(
   name: string,
   path: string,
@@ -47,6 +52,7 @@ export function getCreateProjectFormStatus(
   }
 }
 
+/** Draws the new-project form and creates the project when the user confirms. */
 export function CreateProjectDialog({ open: isOpen, onOpenChange, onCreated }: CreateProjectDialogProps) {
   const { t } = useTranslation()
   const [name, setName] = useState("")

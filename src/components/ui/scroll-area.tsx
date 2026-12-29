@@ -1,3 +1,6 @@
+/**
+ * A scrolling area with thin scroll bars in the app's own look, built on the Base UI scroll area.
+ */
 "use client"
 
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area"
@@ -5,6 +8,7 @@ import type { Ref } from "react"
 
 import { cn } from "@/lib/utils"
 
+/** A box whose content scrolls. Callers can get the inner scrolling element through viewportRef. */
 function ScrollArea({
   className,
   children,
@@ -31,6 +35,7 @@ function ScrollArea({
   )
 }
 
+/** A thin scroll bar, vertical by default, used inside a scroll area. */
 function ScrollBar({
   className,
   orientation = "vertical",

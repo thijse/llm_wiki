@@ -1,3 +1,7 @@
+/**
+ * The Maintenance section of the settings, with housekeeping tools for the open project.
+ * The user can export, import or rebuild the project's data, manage the saved file history (turn it on, set how long it is kept, clear it), and check the background worker. The duplicate page check now lives on the Review page, and this section links there.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
@@ -27,6 +31,7 @@ import { openProject } from "@/lib/project-open"
 import { addToRecentProjects } from "@/lib/project-store"
 import { BackgroundWorkerCard } from "./background-worker-card"
 
+/** Draws the maintenance tools and shows how much space the file history uses. */
 export function MaintenanceSection() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -328,6 +333,7 @@ export function MaintenanceSection() {
   )
 }
 
+/** Formats a size in bytes as B, KB or MB with one decimal. */
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`

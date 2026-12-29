@@ -1,3 +1,7 @@
+/**
+ * A one-line banner at the top of the window that tells the user a new version of the app is available.
+ * The user can go to the download page or close the banner for this version.
+ */
 import { useCallback, useState } from "react"
 import { Sparkles, X, Download, BellRing } from "lucide-react"
 import { useTranslation } from "react-i18next"

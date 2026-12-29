@@ -1,3 +1,12 @@
+/**
+ * The plugins settings section. It lists the installed plugins and shows the settings of the chosen one.
+ * The user can install a plugin from a folder, reload the list, switch a plugin on or off for all projects
+ * or only this one, uninstall it and check whether it works.
+ *
+ * A plugin's settings form is built from the settings description in its manifest (plugin.json). It covers
+ * normal fields, secrets kept in the system's credential store, prompt texts, files the plugin manages, and
+ * an optional panel of the plugin's own.
+ */
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { FolderPlus, HelpCircle, KeyRound, RefreshCw, RotateCcw, Trash2 } from "lucide-react"
@@ -43,6 +52,7 @@ import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { FolderListFieldInput } from "./folder-list-field"
 import { PluginCustomPanel } from "./plugin-custom-panel"
 
+/** Puts the setting fields in the groups the plugin asks for; fields in no group come last. */
 function orderedFields(
   schema: PluginConfigSchema,
   uiSchema: PluginUiSchema | null,
@@ -63,6 +73,7 @@ function orderedFields(
   return groups
 }
 
+/** Writes a field's default value as short text for the help hint, or null when there is no default. */
 function formatFieldDefault(prop: PluginConfigProperty): string | null {
   if (prop.default === undefined) return null
   if (typeof prop.default === "boolean") return prop.default ? "on" : "off"
@@ -72,6 +83,7 @@ function formatFieldDefault(prop: PluginConfigProperty): string | null {
   return JSON.stringify(prop.default)
 }
 
+/** Builds the hint text for a field from its help or description, adding the default value when useful. */
 function buildFieldHoverText(prop: PluginConfigProperty): string {
   const base = prop.help?.trim() || prop.description?.trim() || ""
   const def = formatFieldDefault(prop)
@@ -84,6 +96,7 @@ function buildFieldHoverText(prop: PluginConfigProperty): string {
   return base
 }
 
+/** A field label with a question mark icon; hovering shows the field's hint text. */
 function FieldLabelWithHover({
   fieldKey,
   prop,
@@ -112,6 +125,10 @@ function FieldLabelWithHover({
   )
 }
 
+/**
+ * A field for a secret, such as a password or key. It shows only whether the secret is set and when; the user
+ * can type a new secret to save it or clear the saved one.
+ */
 function CredentialFieldRow({
   pluginId,
   fieldKey,
@@ -198,6 +215,7 @@ function CredentialFieldRow({
   )
 }
 
+/** Picks the right input for a setting from its type, such as a checkbox, list, number, folder or text box. */
 function SchemaFieldInput({
   fieldKey,
   prop,
@@ -379,6 +397,7 @@ function SchemaFieldInput({
   )
 }
 
+/** Shows one plugin's details and settings, for all projects or only the open one, and saves them. */
 export function PluginDetailPanel({
   plugin,
   projectPath,
@@ -757,6 +776,7 @@ export function PluginDetailPanel({
   )
 }
 
+/** Draws the plugin list and install controls next to the chosen plugin's detail panel. */
 export function PluginsSection() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

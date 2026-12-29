@@ -1,3 +1,11 @@
+/**
+ * Shows a wiki page in the preview area. In read mode it draws the front matter header and the formatted
+ * page; in edit mode the user changes the whole Markdown file as plain text, and the change is saved.
+ *
+ * The user can also select text and open a side panel to ask the AI model about it or have it rewrite the
+ * selection. A rewrite is shown as a word-by-word difference and is only written to the file when accepted.
+ * A second panel lists the page's links.
+ */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import "katex/dist/katex.min.css"
 import { Pencil, Eye, Link2, Sparkles, X } from "lucide-react"
@@ -43,6 +51,7 @@ interface WikiEditorProps {
 const StableWikiReader = memo(WikiReader)
 const StableFrontmatterPanel = memo(FrontmatterPanel)
 
+/** Draws the page in read or edit mode, with the panels for asking about or rewriting selected text. */
 export function WikiEditor({ content, onSave, filePath }: WikiEditorProps) {
   const { t } = useTranslation()
   // Default to read mode (ReactMarkdown render). Edit mode is a raw Markdown
@@ -507,11 +516,13 @@ export function WikiEditor({ content, onSave, filePath }: WikiEditorProps) {
   )
 }
 
+/** Returns where the page body starts inside the full file, so a selection can be matched to the file text. */
 function editableMarkdownIndex(markdown: string, body: string): number {
   if (!body) return markdown.length
   return markdown.indexOf(body)
 }
 
+/** Shortens a path inside the project to a path from the project folder; other paths stay as they are. */
 function projectRelativePath(projectRoot: string, path: string): string {
   const normalized = normalizePath(path)
   return projectRoot && normalized.startsWith(`${projectRoot}/`)

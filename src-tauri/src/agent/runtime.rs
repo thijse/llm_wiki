@@ -1,3 +1,10 @@
+//! Runs one turn of the backend agent from start to finish. It checks the
+//! request, collects context and search results, lets the model choose and run
+//! tools, asks the model for the answer and returns it with its references.
+//!
+//! The window, the local HTTP API and the MCP server all start turns here, so
+//! they share the same cancellation and progress events.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::future::Future;
@@ -136,6 +143,8 @@ struct AgentObservation {
 }
 
 impl AgentRuntime {
+    /// Creates a runtime for one project with the model, embedding and search
+    /// settings it may use. Missing settings turn off the matching features.
     pub fn new(
         project_id: impl Into<String>,
         project_path: impl Into<String>,
@@ -154,11 +163,13 @@ impl AgentRuntime {
         }
     }
 
+    /// Runs one turn that cannot be cancelled and sends no progress events.
     #[allow(dead_code)]
     pub async fn run_once(&self, request: AgentChatRequest) -> Result<AgentChatResponse, String> {
         self.run_once_with_cancel(request, None).await
     }
 
+    /// Runs one turn that can be stopped with the token, without progress events.
     pub async fn run_once_with_cancel(
         &self,
         request: AgentChatRequest,
@@ -168,6 +179,8 @@ impl AgentRuntime {
             .await
     }
 
+    /// Runs one full agent turn and returns the answer. It stops with an error on
+    /// an empty message, invalid images or cancellation, and reports progress to the sink.
     pub async fn run_once_with_cancel_and_events(
         &self,
         request: AgentChatRequest,

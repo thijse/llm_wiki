@@ -1,3 +1,10 @@
+/**
+ * The message box at the bottom of the chat. The user types a question, attaches images, and picks options
+ * for the answer: the agent mode, how wiki pages are looked up, and whether to search the web or local files.
+ *
+ * Typing "/" opens a list of skills to add to the message, and typing "@" opens a list of files to add as
+ * context. While an answer is being written, the send button becomes a stop button.
+ */
 import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import { BrainCircuit, ChevronDown, FileSearch, FileText, Globe2, ImagePlus, Send, Sparkles, Square, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -50,6 +57,7 @@ interface SlashSkillTokenEdit {
 
 export type SkillChipDeleteTarget = "first" | "last" | null
 
+/** Finds a "/word" the cursor is in or right after, which opens the skill list; returns its position and text. */
 export function findSlashSkillTrigger(value: string, cursor: number): SlashSkillTrigger | null {
   if (cursor < 0 || cursor > value.length) return null
   const prefix = value.slice(0, cursor)
@@ -65,6 +73,7 @@ export function findSlashSkillTrigger(value: string, cursor: number): SlashSkill
   }
 }
 
+/** Finds an "@word" the cursor is in or right after, which opens the file list; returns its position and text. */
 export function findContextFileTrigger(value: string, cursor: number): SlashSkillTrigger | null {
   if (cursor < 0 || cursor > value.length) return null
   const prefix = value.slice(0, cursor)
@@ -80,6 +89,7 @@ export function findContextFileTrigger(value: string, cursor: number): SlashSkil
   }
 }
 
+/** Keeps the skills whose name, id, description or source contains the typed text, up to `limit` skills. */
 export function filterSlashSkillOptions(
   skills: ChatSkillOption[],
   query: string,
@@ -100,6 +110,7 @@ export function filterSlashSkillOptions(
     .slice(0, limit)
 }
 
+/** Removes the typed "/word" from the text once a skill is chosen, adding a space if the words would run together. */
 export function removeSlashSkillToken(value: string, trigger: SlashSkillTrigger): SlashSkillTokenEdit {
   const before = value.slice(0, trigger.start)
   const after = value.slice(trigger.end)
@@ -110,12 +121,17 @@ export function removeSlashSkillToken(value: string, trigger: SlashSkillTrigger)
   }
 }
 
+/** Builds a key for the current "/word", so a list the user closed stays closed for that same word. */
 function slashSkillTokenKey(value: string, trigger: SlashSkillTrigger | null): string | null {
   if (!trigger) return null
   const token = value.slice(trigger.start, trigger.end)
   return `${trigger.start}:${token}`
 }
 
+/**
+ * Decides whether a key press at the very start of the box removes a chosen skill: Backspace removes the
+ * last one, and Delete removes the first one when the box is empty.
+ */
 export function skillChipDeleteTarget(
   key: string,
   value: string,
@@ -152,6 +168,7 @@ interface ChatInputProps {
   placeholder?: string
 }
 
+/** Draws the message box with its option buttons, image previews and the skill and file pick lists. */
 export function ChatInput({
   onSend,
   onStop,

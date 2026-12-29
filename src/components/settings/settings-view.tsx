@@ -1,3 +1,10 @@
+/**
+ * The settings screen. A list of categories on the left, such as AI model, embeddings, network, API server
+ * and interface, opens the matching section on the right.
+ *
+ * Changes are collected in a draft (a working copy of all settings) and are only applied and stored when the
+ * user saves. A dot on the About category shows that an app update is available.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   Activity,
@@ -100,6 +107,10 @@ const CATEGORIES: Category[] = [
   { id: "about", labelKey: "settings.categories.about", icon: Info },
 ]
 
+/**
+ * Builds the working copy of all settings from the saved settings. An empty or relative scheduled import
+ * folder is shown as a full path inside the project.
+ */
 function initialDraft(
   llm: ReturnType<typeof useWikiStore.getState>["llmConfig"],
   embed: ReturnType<typeof useWikiStore.getState>["embeddingConfig"],
@@ -206,6 +217,7 @@ function initialDraft(
   }
 }
 
+/** Draws the settings screen and applies and stores the draft when the user saves. */
 export function SettingsView() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

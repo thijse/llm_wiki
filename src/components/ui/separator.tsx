@@ -1,7 +1,11 @@
+/**
+ * A thin dividing line between parts of the screen, built on the Base UI separator.
+ */
 import { Separator as SeparatorPrimitive } from "@base-ui/react/separator"
 
 import { cn } from "@/lib/utils"
 
+/** Draws a one-pixel line, horizontal by default or vertical. */
 function Separator({
   className,
   orientation = "horizontal",

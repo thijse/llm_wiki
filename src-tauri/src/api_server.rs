@@ -1,3 +1,10 @@
+//! The local HTTP API on port 19828 under /api/v1. Other tools, such as the MCP
+//! server, use it to list projects, read files, search, write pages, run agent
+//! chats and control ingest and plugins.
+//!
+//! Requests need the API token, and the server limits the request rate, body
+//! size and the number of requests handled at once.
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -71,6 +78,7 @@ struct CachedGraph {
     edges: Vec<ApiGraphEdge>,
 }
 
+/// Returns the server state as text: starting, running, port_conflict or error.
 pub fn get_api_status() -> &'static str {
     match API_STATUS.load(Ordering::Relaxed) {
         0 => "starting",
@@ -80,6 +88,7 @@ pub fn get_api_status() -> &'static str {
     }
 }
 
+/// Clears the cached app settings so the next request reads them from disk again.
 pub fn invalidate_config_cache() {
     if let Some(lock) = APP_STATE_CACHE.get() {
         if let Ok(mut cache) = lock.lock() {
@@ -88,6 +97,8 @@ pub fn invalidate_config_cache() {
     }
 }
 
+/// Starts the API server on a background thread. When the port cannot be bound,
+/// it marks a port conflict, waits and tries again.
 pub fn start_api_server(app: AppHandle) {
     thread::spawn(move || loop {
         API_STATUS.store(0, Ordering::Relaxed);
@@ -640,6 +651,8 @@ fn is_authorized(app: &AppHandle, query: &str, headers: &[(String, String)]) -> 
     is_token_authorized(app, query, headers)
 }
 
+/// Returns true when the request carries the API token in the `token` query value,
+/// the x-llm-wiki-token header or a Bearer header. Without a configured token it is false.
 pub(crate) fn is_token_authorized(
     app: &AppHandle,
     query: &str,

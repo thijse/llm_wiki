@@ -1,3 +1,11 @@
+//! File commands for the window: reading files as text, writing, copying,
+//! deleting and listing folders. Reading turns PDF, Office, ebook and other
+//! documents into plain text and caches the result.
+//!
+//! Writes and deletes of project content go through the write gate, which
+//! records who changed what. Slow work runs on a separate thread pool so the
+//! window stays responsive.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read as IoRead;
@@ -65,6 +73,8 @@ fn is_absolute_path_cross_platform(path: &str) -> bool {
     path.starts_with(r"\\") || path.starts_with("//")
 }
 
+/// Lets the window read any file as text. Documents are converted to text,
+/// images and media give a short placeholder, and other files are read as UTF-8.
 #[tauri::command]
 pub async fn read_file(path: String, extract_images: Option<bool>) -> Result<String, String> {
     // `spawn_blocking` is REQUIRED, not a perf nicety. The body does
@@ -525,6 +535,8 @@ fn pdfium_candidate_paths() -> Vec<String> {
     v
 }
 
+/// Loads the PDFium library (the PDF reader) once and returns it. It tries the
+/// known install locations first, then the system search path.
 pub(crate) fn pdfium() -> Result<&'static pdfium_render::prelude::Pdfium, String> {
     PDFIUM
         .get_or_init(|| {
@@ -1486,6 +1498,7 @@ fn gate_write(
     }
 }
 
+/// Lets the window write text to a file through the write gate. The path must be absolute.
 #[tauri::command]
 pub async fn write_file(
     path: String,
@@ -1507,6 +1520,8 @@ pub async fn write_file(
     .map_err(|e| format!("write_file blocking task join error: {e}"))?
 }
 
+/// Lets the window write binary data, sent as base64 text, to a file through
+/// the write gate. The path must be absolute.
 #[tauri::command]
 pub async fn write_file_base64(
     path: String,
@@ -1533,6 +1548,9 @@ pub async fn write_file_base64(
     .map_err(|e| format!("write_file_base64 blocking task join error: {e}"))?
 }
 
+/// Lets the window write text to a file through the write gate. It does the same
+/// as `write_file` (the gate always writes a temporary file and then renames it)
+/// but is recorded under its own tool name.
 #[tauri::command]
 pub async fn write_file_atomic(
     path: String,
@@ -1788,6 +1806,8 @@ fn entry_is_visible(name: &str, include_hidden: bool) -> bool {
     include_hidden || !name.starts_with('.')
 }
 
+/// Lets the window show a folder as a tree, up to 30 levels deep. Symbolic
+/// links and paths that are not folders give an error.
 #[tauri::command]
 pub async fn list_directory(
     path: String,
@@ -1894,6 +1914,7 @@ fn build_tree(
     Ok(nodes)
 }
 
+/// Lets the window copy a file. The copy is written through the write gate.
 #[tauri::command]
 pub async fn copy_file(
     source: String,
@@ -1974,6 +1995,8 @@ pub async fn copy_directory(source: String, destination: String) -> Result<Vec<S
     .map_err(|e| format!("copy_directory blocking task join error: {e}"))?
 }
 
+/// Lets the window delete a file or folder. Project content files go through the
+/// write gate; other paths are removed directly, with retries.
 #[tauri::command]
 pub async fn delete_file(path: String, who: Option<WriteAuthor>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -2192,6 +2215,7 @@ fn collect_related_pages(
     Ok(())
 }
 
+/// Lets the window create a folder and any missing parent folders. The path must be absolute.
 #[tauri::command]
 pub async fn create_directory(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -2224,6 +2248,8 @@ pub struct FileBase64 {
     pub mime_type: String,
 }
 
+/// Lets the window read a file's bytes as base64 text, with a file type guessed
+/// from the extension.
 #[tauri::command]
 pub async fn read_file_as_base64(path: String) -> Result<FileBase64, String> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -2325,6 +2351,7 @@ pub async fn get_file_modified_time(path: String) -> Result<u64, String> {
     .map_err(|e| format!("get_file_modified_time blocking task join error: {e}"))?
 }
 
+/// Lets the window get the size of a file in bytes.
 #[tauri::command]
 pub async fn get_file_size(path: String) -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(move || {

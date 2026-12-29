@@ -1,3 +1,7 @@
+/**
+ * A plugin setting that holds a list of folders. The user adds folders by typing a path or picking one in
+ * the folder dialog, changes or removes them, and chooses per folder whether its subfolders are included.
+ */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { FolderPlus, Plus, Trash2 } from "lucide-react"
@@ -7,6 +11,7 @@ import { pickFolderDialog } from "@/commands/dialog"
 import type { PluginFolderListEntry } from "@/lib/plugins/manifest"
 import { isRecord } from "@/rpc/params"
 
+/** Turns a saved value into a folder list; plain path strings become folders without their subfolders. */
 export function normalizeFolderListValue(value: unknown): PluginFolderListEntry[] {
   if (!Array.isArray(value)) return []
   const out: PluginFolderListEntry[] = []
@@ -23,6 +28,7 @@ export function normalizeFolderListValue(value: unknown): PluginFolderListEntry[
   return out
 }
 
+/** Draws the folder list with its controls; a folder already in the list is not added twice. */
 export function FolderListFieldInput({
   dialogTitle,
   value,

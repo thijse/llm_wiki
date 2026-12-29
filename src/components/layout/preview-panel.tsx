@@ -1,3 +1,7 @@
+/**
+ * The panel that shows the file the user selected. Wiki pages open in the editor and are saved automatically; other files get a read-only preview.
+ * Back and forward buttons move through the files opened before, and a close button hides the panel.
+ */
 import { useEffect, useCallback, useRef } from "react"
 import { ArrowLeft, ArrowRight, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -8,6 +12,7 @@ import { WikiEditor } from "@/components/editor/wiki-editor"
 import { FilePreview } from "@/components/editor/file-preview"
 import { getFileName } from "@/lib/path-utils"
 
+/** Shows the selected file in the editor or the file preview, and writes edits back to disk after a short pause. */
 export function PreviewPanel() {
   const { t } = useTranslation()
   const selectedFile = useWikiStore((s) => s.selectedFile)
@@ -159,6 +164,7 @@ export function PreviewPanel() {
   )
 }
 
+/** Shows a reference from outside the project, such as a web result, with its source, title, address and snippet. */
 function ExternalReferencePreview({
   source,
   title,

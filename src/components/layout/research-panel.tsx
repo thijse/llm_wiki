@@ -1,3 +1,7 @@
+/**
+ * The deep research panel on the right side of the window. The user types a topic, and the app searches the web and writes a summary that is saved to the wiki.
+ * The panel lists running, waiting and finished research tasks. Each task can be expanded to follow the summary as it is written, retried or removed.
+ */
 import { useState, useRef, useEffect, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -22,6 +26,7 @@ import { MermaidDiagram, unwrapMermaidPre } from "@/components/mermaid-diagram"
 import { useTranslation } from "react-i18next"
 import { useAppDialog } from "@/stores/app-dialog-store"
 
+/** Draws the topic input and the lists of research tasks, sorted by state. */
 export function ResearchPanel() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -149,6 +154,7 @@ function separateThinking(text: string): { thinking: string; answer: string } {
   return { thinking: "", answer: text }
 }
 
+/** Shows the written summary as Markdown. The model's thinking part folds away once the answer starts. */
 function SynthesisBlock({ synthesis, isStreaming }: { synthesis: string; isStreaming: boolean }) {
   const { t } = useTranslation()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -245,6 +251,7 @@ function SynthesisBlock({ synthesis, isStreaming }: { synthesis: string; isStrea
   )
 }
 
+/** One research task with its state, the web results it found and its summary, plus buttons to retry or remove it. */
 function ResearchTaskCard({
   task,
   onRemove,

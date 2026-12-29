@@ -1,3 +1,10 @@
+/**
+ * The main screen once a project is open. It places the icon bar, the left sidebar, the main content area,
+ * the optional research panel on the right and the activity panel, and loads the project's file tree.
+ *
+ * The user can resize the side panels by dragging their edges and fold the left sidebar away; the folded
+ * state is remembered. The chat, skills and settings views hide the side panels to use the whole window.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
@@ -23,6 +30,7 @@ interface AppLayoutProps {
   onSwitchProject: () => void
 }
 
+/** Draws the main screen and keeps the panel widths within the window. */
 export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

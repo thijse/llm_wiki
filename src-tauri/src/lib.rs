@@ -1,3 +1,10 @@
+//! The entry point of the Rust core of the desktop app. It declares the
+//! modules, starts the local clip and API servers, the tray icon and the
+//! background worker, and registers the Tauri commands the window can call.
+//!
+//! The agent chat commands also live here, because they combine the agent
+//! runtime with the app's saved settings, sessions and cancellation list.
+
 mod agent;
 mod api_server;
 mod clip_server;
@@ -39,6 +46,7 @@ struct AgentRuntimeConfig {
     anytxt: Option<agent::tools::AnyTxtConfig>,
 }
 
+/// Lets the window show whether the clip server for the browser extension is running.
 #[tauri::command]
 fn clip_server_status() -> String {
     run_guarded("clip_server_status", || {
@@ -47,11 +55,14 @@ fn clip_server_status() -> String {
     .unwrap_or_else(|e| format!("error: {e}"))
 }
 
+/// Lets the window collect the web clips saved by the browser extension since
+/// it last asked, so it can process them.
 #[tauri::command]
 fn take_pending_clips() -> Vec<clip_server::PendingClip> {
     clip_server::take_pending_clips()
 }
 
+/// Lets the settings screen show whether the local HTTP API is running.
 #[tauri::command]
 fn api_server_status() -> String {
     run_guarded("api_server_status", || {
@@ -60,6 +71,7 @@ fn api_server_status() -> String {
     .unwrap_or_else(|e| format!("error: {e}"))
 }
 
+/// Lets the window tell the API server that settings changed, so it reads them again.
 #[tauri::command]
 fn api_server_reload_config() -> String {
     run_guarded("api_server_reload_config", || {
@@ -69,6 +81,8 @@ fn api_server_reload_config() -> String {
     .unwrap_or_else(|e| format!("error: {e}"))
 }
 
+/// Lets the window run one agent chat turn and wait for the full answer. It
+/// fills in missing session and run ids and earlier messages, and saves the turn.
 #[tauri::command]
 async fn agent_start_turn<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -148,6 +162,7 @@ async fn agent_start_turn<R: tauri::Runtime>(
     Ok(response)
 }
 
+/// Lets the window stop a running agent turn. Returns false when no matching turn is running.
 #[tauri::command]
 fn agent_cancel_turn<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -161,6 +176,8 @@ fn agent_cancel_turn<R: tauri::Runtime>(
         .cancel(&project.id, &session_id, run_id.as_deref()))
 }
 
+/// Lets the window start an agent turn that runs in the background and sends its
+/// progress as "agent-event" events. Returns the session id at once.
 #[tauri::command]
 async fn agent_start_turn_stream<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -271,6 +288,8 @@ async fn agent_start_turn_stream<R: tauri::Runtime>(
     Ok(active_session_id)
 }
 
+/// Lets the window load the newest messages of an agent chat session (40 by
+/// default, at most 200).
 #[tauri::command]
 fn agent_get_session<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -288,6 +307,7 @@ fn agent_get_session<R: tauri::Runtime>(
         ))
 }
 
+/// Lets the window list the saved agent chat sessions of a project, newest first.
 #[tauri::command]
 fn agent_list_sessions<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -299,6 +319,8 @@ fn agent_list_sessions<R: tauri::Runtime>(
         .list_sessions(&project.path))
 }
 
+/// Lets the settings screen find the built MCP server script, to show how to
+/// connect other tools. Looks in the repository, the app resources and next to the app.
 #[tauri::command]
 fn mcp_server_entry_path<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
     run_guarded("mcp_server_entry_path", || {
@@ -528,6 +550,8 @@ fn set_proxy_env(config: proxy::ProxyConfig) -> String {
     summary
 }
 
+/// Lets the settings screen choose what closing the window does: ask, minimize
+/// to the tray or exit. Other values give an error.
 #[tauri::command]
 fn set_close_behavior(
     value: String,

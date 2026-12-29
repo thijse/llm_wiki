@@ -1,3 +1,8 @@
+//! Calls the language model for the backend agent over HTTP. It supports
+//! OpenAI, Azure OpenAI, Anthropic, Google, MiniMax, Ollama and custom
+//! endpoints, and turns each provider's request and reply format into plain
+//! text, either all at once or piece by piece while the answer streams in.
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -68,6 +73,8 @@ pub struct LlmConfig {
 }
 
 impl LlmConfig {
+    /// Returns true when the settings are complete enough for an HTTP call:
+    /// a model plus a key or address. Command-line providers always return false.
     pub fn is_usable_for_backend_http(&self) -> bool {
         let provider = self.provider.as_str();
         let has_model = !self.model.trim().is_empty();
@@ -144,6 +151,7 @@ impl AgentLlmProvider for LlmClient {
 }
 
 impl LlmClient {
+    /// Creates a client with the app's proxy settings and a 180-second request timeout.
     pub fn new(config: LlmConfig) -> Result<Self, String> {
         let client = crate::proxy::configure_http_client(reqwest::Client::builder())
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
@@ -152,6 +160,8 @@ impl LlmClient {
         Ok(Self { config, client })
     }
 
+    /// Sends one system and user message (with optional images) to the configured
+    /// provider and returns the full answer. Unknown providers give an error.
     pub async fn generate_text(
         &self,
         system: &str,
@@ -218,6 +228,8 @@ impl LlmClient {
         }
     }
 
+    /// Like `generate_text`, but calls `on_delta` with each piece of the answer as
+    /// it arrives. When streaming is turned off, it sends the whole answer as one piece.
     pub async fn generate_text_stream<F>(
         &self,
         system: &str,
@@ -611,6 +623,8 @@ impl LlmClient {
         collect_sse_text(response, parse_google_delta, on_delta).await
     }
 
+    /// Returns a copy of the client with model reasoning turned off and a token
+    /// limit, for internal calls that need short, machine-readable answers.
     pub fn structured_task_config(&self, max_tokens: u32) -> Self {
         let mut config = self.config.clone();
         // Agent protocol calls need compact machine-readable output. Let

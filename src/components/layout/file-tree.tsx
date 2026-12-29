@@ -1,3 +1,8 @@
+/**
+ * The project's files and folders as a tree in the sidebar. Folders load their contents when the user opens
+ * them, clicking a file opens it in the preview, and a button opens the project folder in the system's file
+ * manager.
+ */
 import { useEffect, useRef, useState } from "react"
 import { ChevronRight, ChevronDown, File, Folder, FolderOpen } from "lucide-react"
 import { message } from "@tauri-apps/plugin-dialog"
@@ -8,6 +13,7 @@ import { useTranslation } from "react-i18next"
 import { listDirectory, openProjectFolder } from "@/commands/fs"
 import { replaceNodeChildren } from "./file-tree-utils"
 
+/** One file or folder row; a folder opens and closes on click and loads its contents the first time. */
 function TreeNode({
   node,
   depth,
@@ -87,6 +93,7 @@ function TreeNode({
   )
 }
 
+/** Draws the whole tree and loads a folder's contents only once, even when it is clicked again quickly. */
 export function FileTree() {
   const { t } = useTranslation()
   const fileTree = useWikiStore((s) => s.fileTree)

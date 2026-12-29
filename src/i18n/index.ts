@@ -1,3 +1,7 @@
+/**
+ * Sets up the translations of the app's text in English, Italian, Chinese and Russian.
+ * The first language follows the computer's language, and English is used for any missing text. When the language changes, the page's language tag is updated too.
+ */
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
 import en from "./en.json"

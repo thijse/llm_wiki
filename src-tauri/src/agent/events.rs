@@ -1,3 +1,7 @@
+//! The progress events an agent turn sends while it runs, such as tool calls,
+//! found references, changed files and pieces of the answer text. The window
+//! and the local HTTP API both receive these events.
+
 use serde::{Deserialize, Serialize};
 
 use super::types::{AgentReference, AgentUserInputRequest};
@@ -45,6 +49,7 @@ pub enum AgentEvent {
 }
 
 impl AgentEvent {
+    /// Creates the event that says a tool has started, with its optional input.
     pub fn tool_start(tool: impl Into<String>, input: Option<String>) -> Self {
         Self::ToolStart {
             tool: tool.into(),
@@ -52,6 +57,7 @@ impl AgentEvent {
         }
     }
 
+    /// Creates the event that says a tool has finished, with its optional output.
     pub fn tool_end(tool: impl Into<String>, output: Option<String>) -> Self {
         Self::ToolEnd {
             tool: tool.into(),

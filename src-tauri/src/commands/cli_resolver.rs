@@ -1,3 +1,8 @@
+//! Finds command-line programs such as `codex` or `claude` on the computer.
+//! When the app is started from the desktop it does not get the PATH of the
+//! user's login shell, so on macOS and Linux it asks the shell for that PATH.
+//! Found program paths are cached.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(not(windows))]
@@ -11,6 +16,7 @@ const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(10);
 const PATH_MARKER: char = '\x1e';
 pub(crate) const CLI_VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Builds the error message shown when `<command> --version` takes too long.
 pub(crate) fn cli_version_timeout_error(command: &str) -> String {
     format!(
         "`{command} --version` timed out after {}s",

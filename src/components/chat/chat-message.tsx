@@ -1,3 +1,11 @@
+/**
+ * Draws one message in the chat: the user's question, or the assistant's answer with its formatted text,
+ * the steps the agent took, the files it changed and the pages it cited. While an answer is still being
+ * written, StreamingMessage shows it as it arrives.
+ *
+ * Under an answer the user can copy it, save it as a query page in the wiki, ask for a new answer, open the
+ * cited pages, approve a shell command the agent wants to run, or fill in questions the agent asked.
+ */
 import { memo, useCallback, useEffect, useRef, useState, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { convertFileSrc } from "@tauri-apps/api/core"
@@ -43,6 +51,10 @@ import { ReferenceKnowledgeGraph } from "@/components/chat/reference-knowledge-g
 // Module-level cache of source file names
 let cachedSourceFiles: string[] = []
 
+/**
+ * Returns the names of all files under raw/sources of the open project. The list is reloaded when the
+ * project changes, but the result is only picked up on a later render.
+ */
 export function useSourceFiles() {
   const project = useWikiStore((s) => s.project)
 
@@ -62,6 +74,7 @@ export function useSourceFiles() {
   return cachedSourceFiles
 }
 
+/** Collects the names of all files in a folder tree, leaving out the folders themselves. */
 function flattenNames(nodes: FileNode[]): string[] {
   const names: string[] = []
   for (const node of nodes) {
@@ -93,6 +106,7 @@ export interface ChatReferencePreview {
   snippet?: string
 }
 
+/** Draws one chat message with its avatar; the action buttons under an answer appear on mouse hover. */
 function ChatMessageImpl({
   message,
   isLastAssistant,
@@ -214,6 +228,7 @@ function ChatMessageImpl({
   )
 }
 
+/** A box above an answer that lists the agent's steps and the files it changed during that turn. */
 function AgentTurnActivity({
   steps,
   changes,
@@ -247,6 +262,10 @@ function AgentTurnActivity({
   )
 }
 
+/**
+ * Shows the saved steps of a finished answer. If the agent stopped to ask for approval of a shell command,
+ * it also shows a button to approve that command.
+ */
 function SavedAgentActivity({
   steps,
   canApproveShellCommand,
@@ -299,6 +318,7 @@ function SavedAgentActivity({
   )
 }
 
+/** Finds a shell command that was skipped because it needs the user's approval, or returns null. */
 function extractShellApprovalCommand(steps: ChatAgentStep[]): string | null {
   for (const step of steps) {
     if (step.tool !== "shell_exec" || step.status !== "skipped") continue
@@ -320,6 +340,7 @@ export const ChatMessage = memo(ChatMessageImpl, (prev, next) =>
   && prev.onSubmitUserInput === next.onSubmitUserInput
 )
 
+/** A small form for questions the agent asked the user; it can be sent once. */
 function UserInputRequestPanel({
   request,
   onSubmit,
@@ -375,6 +396,7 @@ function UserInputRequestPanel({
   )
 }
 
+/** Draws one question of that form as choice buttons, checkboxes, a text box or a yes/no checkbox. */
 function UserInputFieldControl({
   field,
   value,
@@ -492,6 +514,7 @@ function UserInputFieldControl({
   )
 }
 
+/** Fills in the starting answers: the given default, else the recommended or first choice, else empty. */
 function initialUserInputAnswers(request: ChatUserInputRequest): Record<string, unknown> {
   const answers: Record<string, unknown> = {}
   for (const field of request.fields) {
@@ -514,6 +537,7 @@ function initialUserInputAnswers(request: ChatUserInputRequest): Record<string, 
   return answers
 }
 
+/** Copies the answer without hidden comments and thinking blocks, and shows "copied" for two seconds. */
 function CopyButton({ content }: { content: string }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
@@ -544,6 +568,10 @@ function CopyButton({ content }: { content: string }) {
   )
 }
 
+/**
+ * Saves the answer as a new page in wiki/queries, adds it to the index and the log, and queues it for
+ * ingest so links and topics are pulled from it when an AI model is set up.
+ */
 function SaveToWikiButton({ content, visible }: { content: string; visible: boolean }) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -665,6 +693,7 @@ const REF_TYPE_CONFIG: Record<string, { icon: typeof FileText; color: string }> 
   workspace: { icon: FileText, color: "text-cyan-500" },
 }
 
+/** Picks the kind of a cited reference (such as entity, clip, web or workspace), which sets its icon and colour. */
 function getRefType(path: string, page?: CitedPage): string {
   if (page?.kind === "workspace") return "workspace"
   if (page?.kind === "external") {
@@ -674,6 +703,7 @@ function getRefType(path: string, page?: CitedPage): string {
   return inferWikiTypeFromPath(path) ?? "source"
 }
 
+/** Gives a readable location for an outside reference; file:// links become normal file paths. */
 function displayExternalPath(page: CitedPage): string {
   const raw = page.url || page.path
   if (!raw) return page.path
@@ -691,10 +721,12 @@ function displayExternalPath(page: CitedPage): string {
   return raw
 }
 
+/** Tells whether the reference was found by AnyTXT, a desktop search tool for local files. */
 function isAnyTxtReference(page: CitedPage): boolean {
   return page.kind === "external" && page.source?.toLowerCase() === "anytxt"
 }
 
+/** Returns the short source name shown on a reference, such as Wiki, Workspace or Web. */
 function referenceSourceLabel(page: CitedPage): string {
   if (isAnyTxtReference(page)) return "AnyTXT"
   if (page.kind === "workspace") return "Workspace"
@@ -702,15 +734,18 @@ function referenceSourceLabel(page: CitedPage): string {
   return "Wiki"
 }
 
+/** Returns the path or address shown under a reference. */
 function referenceLocator(page: CitedPage): string {
   if (page.kind === "external") return displayExternalPath(page)
   return page.path
 }
 
+/** Returns the quoted text of an outside reference; wiki references have none. */
 function referenceSnippet(page: CitedPage): string {
   return page.kind === "external" ? page.snippet?.trim() ?? "" : ""
 }
 
+/** Turns a path inside the project into a full path; full paths are returned as they are. */
 function projectAbsolutePath(projectPath: string, path: string): string {
   const pp = normalizePath(projectPath)
   const normalized = normalizePath(path)
@@ -719,10 +754,12 @@ function projectAbsolutePath(projectPath: string, path: string): string {
   return `${pp}/${normalized.replace(/^\/+/, "")}`
 }
 
+/** Tells whether the file lies in an agent-workspace folder, where the agent writes its own output. */
 function isAgentWorkspacePath(filePath: string): boolean {
   return normalizePath(filePath).split("/").includes("agent-workspace")
 }
 
+/** Tells whether an output file can be shown as a picture; SVG files count only in the agent workspace. */
 function isGeneratedOutputImage(filePath: string): boolean {
   const category = getFileCategory(filePath)
   return category === "image" || (getFileExtension(filePath) === "svg" && isAgentWorkspacePath(filePath))
@@ -748,6 +785,10 @@ interface CitedImageInfo {
   firstUrl: string | null
 }
 
+/**
+ * Lists the pages an answer cited and the files the agent produced, with a small graph of the cited pages.
+ * Clicking a reference opens it, and pages with pictures get a button that jumps to the first picture.
+ */
 function CitedReferencesPanel({
   content,
   savedReferences,
@@ -1317,6 +1358,7 @@ interface StreamingMessageProps {
   agentEvents?: ChatAgentEvent[]
 }
 
+/** Shows an answer while it is still arriving, with the agent's steps, the model's thinking and a blinking cursor. */
 export function StreamingMessage({ content, agentEvents = [] }: StreamingMessageProps) {
   const { thinking, answer } = useMemo(() => separateThinking(content), [content])
   const isThinking = thinking !== null && answer.length === 0
@@ -1342,6 +1384,7 @@ export function StreamingMessage({ content, agentEvents = [] }: StreamingMessage
   )
 }
 
+/** Lists the agent's steps with an icon and time each, skipping repeats; the newest step is highlighted. */
 function AgentActivity({ events, compact = false }: { events: ChatAgentEvent[]; compact?: boolean }) {
   const { t } = useTranslation()
   const visible = events.filter((event, index, arr) => {
@@ -1398,6 +1441,7 @@ function AgentActivity({ events, compact = false }: { events: ChatAgentEvent[]; 
   )
 }
 
+/** Picks the icon for a step of the agent, such as searching the wiki or the web. */
 function agentStageIcon(stage: ChatAgentEventStage) {
   switch (stage) {
     case "understanding":
@@ -1424,6 +1468,10 @@ function agentStageIcon(stage: ChatAgentEventStage) {
   }
 }
 
+/**
+ * Shows answer text as formatted Markdown, with a folded thinking block, wiki links, pictures, tables,
+ * maths and diagrams. Normal web links are shown as plain text and do not open.
+ */
 function MarkdownContent({ content }: { content: string }) {
   // Strip hidden comments
   const cleaned = content.replace(/<!--.*?-->/gs, "").trimEnd()
@@ -1647,6 +1695,7 @@ function processContent(text: string): string {
   return result
 }
 
+/** A link to a wiki page by name; it looks in the usual wiki folders and is greyed out if no page is found. */
 function WikiLink({ pageName, children }: { pageName: string; children: React.ReactNode }) {
   const project = useWikiStore((s) => s.project)
   const openFileInPreview = useWikiStore((s) => s.openFileInPreview)

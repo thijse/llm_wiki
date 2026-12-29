@@ -1,3 +1,7 @@
+/**
+ * The Web search section of the settings, used by deep research. The user sets up search services such as Tavily, SerpApi, SearXNG, Firecrawl, Brave and Bocha, makes one active and tests it.
+ * The user also chooses where deep research looks, and can set up AnyTXT, a desktop search program that searches files on this computer.
+ */
 import { useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -87,6 +91,7 @@ const SEARCH_PROVIDERS = [
   },
 ] as const
 
+/** Draws the search services, the deep research sources and the AnyTXT settings, and saves each change right away. */
 export function WebSearchSection() {
   const { t } = useTranslation()
   const searchApiConfig = useWikiStore((s) => s.searchApiConfig)
@@ -516,6 +521,7 @@ export function WebSearchSection() {
   )
 }
 
+/** Turns a failed search test into a translated message, with special texts for known Firecrawl errors. */
 function localizeSearchTestError(err: unknown, t: ReturnType<typeof useTranslation>["t"]): string {
   const message = err instanceof Error ? err.message : String(err)
   if (/Firecrawl anonymous search is blocked for this IP/i.test(message)) {
@@ -530,6 +536,7 @@ function localizeSearchTestError(err: unknown, t: ReturnType<typeof useTranslati
   return t("settings.sections.webSearch.testFailed", { message })
 }
 
+/** True when the AnyTXT folder filter is a whole drive, a home folder or a share root, so the search would cover far too much. */
 function isBroadAnyTxtFilterDir(value: string): boolean {
   const trimmed = value.trim().replace(/\\/g, "/")
   if (!trimmed) return false
@@ -539,6 +546,7 @@ function isBroadAnyTxtFilterDir(value: string): boolean {
   return /^\/(?:Users|home|Volumes|mnt|media)?\/?$/.test(trimmed)
 }
 
+/** Toggle buttons for the SearXNG search categories. With nothing picked, "general" is used. */
 function SearXngCategoryPicker({
   value,
   onChange,
@@ -583,6 +591,7 @@ function SearXngCategoryPicker({
   )
 }
 
+/** Buttons for picking the SerpApi search engine, plus a box for typing an engine that is not in the list. */
 function SerpApiEnginePicker({
   value,
   onChange,

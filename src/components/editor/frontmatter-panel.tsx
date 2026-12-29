@@ -1,3 +1,11 @@
+/**
+ * The header block above a wiki page that shows its front matter (the settings block at the top of the
+ * Markdown file) in a readable form: the title, type, date, tags and description, the source files the
+ * page was made from, and the related pages.
+ *
+ * Clicking a source or related page opens it. Sources and pages that cannot be found are shown with a
+ * warning sign, and any other front matter fields are listed as well.
+ */
 import { useMemo } from "react"
 import {
   FileText as FileTextIcon,
@@ -42,6 +50,7 @@ const TOP_LEVEL_KEYS = new Set([
   "origin",
 ])
 
+/** Draws the page header from the front matter values and links the sources and related pages. */
 export function FrontmatterPanel({ data }: FrontmatterPanelProps) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -238,6 +247,7 @@ export function FrontmatterPanel({ data }: FrontmatterPanelProps) {
   )
 }
 
+/** A card for one source file, with an icon for its file type; missing sources are dashed and cannot be opened. */
 function SourceCard({
   name,
   status,
@@ -277,6 +287,7 @@ function SourceCard({
   )
 }
 
+/** A small rounded link to a related page; it does nothing when the page does not exist. */
 function RelatedChip({
   slug,
   resolved,
@@ -307,6 +318,7 @@ function RelatedChip({
   )
 }
 
+/** Picks a file icon from the file name's extension, such as a sheet for spreadsheets or a film for video. */
 function iconForSource(name: string) {
   const ext = name.split(".").pop()?.toLowerCase() ?? ""
   switch (ext) {
@@ -374,10 +386,12 @@ function iconForSource(name: string) {
   }
 }
 
+/** Returns the value if it is non-empty text, otherwise null. */
 function stringValue(v: FrontmatterValue | undefined): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null
 }
 
+/** Returns the non-empty text items of a list value; anything that is not a list gives an empty list. */
 function arrayValue(v: FrontmatterValue | undefined): string[] {
   if (!Array.isArray(v)) return []
   return v.filter((x): x is string => typeof x === "string" && x.trim() !== "")

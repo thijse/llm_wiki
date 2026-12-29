@@ -1,3 +1,7 @@
+/**
+ * The Triage tab of the Review page. It lists imported items that a plugin was unsure about and kept out of raw/sources, each with a suggested summary.
+ * For each item the user chooses: important work, less important work, personal, or skip. The choice is sent back to the plugin.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Check, Inbox, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
@@ -7,6 +11,7 @@ import { fetchTriageInbox, resolveTriageItem } from "@/lib/triage-client"
 import type { TriageResolutionAction } from "@/lib/triage-inbox-service"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** Loads the triage inbox of the open project and sends the user's choice for each item back to its plugin. */
 export function TriageReviewView() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

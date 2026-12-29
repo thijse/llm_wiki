@@ -1,3 +1,8 @@
+//! Chooses the network address the local HTTP servers listen on. By default
+//! they only accept connections from this computer; the LLM_WIKI_BIND_HOST
+//! environment variable or the "allow LAN access" setting can open them to the
+//! local network.
+
 use std::fs;
 
 use serde_json::Value;
@@ -7,6 +12,8 @@ const DEFAULT_BIND_HOST: &str = "127.0.0.1";
 const PUBLIC_BIND_HOST: &str = "0.0.0.0";
 const BIND_HOST_ENV: &str = "LLM_WIKI_BIND_HOST";
 
+/// Returns the host to listen on: the environment variable first, then 0.0.0.0
+/// when LAN access is on in the saved settings, otherwise 127.0.0.1.
 pub fn configured_bind_host(app: &AppHandle) -> String {
     configured_env_bind_host()
         .or_else(|| configured_store_bind_host(app))
@@ -30,6 +37,7 @@ fn configured_store_bind_host(app: &AppHandle) -> Option<String> {
     }
 }
 
+/// Joins host and port into an address, putting square brackets around IPv6 hosts.
 pub fn bind_addr(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")

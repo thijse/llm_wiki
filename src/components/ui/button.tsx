@@ -1,3 +1,7 @@
+/**
+ * The app's standard button. It wraps the Base UI button and offers a set of looks (such as outline, ghost
+ * or destructive for risky actions) and sizes, including square sizes for icon-only buttons.
+ */
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -40,6 +44,7 @@ const buttonVariants = cva(
   }
 )
 
+/** Draws a button with the chosen look and size; other properties pass through to the Base UI button. */
 function Button({
   className,
   variant = "default",

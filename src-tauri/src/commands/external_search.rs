@@ -1,3 +1,7 @@
+//! Tauri commands that let the window search the web and AnyTXT (a local
+//! full-text file search tool). They reuse the agent's search code and return
+//! results in the simple shape the window expects.
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::tools::{run_anytxt_search, run_web_search, AnyTxtConfig, WebSearchConfig};
@@ -16,6 +20,8 @@ pub struct ExternalSearchResult {
     pub source: String,
 }
 
+/// Lets the window, for example deep research, run a web search. Returns up to
+/// 10 results by default, each labelled with the site's host name.
 #[tauri::command]
 pub async fn web_search(
     query: String,
@@ -37,6 +43,8 @@ pub async fn web_search(
     .await
 }
 
+/// Lets the window search local files through AnyTXT. Returns up to 20 results
+/// by default, with file paths turned into file:// links.
 #[tauri::command]
 pub async fn anytxt_search(
     query: String,
@@ -63,6 +71,8 @@ fn hostname_label(url: &str) -> Option<String> {
     Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
 }
 
+/// Turns a Windows, network or Unix file path into a file:// link. Text that is
+/// already a link, or a relative path, is returned with only slashes changed.
 pub(crate) fn file_url_for_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     if normalized.is_empty() || normalized.contains("://") {

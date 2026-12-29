@@ -1,3 +1,7 @@
+/**
+ * The Interface section of the settings, about how the app looks.
+ * The user picks the language of the app, the colour theme and the zoom level, and sets up comment marker rules, which hide marked parts of a page in the reader.
+ */
 import { useTranslation } from "react-i18next"
 import { Label } from "@/components/ui/label"
 import { Plus, Minus, Trash2 } from "lucide-react"
@@ -27,6 +31,7 @@ const MARKER_MODES: Array<{ value: CommentMarkerMode; labelKey: string }> = [
   { value: "show", labelKey: "settings.sections.interface.commentMarkerShow" },
 ]
 
+/** Draws the look-and-feel options. A new language takes effect and is saved at once; the rest waits for the Save button. */
 export function InterfaceSection({ draft, setDraft, onThemeChange }: Props) {
   const { t, i18n } = useTranslation()
   const level = draft.zoomLevel

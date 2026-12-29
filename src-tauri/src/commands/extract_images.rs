@@ -1002,6 +1002,7 @@ pub fn extract_and_save_office_images(
 // `extract_pdf_images`, this also prevents the segfault that hit
 // when two PDF extractions raced on different workers.)
 
+/// Lets the window get the images inside a PDF file, without saving them.
 #[tauri::command]
 pub async fn extract_pdf_images_cmd(path: String) -> Result<Vec<ExtractedImage>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1013,6 +1014,7 @@ pub async fn extract_pdf_images_cmd(path: String) -> Result<Vec<ExtractedImage>,
     .map_err(|e| format!("extract_pdf_images blocking task join error: {e}"))?
 }
 
+/// Lets the window get the images inside an Office document, without saving them.
 #[tauri::command]
 pub async fn extract_office_images_cmd(path: String) -> Result<Vec<ExtractedImage>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1024,6 +1026,8 @@ pub async fn extract_office_images_cmd(path: String) -> Result<Vec<ExtractedImag
     .map_err(|e| format!("extract_office_images blocking task join error: {e}"))?
 }
 
+/// Lets the window save the images of a PDF into `dest_dir`. The returned paths
+/// are relative to `rel_to`, so pages can link to them.
 #[tauri::command]
 pub async fn extract_and_save_pdf_images_cmd(
     source_path: String,
@@ -1044,6 +1048,8 @@ pub async fn extract_and_save_pdf_images_cmd(
     .map_err(|e| format!("extract_and_save_pdf_images blocking task join error: {e}"))?
 }
 
+/// Lets the window save the images of an Office document into `dest_dir`. The
+/// returned paths are relative to `rel_to`, so pages can link to them.
 #[tauri::command]
 pub async fn extract_and_save_office_images_cmd(
     source_path: String,

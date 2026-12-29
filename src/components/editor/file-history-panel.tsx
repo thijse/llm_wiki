@@ -1,3 +1,9 @@
+/**
+ * The history button in the top corner of a page preview. It opens a panel over the page with two tabs:
+ * the recorded changes to the file (who changed it, how and why) and the saved earlier versions.
+ *
+ * For a saved version the user can see how it differs from the current text and restore it.
+ */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Clock3, RotateCcw, X } from "lucide-react"
@@ -6,6 +12,7 @@ import { listFileHistory, restoreFileHistory, type FileHistoryEntry } from "@/co
 import { summarizeAgentFileChange } from "@/lib/agent-file-activity"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** Draws the history button and, once clicked, loads and shows the file's change records and saved versions. */
 export function FileHistoryButton({ filePath, currentContent }: { filePath: string; currentContent: string }) {
   const { t } = useTranslation()
   const project = useWikiStore((state) => state.project)

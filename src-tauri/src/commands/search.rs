@@ -1,3 +1,11 @@
+//! Searches the wiki pages of a project. The main search mixes keyword scores,
+//! vector (meaning-based) matches from the vector store and pages linked to the
+//! best hits, and merges the rankings into one list.
+//!
+//! The file also fetches embeddings from the configured embedding service, one
+//! text or a batch at a time, and has helpers for titles, links, images and
+//! result snippets.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -111,6 +119,8 @@ pub struct SearchEmbeddingConfig {
     pub overlap_chunk_chars: Option<usize>,
 }
 
+/// Lets the window search the wiki with the chosen search method. It fetches a
+/// query embedding first only when the method needs one.
 #[tauri::command]
 pub async fn search_project(
     project_path: String,
@@ -143,6 +153,8 @@ pub async fn search_project(
     .await
 }
 
+/// Lets the window get the embedding of one text. Text that is too long for the
+/// service is halved and sent again, up to `max_retries` times (3 by default).
 #[tauri::command]
 pub async fn embedding_fetch(
     text: String,
@@ -155,6 +167,7 @@ pub async fn embedding_fetch(
     .await
 }
 
+/// Lets the window get the embeddings of up to 64 texts in one request.
 #[tauri::command]
 pub async fn embedding_fetch_batch(
     texts: Vec<String>,
@@ -166,6 +179,8 @@ pub async fn embedding_fetch_batch(
     .await
 }
 
+/// Lets the window show the links from and to a wiki page, worked out on a
+/// separate thread.
 #[tauri::command]
 pub async fn get_page_links(
     project_path: String,
@@ -306,6 +321,8 @@ fn resolve_reader_wikilink<'a>(
     })
 }
 
+/// Returns the query embedding the caller sent, or fetches one when embeddings
+/// are set up. A failed fetch turns vector search off for this request instead of failing.
 pub async fn resolve_query_embedding(
     query: &str,
     explicit_embedding: Option<Vec<f32>>,
@@ -339,6 +356,7 @@ fn validate_query_embedding(embedding: Vec<f32>) -> Result<Vec<f32>, String> {
     Ok(embedding)
 }
 
+/// Runs the hybrid search without any folder, type or date filters.
 pub async fn search_project_inner(
     project_path: String,
     query: String,
@@ -810,6 +828,8 @@ fn normalize_graph_alias(value: &str) -> String {
         .to_lowercase()
 }
 
+/// Returns the targets of [[wiki links]] in a page, plus the pages listed as
+/// related in its front matter, without duplicates.
 pub(crate) fn extract_graph_links(content: &str) -> Vec<String> {
     let mut links = Vec::new();
     let mut rest = content;
@@ -1121,6 +1141,8 @@ fn score_file(
     })
 }
 
+/// Splits a query into lowercase search words without stop words. Chinese text
+/// is also split into pairs of characters and single characters.
 pub fn tokenize_query(query: &str) -> Vec<String> {
     let raw = query
         .to_lowercase()
@@ -1245,6 +1267,8 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
     haystack.match_indices(needle).count()
 }
 
+/// Returns the page title from the front matter or the first "# " heading. If
+/// neither exists, it uses the file name with dashes turned into spaces.
 pub fn extract_title(content: &str, file_name: &str) -> String {
     let has_frontmatter = content.starts_with("---");
     let mut in_frontmatter = has_frontmatter;
@@ -1274,6 +1298,7 @@ pub fn extract_title(content: &str, file_name: &str) -> String {
     file_name.trim_end_matches(".md").replace('-', " ")
 }
 
+/// Returns each Markdown image in the page once, with its address and alt text.
 pub fn extract_image_refs(content: &str) -> Vec<SearchImageRef> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
@@ -1303,6 +1328,8 @@ pub fn extract_image_refs(content: &str) -> Vec<SearchImageRef> {
     out
 }
 
+/// Fetches the embedding of one text. When the service says the text is too
+/// long, it halves the text and tries again, up to `max_retries` times.
 pub(crate) async fn fetch_embedding_with_retry(
     text: &str,
     cfg: &SearchEmbeddingConfig,
@@ -1337,6 +1364,8 @@ pub(crate) async fn fetch_embedding_with_retry(
     }
 }
 
+/// Fetches the embeddings of 1 to 64 texts in one OpenAI-style request. Google
+/// and Doubao multimodal services give an error because they use another format.
 pub(crate) async fn fetch_embedding_batch(
     texts: &[String],
     cfg: &SearchEmbeddingConfig,
@@ -1401,6 +1430,7 @@ pub(crate) async fn fetch_embedding_batch(
     parse_embedding_batch_values(&data, texts.len())
 }
 
+/// Returns true when the embedding service accepts several texts in one request.
 pub(crate) fn supports_embedding_batch(cfg: &SearchEmbeddingConfig) -> bool {
     !is_google_embedding_config(cfg) && !is_doubao_multimodal_embedding_config(cfg)
 }
@@ -1851,6 +1881,8 @@ fn is_aggregate_hub_page(normalized_path: &str) -> bool {
     ) || lower.starts_with("wiki/lists/")
 }
 
+/// Returns the page text after the front matter block. Text without a closed
+/// block is returned unchanged.
 pub(crate) fn strip_yaml_frontmatter(content: &str) -> &str {
     let rest = if let Some(r) = content.strip_prefix("---\n") {
         r
@@ -1867,6 +1899,8 @@ pub(crate) fn strip_yaml_frontmatter(content: &str) -> &str {
     content
 }
 
+/// Builds a short piece of page text around the first match of the query, or of
+/// one of its words, to show in the search results.
 pub fn build_snippet(content: &str, query: &str) -> String {
     let stripped = strip_yaml_frontmatter(content);
     let body = if stripped.trim().is_empty() {

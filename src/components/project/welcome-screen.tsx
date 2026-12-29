@@ -1,3 +1,10 @@
+/**
+ * The welcome screen shown when no project is open. The user can create a new project, open an existing
+ * project folder, pick one of the recent projects or change the interface language.
+ *
+ * Recent projects whose folder can no longer be found are marked, and the user can remove projects from
+ * the recent list.
+ */
 import { useEffect, useState } from "react"
 import { FolderOpen, Plus, Clock, X, AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,6 +26,7 @@ interface WelcomeScreenProps {
   onSelectProject: (project: WikiProject) => void
 }
 
+/** Draws the welcome screen and checks which recent project folders are missing. */
 export function WelcomeScreen({
   onCreateProject,
   onOpenProject,

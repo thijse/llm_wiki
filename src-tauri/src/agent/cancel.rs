@@ -1,3 +1,7 @@
+//! Lets a running agent turn be stopped from outside. Each turn gets a token
+//! that it checks while it works, and a shared list finds the token again when
+//! a cancel request arrives for a project, chat session and run.
+
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -16,10 +20,12 @@ pub struct AgentCancellationToken {
 }
 
 impl AgentCancellationToken {
+    /// Returns true once someone has asked to stop this turn.
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 
+    /// Returns an error saying the turn was cancelled, so callers can stop with `?`.
     pub fn check(&self) -> Result<(), String> {
         if self.is_cancelled() {
             Err("Agent turn cancelled".to_string())
@@ -28,6 +34,8 @@ impl AgentCancellationToken {
         }
     }
 
+    /// Waits until the turn is cancelled, checking every 50 milliseconds.
+    /// Useful in a `select!` to abort a long wait.
     pub async fn cancelled(&self) {
         while !self.is_cancelled() {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -51,6 +59,8 @@ pub struct AgentCancellationRegistry {
 }
 
 impl AgentCancellationRegistry {
+    /// Registers a new run and returns its token. The token removes itself
+    /// from the list when it is dropped.
     pub fn start(
         &self,
         project_id: &str,
@@ -70,6 +80,8 @@ impl AgentCancellationRegistry {
         }
     }
 
+    /// Marks a run as cancelled. Without a run id it cancels the first run found
+    /// for the session. Returns false when no matching run is active.
     pub fn cancel(&self, project_id: &str, session_id: &str, run_id: Option<&str>) -> bool {
         let key_prefix = format!(
             "{}::{}::",
@@ -96,6 +108,7 @@ impl AgentCancellationRegistry {
         true
     }
 
+    /// Removes a finished run from the list so it can no longer be cancelled.
     pub fn finish(&self, project_id: &str, session_id: &str, run_id: &str) {
         self.tokens
             .lock()

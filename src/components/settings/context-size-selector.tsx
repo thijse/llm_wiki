@@ -1,3 +1,7 @@
+/**
+ * A slider in the AI model settings for the context size: how much text the model can take in at once.
+ * It moves in fixed steps from 4K to 1M and shows the chosen size.
+ */
 import { useTranslation } from "react-i18next"
 
 const CONTEXT_PRESETS = [
@@ -13,6 +17,7 @@ const CONTEXT_PRESETS = [
   { value: 1000000, label: "1M" },
 ]
 
+/** Draws the slider at the step nearest to the current value and reports the step the user picks. */
 export function ContextSizeSelector({
   value,
   onChange,

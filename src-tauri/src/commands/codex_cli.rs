@@ -69,6 +69,8 @@ fn suppress_windows_console(_cmd: &mut Command) {
     }
 }
 
+/// Lets the settings screen check whether the Codex CLI is installed and which
+/// version it is. A missing program is reported in the result, not as an error.
 #[tauri::command]
 pub async fn codex_cli_detect() -> Result<DetectResult, String> {
     let path = match find_codex_command().await {
@@ -133,6 +135,8 @@ pub async fn codex_cli_detect() -> Result<DetectResult, String> {
     }
 }
 
+/// Lets the window send a prompt to the Codex CLI. It starts `codex exec` and
+/// sends the output back to the window as events for the given stream id.
 #[tauri::command]
 pub async fn codex_cli_spawn<R: Runtime>(
     app: AppHandle<R>,
@@ -370,6 +374,7 @@ async fn resolve_codex_working_directory(value: Option<String>) -> Result<PathBu
         .map_err(|e| format!("Failed to canonicalize Codex CLI working directory {raw}: {e}"))
 }
 
+/// Lets the window stop a running Codex CLI request. Unknown stream ids are ignored.
 #[tauri::command]
 pub async fn codex_cli_kill(
     state: State<'_, CodexCliState>,

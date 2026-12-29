@@ -1,3 +1,9 @@
+/**
+ * The chat screen: the list of conversations on the left, the messages in the middle and the input box below.
+ * The user asks questions about the wiki here, either as a plain chat or with the agent, which can search, read and write files.
+ *
+ * Side panels show the sources the answer used, a preview of a referenced page, and the files the agent produced.
+ */
 import { useRef, useEffect, useCallback, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
@@ -96,6 +102,7 @@ interface ContextDetailItem extends MessageReference {
   category: ContextDetailCategory
 }
 
+/** Picks the group a reference is listed under in the context details panel, based on where it came from. */
 function contextDetailCategory(reference: MessageReference): ContextDetailCategory {
   const source = reference.source?.trim().toLowerCase()
   if (source === "graph") return "graph"
@@ -110,6 +117,7 @@ const AGENT_STREAM_IDLE_TIMEOUT_MS = 8 * 60 * 1000
 const AGENT_SKILL_STREAM_IDLE_TIMEOUT_MS = 15 * 60 * 1000
 const MAX_AGENT_ACTIVITY_SNAPSHOT_CHARS = 512_000
 
+/** Reads a file's text so an agent change can be undone later. Returns null when the file is too large or can't be read. */
 async function readAgentActivitySnapshot(path: string): Promise<string | null> {
   try {
     const content = await readFile(path)
@@ -119,6 +127,7 @@ async function readAgentActivitySnapshot(path: string): Promise<string | null> {
   }
 }
 
+/** Returns the folder that contains a path, using forward slashes. */
 function parentDirectory(path: string): string {
   const normalized = normalizePath(path).replace(/\/+$/g, "")
   const idx = normalized.lastIndexOf("/")
@@ -126,6 +135,7 @@ function parentDirectory(path: string): string {
   return normalized.slice(0, idx)
 }
 
+/** Finds the deepest folder that holds all the given files, or null when there are none. */
 function commonDirectory(paths: string[]): string | null {
   const directories = paths
     .map(parentDirectory)
@@ -146,12 +156,14 @@ function commonDirectory(paths: string[]): string | null {
   return firstParts.slice(0, commonLength).join("/") || null
 }
 
+/** How long the agent may stay silent before the request is given up. Skills and deep mode get a longer wait. */
 function agentStreamIdleTimeoutMs(options: ChatSendOptions, skillCount: number): number {
   return skillCount > 0 || options.agentMode === "deep"
     ? AGENT_SKILL_STREAM_IDLE_TIMEOUT_MS
     : AGENT_STREAM_IDLE_TIMEOUT_MS
 }
 
+/** Formats a conversation date: only the time for today, otherwise the month and day. */
 function formatDate(timestamp: number): string {
   const d = new Date(timestamp)
   const now = new Date()
@@ -162,6 +174,7 @@ function formatDate(timestamp: number): string {
   return d.toLocaleDateString([], { month: "short", day: "numeric" })
 }
 
+/** The list of past conversations, where the user can start a new one, switch to another or delete one. */
 function ConversationSidebar({
   onNewConversation,
   onSelectConversation,
@@ -272,6 +285,7 @@ function ConversationSidebar({
   )
 }
 
+/** Turns a source reference sent by the agent backend into the form a chat message stores. */
 function backendReferenceToMessageReference(ref: BackendAgentReference): MessageReference {
   const isWiki = ref.kind === "wiki" || ref.path.startsWith("wiki/")
   const isWeb = ref.kind === "web" || /^https?:\/\//i.test(ref.path)
@@ -294,6 +308,7 @@ function backendReferenceToMessageReference(ref: BackendAgentReference): Message
   }
 }
 
+/** Makes a path absolute by putting the project folder in front, unless it is already absolute. */
 function projectAbsolutePath(projectPath: string, path: string): string {
   const pp = normalizePath(projectPath)
   const normalized = normalizePath(path)
@@ -302,15 +317,18 @@ function projectAbsolutePath(projectPath: string, path: string): string {
   return `${pp}/${normalized.replace(/^\/+/, "")}`
 }
 
+/** True when the path lies inside an agent-workspace folder, where the agent keeps its own files. */
 function isAgentWorkspacePath(filePath: string): boolean {
   return normalizePath(filePath).split("/").includes("agent-workspace")
 }
 
+/** True for image files, and for SVG files the agent wrote into its workspace. */
 function isGeneratedOutputImage(filePath: string): boolean {
   const category = getFileCategory(filePath)
   return category === "image" || (getFileExtension(filePath) === "svg" && isAgentWorkspacePath(filePath))
 }
 
+/** Turns a tool event from the agent backend into a step shown in the agent's progress list. */
 function backendToolToAgentStep(event: BackendAgentToolEvent, index: number) {
   if (event.tool === "agent.plan_tools") {
     return {
@@ -346,6 +364,7 @@ function backendToolToAgentStep(event: BackendAgentToolEvent, index: number) {
   }
 }
 
+/** Maps a backend tool name to one of the tool names the chat window knows. Unknown names become "unknown_tool". */
 function normalizeBackendToolName(tool: string) {
   const normalized = tool.split(".").join("_")
   if (normalized === "wiki_search") return "wiki_search" as const
@@ -365,6 +384,7 @@ function normalizeBackendToolName(tool: string) {
   return "unknown_tool" as const
 }
 
+/** Turns a tool event from the agent backend into a progress event with a stage and a status. */
 function backendToolToAgentEvent(event: BackendAgentToolEvent): ChatAgentEvent {
   if (event.tool === "agent.plan_tools") {
     return {
@@ -405,16 +425,19 @@ function backendToolToAgentEvent(event: BackendAgentToolEvent): ChatAgentEvent {
   }
 }
 
+/** Gets the answer text from a backend response, whether the message is plain text or an object. */
 function backendResponseText(response: BackendAgentResponse): string {
   if (typeof response.message === "string") return response.message
   return response.message?.content ?? ""
 }
 
+/** Returns the ids of the available skills that the user has not turned off. */
 function enabledSkillIds(skills: AvailableAgentSkill[], disabledSkills: string[]): Set<string> {
   const disabled = new Set(disabledSkills)
   return new Set(skills.filter((skill) => !disabled.has(skill.id)).map((skill) => skill.id))
 }
 
+/** Writes the last 12 agent steps as a short list, so a resumed run knows what was already done. */
 function summarizeAgentStepsForResume(steps: ChatAgentStep[] = []): string {
   const lines = steps
     .filter((step) => step.message?.trim())
@@ -427,6 +450,7 @@ function summarizeAgentStepsForResume(steps: ChatAgentStep[] = []): string {
   return lines.length > 0 ? lines.join("\n") : "- No prior tool observations were saved."
 }
 
+/** Keeps only the last user and assistant messages, up to the given number, for a resumed run. */
 function compactChatHistoryForResume(
   messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
   maxMessages: number,
@@ -442,10 +466,12 @@ function compactChatHistoryForResume(
     }))
 }
 
+/** Reads the current messages of one conversation straight from the chat store. */
 function conversationMessages(conversationId: string) {
   return useChatStore.getState().messages.filter((message) => message.conversationId === conversationId)
 }
 
+/** The whole chat screen. It sends questions to the model or the agent, streams the answer and saves it in the conversation. */
 export function ChatPanel() {
   const { t } = useTranslation()
   useSourceFiles() // Keep source file cache warm
@@ -1548,6 +1574,7 @@ export function ChatPanel() {
   )
 }
 
+/** A side panel listing the files the agent produced, with a button to open their folder. */
 function GeneratedOutputsPanel({
   outputs,
   onOpen,
@@ -1634,6 +1661,7 @@ function GeneratedOutputsPanel({
   )
 }
 
+/** A full-window preview of one produced file. The Escape key closes it. */
 function GeneratedOutputPreviewDialog({
   preview,
   onClose,
@@ -1677,6 +1705,7 @@ function GeneratedOutputPreviewDialog({
   )
 }
 
+/** A side panel that previews a page or file the answer referred to. The user can drag its edge to resize it. */
 function ChatReferencePreviewPanel({
   preview,
   width,
@@ -1762,6 +1791,7 @@ function ChatReferencePreviewPanel({
   )
 }
 
+/** A resizable side panel listing the context the answer used, grouped by where it came from, with sizes in characters and tokens. */
 function ContextDetailsPanel({
   references,
   projectPath,
@@ -1961,6 +1991,7 @@ function ContextDetailsPanel({
   )
 }
 
+/** Chooses how to show a reference: as an outside link, as a wiki page, or with the general file preview. */
 function ChatReferencePreviewContent({ preview }: { preview: ChatReferencePreview }) {
   if (preview.external) return <ExternalReferencePreview preview={preview} />
   if (getFileCategory(preview.path) === "markdown") {
@@ -1975,10 +2006,12 @@ function ChatReferencePreviewContent({ preview }: { preview: ChatReferencePrevie
   )
 }
 
+/** Keeps the preview panel width between 320 and 760 pixels. */
 function clampReferencePreviewWidth(width: number): number {
   return Math.min(760, Math.max(320, Math.round(width)))
 }
 
+/** Shows a referenced Markdown page read-only, with its frontmatter fields above the text. */
 function ChatMarkdownReferencePreview({ preview }: { preview: ChatReferencePreview }) {
   const { frontmatter, body } = parseFrontmatter(preview.content)
   return (
@@ -1989,6 +2022,7 @@ function ChatMarkdownReferencePreview({ preview }: { preview: ChatReferencePrevi
   )
 }
 
+/** Shows a reference from outside the project, such as a web result, with its source, title, address and snippet. */
 function ExternalReferencePreview({ preview }: { preview: ChatReferencePreview }) {
   const { t } = useTranslation()
   return (
@@ -2015,6 +2049,7 @@ function ExternalReferencePreview({ preview }: { preview: ChatReferencePreview }
   )
 }
 
+/** True when an error means the request was stopped or cancelled, rather than a real failure. */
 function isAbortLikeError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true
   if (!(err instanceof Error)) return false

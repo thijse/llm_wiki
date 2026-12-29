@@ -1,3 +1,9 @@
+/**
+ * The entry point of the app window. It applies the colour theme, starts the background worker connection
+ * and then draws the app and its dialog host into the page.
+ *
+ * If start-up fails, it shows the error in the page instead of leaving the window blank.
+ */
 import "@/commands/install-tauri-host";
 import "@/ports/install-screen";
 import React from "react";
@@ -9,6 +15,7 @@ import { loadAndApplyTheme, watchSystemTheme } from "@/lib/theme";
 import { initBackgroundWorker } from "@/lib/worker-events";
 import { AppDialogHost } from "@/components/app-dialog-host";
 
+/** Adds a CSS class to the page when the desktop app runs on macOS, so styles can adapt to that system. */
 function applyPlatformClass() {
   const isTauri = "__TAURI_INTERNALS__" in window || "__TAURI__" in window;
   if (isTauri && navigator.userAgent.includes("Mac OS X")) {

@@ -1,9 +1,14 @@
+/**
+ * Tooltip building blocks: small hint boxes that appear next to an element when the user hovers or focuses it.
+ * They wrap the Base UI tooltip parts and add the app's styling.
+ */
 "use client"
 
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { cn } from "@/lib/utils"
 
+/** Shares tooltip settings with the tooltips inside it; by default they open without delay. */
 function TooltipProvider({
   delay = 0,
   ...props
@@ -17,14 +22,17 @@ function TooltipProvider({
   )
 }
 
+/** Holds one tooltip: its trigger element and its content. */
 function Tooltip({ ...props }: TooltipPrimitive.Root.Props) {
   return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
 }
 
+/** The element that opens the tooltip when hovered or focused. */
 function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
 }
 
+/** The styled hint box with a small arrow, placed above the trigger unless another side is given. */
 function TooltipContent({
   className,
   side = "top",

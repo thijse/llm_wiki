@@ -1,3 +1,11 @@
+//! Keeps earlier versions of project files so the user can restore them. The
+//! versions of each file are stored as JSON in the project's
+//! .llm-wiki/history folder, with limits on versions per file and on the
+//! total size of the store.
+//!
+//! History is a per-project setting. The paths are checked so that history
+//! files never point outside the project.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -252,6 +260,8 @@ fn prune_entries_per_file(root: &Path, max_versions: usize) -> Result<(), String
     Ok(())
 }
 
+/// Saves the file's current content as a new history version, unless history is
+/// off, the file is too large or unchanged. Problems are ignored without an error.
 pub fn record_file_version(path: &Path, author: &str, tool: &str) {
     let Some(root) = project_root_for(path) else {
         return;
@@ -310,6 +320,7 @@ pub fn record_file_version(path: &Path, author: &str, tool: &str) {
     }
 }
 
+/// Lets the settings screen read whether file history is on and how many versions it keeps.
 #[tauri::command]
 pub async fn get_file_history_settings(
     project_path: String,
@@ -322,6 +333,8 @@ pub async fn get_file_history_settings(
     .map_err(|e| e.to_string())?
 }
 
+/// Lets the settings screen save the history settings. When the limit gets
+/// lower, older versions over the new limit are removed.
 #[tauri::command]
 pub async fn set_file_history_settings(
     project_path: String,
@@ -378,6 +391,7 @@ fn checked_file(project_path: &str, file_path: &str) -> Result<(PathBuf, PathBuf
     Ok((root, file))
 }
 
+/// Lets the window show the saved versions of one file, newest first.
 #[tauri::command]
 pub async fn list_file_history(
     project_path: String,
@@ -397,6 +411,8 @@ pub async fn list_file_history(
     .map_err(|e| e.to_string())?
 }
 
+/// Lets the window put back a saved version of a file. The current content is
+/// saved as a version first, so the restore can be undone.
 #[tauri::command]
 pub async fn restore_file_history(
     project_path: String,
@@ -454,6 +470,8 @@ pub async fn restore_file_history(
     .map_err(|e| e.to_string())?
 }
 
+/// Lets the settings screen show how many files and versions the history holds
+/// and how much disk space it uses.
 #[tauri::command]
 pub async fn get_file_history_stats(project_path: String) -> Result<FileHistoryStats, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -477,6 +495,7 @@ pub async fn get_file_history_stats(project_path: String) -> Result<FileHistoryS
     .map_err(|e| e.to_string())?
 }
 
+/// Lets the settings screen delete all saved versions of the project.
 #[tauri::command]
 pub async fn clear_file_history(project_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {

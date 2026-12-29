@@ -1,3 +1,7 @@
+/**
+ * A folding text editor in the settings for a settings file on disk, usually JSON that may contain comments.
+ * The user can edit the file, reload it, restore the default text and save. Before saving, the JSON is checked and a syntax error is shown.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ChevronDown, ChevronRight, FileCode2, HelpCircle, RefreshCw, RotateCcw } from "lucide-react"
@@ -25,6 +29,7 @@ export interface CommentedJsonFileEditorProps {
   onSaved?: () => void
 }
 
+/** Loads the file when opened and saves the edited text through the functions the caller passes in. */
 export function CommentedJsonFileEditor({
   title,
   filePathLabel,

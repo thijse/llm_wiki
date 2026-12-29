@@ -1,3 +1,10 @@
+//! The vector store of a project, kept in a LanceDB database. It saves the
+//! embeddings of wiki pages, split into chunks, and finds the chunks whose
+//! meaning is closest to a query.
+//!
+//! An older table with one vector per page is still read so projects from
+//! earlier versions keep working.
+
 use arrow_array::{
     ArrayRef, FixedSizeListArray, Float32Array, RecordBatch, RecordBatchIterator, StringArray,
     UInt32Array,
@@ -375,6 +382,7 @@ pub async fn vector_count(project_path: String) -> Result<usize, String> {
 // plus exposes the chunk metadata for a future "matched in X section" UI.
 // ──────────────────────────────────────────────────────────────────────────
 
+/// Checks that a page id is safe to use in the chunk table, and returns an error if not.
 pub(crate) fn validate_page_id_for_v2(page_id: &str) -> Result<(), String> {
     validate_page_id_common(page_id)
 }
@@ -469,6 +477,8 @@ pub async fn vector_upsert_chunks(
     .await
 }
 
+/// Replaces the stored chunks of a page and records the fingerprint of the
+/// content and settings they were made from.
 pub(crate) async fn vector_upsert_chunks_with_revision(
     project_path: &str,
     page_id: &str,
@@ -546,6 +556,8 @@ async fn vector_upsert_chunks_inner(
     Ok(())
 }
 
+/// Returns the number of stored chunks of a page when its saved fingerprint
+/// matches, so the page needs no new embedding. Otherwise returns None.
 pub(crate) async fn vector_page_revision_match(
     project_path: &str,
     page_id: &str,

@@ -1,3 +1,11 @@
+//! Notices when files in a project change on disk, also when the app is closed.
+//! It keeps a snapshot of file sizes and fingerprints, compares it with the
+//! disk at start-up and while a watcher runs, and puts every change in a queue
+//! file that the window then processes.
+//!
+//! Writes made by the app itself are ignored for a few seconds, and a slow
+//! regular rescan catches events that the operating system's watcher missed.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -192,6 +200,8 @@ struct FileSyncPayload {
     tasks: Vec<FileChangeTask>,
 }
 
+/// Lets the window start watching a project when it opens. It first queues the
+/// changes made while the app was closed, then watches the folders on a thread.
 #[tauri::command]
 pub fn start_project_file_watcher<R: Runtime>(
     app: AppHandle<R>,
@@ -323,6 +333,7 @@ pub fn start_project_file_watcher<R: Runtime>(
     })
 }
 
+/// Lets the window stop watching the current project, for example when it closes.
 #[tauri::command]
 pub fn stop_project_file_watcher(state: State<FileSyncState>) -> Result<(), String> {
     run_guarded("stop_project_file_watcher", || {
@@ -335,6 +346,8 @@ pub fn stop_project_file_watcher(state: State<FileSyncState>) -> Result<(), Stri
     })
 }
 
+/// Lets the window ask for a new comparison of the disk with the snapshot and
+/// returns the updated change queue.
 #[tauri::command]
 pub fn rescan_project_files<R: Runtime>(
     app: AppHandle<R>,
@@ -362,6 +375,8 @@ pub fn rescan_project_files<R: Runtime>(
     })
 }
 
+/// Lets the window remove files from the snapshot so the next scan sees them as
+/// changed. Paths must be relative to the project.
 #[tauri::command]
 pub fn invalidate_project_file_snapshot_paths(
     project_path: String,
@@ -387,6 +402,7 @@ pub fn invalidate_project_file_snapshot_paths(
     })
 }
 
+/// Lets the window read the queue of file changes waiting to be processed.
 #[tauri::command]
 pub fn get_file_change_queue(project_path: String) -> Result<FileChangeQueue, String> {
     run_guarded("get_file_change_queue", || {
@@ -395,6 +411,8 @@ pub fn get_file_change_queue(project_path: String) -> Result<FileChangeQueue, St
     })
 }
 
+/// Lets the window try a failed file change again. It resets the task to
+/// pending, clears its error and retry count, and processes the queue.
 #[tauri::command]
 pub fn retry_file_change_task<R: Runtime>(
     app: AppHandle<R>,
@@ -425,6 +443,7 @@ pub fn retry_file_change_task<R: Runtime>(
     })
 }
 
+/// Lets the window drop a file change from the queue without processing it.
 #[tauri::command]
 pub fn ignore_file_change_task<R: Runtime>(
     app: AppHandle<R>,
@@ -447,6 +466,8 @@ pub fn ignore_file_change_task<R: Runtime>(
     })
 }
 
+/// Remembers that the app itself just wrote this file, so the watcher ignores
+/// the change for the next four seconds.
 pub fn mark_app_write_path(path: &Path) {
     let key = path_key(path);
     let now = now_ms();

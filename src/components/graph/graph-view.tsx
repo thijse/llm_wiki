@@ -1,3 +1,12 @@
+/**
+ * The knowledge graph screen. It draws the wiki pages as dots and the links between them as lines, coloured
+ * by page type or by cluster, and lays them out so linked pages sit close together. Large graphs are laid out
+ * in a separate worker so the window does not freeze.
+ *
+ * The user can search, filter and hide pages, zoom, change dot size and spacing, and open a page in a side
+ * panel to read or edit it. An insights panel lists surprising connections and knowledge gaps, and can start
+ * a deep research run on a gap.
+ */
 import { useEffect, useCallback, useMemo, useState, useRef, type ChangeEvent, type SetStateAction } from "react"
 import Graph from "graphology"
 import { SigmaContainer, useLoadGraph, useRegisterEvents, useSetSettings, useSigma } from "@react-sigma/core"
@@ -99,6 +108,7 @@ type GraphPreview = {
   content: string
 }
 
+/** Returns the line, label and hover colours for the light or dark theme. */
 function graphThemePalette(isDark: boolean): GraphThemePalette {
   return isDark
     ? {
@@ -125,6 +135,7 @@ function graphThemePalette(isDark: boolean): GraphThemePalette {
       }
 }
 
+/** Traces a rectangle with rounded corners on the canvas; the caller fills or outlines it. */
 function drawRoundedRect(
   context: CanvasRenderingContext2D,
   x: number,
@@ -147,6 +158,7 @@ function drawRoundedRect(
   context.closePath()
 }
 
+/** Makes the drawing function for a hovered dot: a ring around it and its name in a rounded box beside it. */
 function createGraphNodeHoverRenderer(palette: GraphThemePalette): NodeHoverDrawingFunction {
   return (context, data, settings) => {
     const label = typeof data.label === "string" ? data.label : ""
@@ -195,6 +207,7 @@ function createGraphNodeHoverRenderer(palette: GraphThemePalette): NodeHoverDraw
   }
 }
 
+/** Tells whether the app is in dark mode right now and updates when the theme changes. */
 function useResolvedDarkMode(): boolean {
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"))
 
@@ -210,6 +223,7 @@ function useResolvedDarkMode(): boolean {
   return isDark
 }
 
+/** Returns the colour for a page type; unknown types always get the same colour from a spare list. */
 function nodeColor(type: string): string {
   if (NODE_TYPE_COLORS[type]) return NODE_TYPE_COLORS[type]
   let hash = 0
@@ -217,6 +231,7 @@ function nodeColor(type: string): string {
   return CUSTOM_NODE_COLORS[hash % CUSTOM_NODE_COLORS.length] ?? NODE_TYPE_COLORS.other
 }
 
+/** Turns a colour like #60a5fa into an rgba() colour with the given see-through amount. */
 function hexToRgba(hex: string, alpha: number): string {
   const r = parseInt(hex.slice(1, 3), 16)
   const g = parseInt(hex.slice(3, 5), 16)
@@ -224,6 +239,7 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`
 }
 
+/** Blends two #rrggbb colours; a ratio of 0 gives the first colour and 1 gives the second. */
 function mixColor(color1: string, color2: string, ratio: number): string {
   const hex = (c: string) => parseInt(c, 16)
   const r1 = hex(color1.slice(1, 3)), g1 = hex(color1.slice(3, 5)), b1 = hex(color1.slice(5, 7))
@@ -234,11 +250,13 @@ function mixColor(color1: string, color2: string, ratio: number): string {
   return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`
 }
 
+/** Shrinks the dots of graphs with more than 150 pages so they overlap less, but not below about a third. */
 function graphDensityScale(nodeCount: number): number {
   if (nodeCount <= 150) return 1
   return Math.max(0.35, Math.sqrt(150 / nodeCount))
 }
 
+/** Makes pages with more links bigger, then applies the graph size factor and the user's size setting. */
 function nodeSize(linkCount: number, maxLinks: number, nodeCount: number, userScale: number): number {
   if (maxLinks === 0) return BASE_NODE_SIZE
   const ratio = linkCount / maxLinks
@@ -246,6 +264,7 @@ function nodeSize(linkCount: number, maxLinks: number, nodeCount: number, userSc
   return size * graphDensityScale(nodeCount) * userScale
 }
 
+/** Picks how many layout rounds to run; bigger graphs get fewer rounds so the layout stays quick. */
 function layoutIterations(nodeCount: number): number {
   if (nodeCount > 2500) return 28
   if (nodeCount > 1200) return 40
@@ -254,6 +273,7 @@ function layoutIterations(nodeCount: number): number {
   return 140
 }
 
+/** In large graphs, links weaker than this share of the strongest link are hidden unless they are highlighted. */
 function edgeVisibilityThreshold(nodeCount: number): number {
   if (nodeCount > 2500) return 0.16
   if (nodeCount > 1200) return 0.1
@@ -261,6 +281,7 @@ function edgeVisibilityThreshold(nodeCount: number): number {
   return 0
 }
 
+/** The smallest drawn dot size that still gets a name label; larger graphs need bigger dots for a label. */
 function labelSizeThreshold(nodeCount: number): number {
   if (nodeCount > 2500) return 18
   if (nodeCount > 1200) return 14
@@ -268,6 +289,7 @@ function labelSizeThreshold(nodeCount: number): number {
   return 6
 }
 
+/** How many name labels may be shown at once; larger graphs show fewer so the labels do not pile up. */
 function labelDensity(nodeCount: number): number {
   if (nodeCount > 2500) return 0.08
   if (nodeCount > 1200) return 0.14
@@ -275,6 +297,7 @@ function labelDensity(nodeCount: number): number {
   return 0.4
 }
 
+/** Builds a short key from the pages, links and spacing, so the layout only runs again when one of them changed. */
 function graphDataKey(nodes: readonly GraphNode[], edges: readonly GraphEdge[], graphSpacing: number): string {
   const nodeIds = nodes.map((n) => n.id).sort()
   const edgeIds = edges
@@ -283,6 +306,7 @@ function graphDataKey(nodes: readonly GraphNode[], edges: readonly GraphEdge[], 
   return `${hashParts(nodeIds)}:${hashParts(edgeIds)}:${nodes.length}:${edges.length}:${graphSpacing.toFixed(2)}`
 }
 
+/** Turns a list of strings into one short code (an FNV hash); the same list always gives the same code. */
 function hashParts(parts: readonly string[]): string {
   let hash = 2166136261
   for (const part of parts) {
@@ -296,6 +320,7 @@ function hashParts(parts: readonly string[]): string {
   return (hash >>> 0).toString(36)
 }
 
+/** Starts the layout worker, or returns null if it cannot start so the layout runs in the window instead. */
 function makeLayoutWorker(): Worker | null {
   try {
     return new Worker(new URL("./graph-layout-worker.ts", import.meta.url), { type: "module" })
@@ -312,6 +337,10 @@ const positionCache = new Map<string, { x: number; y: number }>()
 let lastLayoutDataKey = ""
 let pendingLayoutDataKey = ""
 
+/**
+ * Builds the drawable graph from the pages and links and loads it into the view. It reuses saved positions
+ * and only runs the layout when the data changed: in the window for small graphs, in the worker for large ones.
+ */
 function GraphLoader({
   nodes,
   edges,
@@ -464,6 +493,10 @@ function GraphLoader({
   return null
 }
 
+/**
+ * Sets how dots and lines are drawn. The hovered or highlighted pages and their links stand out, and all
+ * other pages and links are faded.
+ */
 function GraphRenderSettings({
   hoverState,
   highlightedNodes,
@@ -542,6 +575,7 @@ function GraphRenderSettings({
   return null
 }
 
+/** Passes clicks, right-clicks and hovering on dots to the graph screen, and shows a hand cursor over dots. */
 function EventHandler({
   onNodeClick,
   onNodeContextMenu,
@@ -581,16 +615,19 @@ function EventHandler({
   return null
 }
 
+/** Returns the id of the dot an event happened on. */
 function nodeIdFromPayload(payload: SigmaNodeEventPayload): string {
   return payload.node
 }
 
+/** Returns the screen position of a mouse or touch event, used to place the right-click menu. */
 function clientPointFromEvent(event: MouseEvent | TouchEvent): { x: number; y: number } {
   if ("clientX" in event) return { x: event.clientX, y: event.clientY }
   const touch = event.touches[0] ?? event.changedTouches[0]
   return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 }
 }
 
+/** The zoom in, zoom out and fit-to-view buttons in the top corner of the graph. */
 function ZoomControls() {
   const sigma = useSigma()
 
@@ -1759,6 +1796,10 @@ export function GraphView() {
   )
 }
 
+/**
+ * The side panel that shows a page opened from the graph. Markdown pages can be edited there, and changes
+ * are saved one second after the last edit, or at once when the editor asks for it.
+ */
 function GraphPreviewPanel({
   width,
   maxWidth,

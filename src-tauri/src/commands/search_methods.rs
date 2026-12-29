@@ -33,6 +33,8 @@ pub struct SearchOptions {
 }
 
 impl SearchOptions {
+    /// Returns the chosen search method in its standard spelling. Missing or
+    /// unknown methods become "hybrid", and "keyword" becomes "bm25".
     pub fn normalized_method(&self) -> &str {
         match self
             .method
@@ -137,6 +139,8 @@ fn extract_doc_date(content: &str, stem: &str) -> Option<String> {
     None
 }
 
+/// Returns the other names of a page, from the front matter `aliases` field and
+/// from "Also known as:" lines in the text.
 pub fn extract_aliases(content: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(fm) = frontmatter_slice(content) {
@@ -171,6 +175,8 @@ pub fn extract_aliases(content: &str) -> Vec<String> {
     out
 }
 
+/// Returns true when a page passes the folder, type and date filters of the
+/// search options. Empty filters let every page pass.
 pub fn page_matches_filters(
     rel_path: &str,
     content: &str,
@@ -350,6 +356,8 @@ pub fn phonetic_code(word: &str) -> String {
     out
 }
 
+/// Counts the fewest single-character inserts, deletes or changes that turn one
+/// text into the other (the Levenshtein distance), for fuzzy matching.
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
@@ -752,6 +760,8 @@ fn search_phonetic(
     hits
 }
 
+/// Runs a search with the method chosen in the options. Hybrid search goes to the
+/// main search; the other methods scan the filtered pages here. Returns at most 50 hits.
 pub async fn run_selectable_search(
     project_path: String,
     query: String,

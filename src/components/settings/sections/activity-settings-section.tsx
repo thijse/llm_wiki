@@ -1,3 +1,7 @@
+/**
+ * The Activities section of the settings. An activity is a job the app can run, built in or from a plugin, such as watching the sources folder, lint or the duplicate scan.
+ * The user picks an activity from a list that can be grouped and sorted, then changes its settings and when it runs: on a timetable, every so often, or after events such as an ingest.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Calendar, Clock, ExternalLink, FolderPlus, Plus, RefreshCw, X } from "lucide-react"
@@ -79,6 +83,7 @@ export interface ActivityNavigationItem {
   status?: string
 }
 
+/** Sorts the activities by type or name and puts them in groups by origin (built in or plugin) or by type. Empty groups are left out. */
 export function groupActivityNavigation(
   items: readonly ActivityNavigationItem[],
   grouping: "origin" | "type",
@@ -99,10 +104,12 @@ export function groupActivityNavigation(
   })
 }
 
+/** True for the activities whose changes are saved with the Save bar at the bottom of the settings, not by their own button. */
 export function usesGlobalSettingsSaveBar(subsection: string): boolean {
   return subsection === "source-folder" || subsection === "ingest" || subsection === "scheduled-import"
 }
 
+/** Picks which activity to show first when the settings are opened with a link to a section or a plugin. */
 export function resolveInitialActivitySubsection(
   requestedSection: string | null,
   requestedTarget: string | null,
@@ -137,6 +144,7 @@ const INTERVAL_UNITS: readonly IntervalUnit[] = ["seconds", "minutes", "hours", 
 const RECURRENCE_OPTIONS: readonly CalendarRecurrence[] = ["daily", "weekdays", "weekly", "monthly"]
 const WEEKDAY_INDICES = [0, 1, 2, 3, 4, 5, 6] as const
 
+/** Lets the user choose when an activity runs: at set times, every so often, or after events. Shows when it last ran. */
 function AutomationTriggersCard({
   targetId,
   candidates,
@@ -604,6 +612,7 @@ function AutomationTriggersCard({
   )
 }
 
+/** The lint settings of the project, including pages to ignore, with its own Save button and a link to the findings. */
 function LintActivitySubsection({ projectPath }: { projectPath?: string }) {
   const { t } = useTranslation()
   const setActiveView = useWikiStore((s) => s.setActiveView)
@@ -731,6 +740,7 @@ function LintActivitySubsection({ projectPath }: { projectPath?: string }) {
   )
 }
 
+/** The settings of the people name resolver, which matches different spellings of a person's name. It has its own Save button. */
 function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
   const { t } = useTranslation()
   const [cfg, setCfg] = useState<PeopleResolverConfig>(DEFAULT_PEOPLE_RESOLVER_CONFIG)
@@ -885,6 +895,7 @@ function PeopleResolverConfigCard({ projectPath }: { projectPath?: string }) {
   )
 }
 
+/** Draws the activity list on one side and the settings of the chosen activity or plugin on the other. */
 export function ActivitySettingsSection({
   draft,
   setDraft,

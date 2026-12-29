@@ -1,3 +1,8 @@
+/**
+ * A browser web worker (a script that runs beside the page so the window stays responsive) that positions
+ * the nodes of the knowledge graph. It receives nodes and links, runs the ForceAtlas2 layout, which pulls
+ * linked nodes together and pushes others apart, and sends the new positions back.
+ */
 import Graph from "graphology"
 import forceAtlas2 from "graphology-layout-forceatlas2"
 

@@ -1,3 +1,7 @@
+/**
+ * The list of files that the chat agent created or changed during one answer.
+ * The user can expand each file to see its edits, open it in the preview, and undo a change.
+ */
 import { useMemo, useState } from "react"
 import { ChevronDown, ChevronRight, FilePlus2, FileText, RotateCcw } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -8,6 +12,7 @@ import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { useWikiStore } from "@/stores/wiki-store"
 import { groupAgentFileChanges } from "@/lib/agent-file-activity"
 
+/** Shows the agent's file changes grouped by file. Undo only works while the file still holds the agent's version. */
 export function AgentFileActivity({
   changes,
   embedded = false,

@@ -1,3 +1,12 @@
+//! Builds the text the agent sends to the language model for one turn. It
+//! combines the project overview and schema, tool rules, skills, recent chat
+//! history, files the user picked and search results into a system message
+//! and a user message.
+//!
+//! Every part has a character limit so the prompt stays within the model's
+//! size limits. File contents are escaped so they cannot break out of the
+//! tags that mark them.
+
 use std::fs;
 use std::path::{Component, Path};
 
@@ -24,6 +33,8 @@ pub struct ProjectContext {
     pub agent_workspace: String,
 }
 
+/// Reads overview.md and schema.md from the project root, or from its wiki
+/// folder when they are not in the root, shortened to their size limits.
 pub fn load_project_context(project_path: &str) -> ProjectContext {
     let root = Path::new(project_path);
     ProjectContext {
@@ -54,6 +65,7 @@ pub struct BuiltAgentContext {
     pub user: String,
 }
 
+/// Builds the system message and the user message for one agent turn.
 pub fn build_agent_context(input: AgentContextInput<'_>) -> BuiltAgentContext {
     BuiltAgentContext {
         system: build_system_context(input.project, input.router, input.skills, input.skill_mode),
@@ -274,6 +286,8 @@ fn build_user_context(input: AgentContextInput<'_>) -> String {
     out
 }
 
+/// Reads the project files the user attached to the request. Paths outside the
+/// project, hidden paths and unreadable files are skipped without an error.
 pub async fn load_explicit_context_files(
     project_path: &str,
     requested: &[String],
@@ -340,6 +354,7 @@ fn read_trimmed(path: impl AsRef<Path>, max_chars: usize) -> Option<String> {
     }
 }
 
+/// Shortens text to at most `max_chars` characters, ending with "..." when cut.
 pub fn trim_chars(value: &str, max_chars: usize) -> String {
     if value.chars().count() <= max_chars {
         return value.to_string();
@@ -352,6 +367,7 @@ pub fn trim_chars(value: &str, max_chars: usize) -> String {
     out
 }
 
+/// Replaces every run of spaces, tabs and line breaks with a single space.
 pub fn collapse_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -365,6 +381,7 @@ fn escape_xml(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+/// Gives the short snake_case name of a query intent, as used in logs and events.
 pub fn intent_label(intent: QueryIntent) -> &'static str {
     match intent {
         QueryIntent::NeedsInternalSearch => "internal_search",

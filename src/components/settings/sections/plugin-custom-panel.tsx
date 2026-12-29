@@ -1,3 +1,7 @@
+/**
+ * Shows a settings panel that a plugin brings itself, as its own small web page inside the plugin's settings.
+ * The page runs in a locked-down frame and talks to the app over a message channel. Through it, the panel can read and change the plugin's settings, save them, run plugin commands and open wiki pages.
+ */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { readPluginPanelSrcDoc, runInstalledPlugin } from "@/lib/plugin-client"
@@ -6,6 +10,7 @@ import { handlePanelBridgeRequest } from "@/lib/plugins/panel-bridge"
 import { isRecord } from "@/rpc/params"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** Loads the plugin's panel page into a frame and answers the panel's requests once the frame has loaded. */
 export function PluginCustomPanel({
   plugin,
   panelId,

@@ -1,3 +1,7 @@
+//! The data types of an agent turn: the request, its options and images, the
+//! references and tool events it collects, and the response. They are shared
+//! by the window, the local HTTP API and the MCP server as JSON.
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -1,3 +1,6 @@
+//! Commands to create and open wiki projects, and to open project folders and
+//! files in the system's file manager or default program.
+
 use std::fs;
 use std::path::Path;
 
@@ -8,6 +11,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::panic_guard::run_guarded;
 use crate::types::wiki::WikiProject;
 
+/// Lets the window create a new project folder with the standard sub-folders
+/// and starter files. Fails when the folder already exists.
 #[tauri::command]
 pub fn create_project(name: String, path: String) -> Result<WikiProject, String> {
     run_guarded("create_project", || create_project_impl(name, path))
@@ -241,6 +246,8 @@ related: []
     })
 }
 
+/// Lets the window open an existing project after checking that the folder is a
+/// wiki project. The name is taken from the folder name.
 #[tauri::command]
 pub fn open_project(path: String) -> Result<WikiProject, String> {
     run_guarded("open_project", || {
@@ -263,6 +270,8 @@ pub fn open_project(path: String) -> Result<WikiProject, String> {
     })
 }
 
+/// Lets the window open the project folder in the system's file manager. If that
+/// fails, it tries to show the folder in its parent instead.
 #[tauri::command]
 pub fn open_project_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
     run_guarded("open_project_folder", || {
@@ -289,6 +298,8 @@ pub fn open_project_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Resul
     })
 }
 
+/// Lets the window open a file or folder of the project with the system's
+/// default program. Paths outside the project are refused.
 #[tauri::command]
 pub fn open_path_in_project<R: Runtime>(
     app: AppHandle<R>,

@@ -1,3 +1,7 @@
+//! The list of things an agent turn is allowed to do, such as searching the
+//! wiki, using the network or writing pages. Tools ask the policy before they
+//! act and get an error when their capability is not allowed.
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +24,7 @@ pub struct PermissionPolicy {
 }
 
 impl PermissionPolicy {
+    /// The default policy for agent turns. It allows everything except deep research.
     pub fn api_default() -> Self {
         Self {
             allowed: vec![
@@ -38,10 +43,12 @@ impl PermissionPolicy {
         }
     }
 
+    /// Returns true when the policy contains the capability.
     pub fn allows(&self, capability: AgentCapability) -> bool {
         self.allowed.contains(&capability)
     }
 
+    /// Returns an error naming the capability when the policy does not allow it.
     pub fn require(&self, capability: AgentCapability) -> Result<(), String> {
         if self.allows(capability) {
             Ok(())

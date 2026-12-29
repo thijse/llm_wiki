@@ -1,3 +1,7 @@
+/**
+ * The Network section of the settings. The user can send the app's internet traffic through a proxy server.
+ * Options are the proxy address, skipping the proxy for local addresses, and accepting invalid security certificates.
+ */
 import { useTranslation } from "react-i18next"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -10,6 +14,7 @@ interface Props {
   setDraft: DraftSetter
 }
 
+/** Draws the proxy options and warns when the proxy is on and the address is not valid. */
 export function NetworkSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
 

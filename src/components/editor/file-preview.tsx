@@ -1,3 +1,7 @@
+/**
+ * Read-only previews for files that are not edited as wiki pages: images, video, audio, PDF, tables, HTML, code and text.
+ * It picks a viewer by file type. For files it can't show, the user can view them as text or open them in another program.
+ */
 import { useEffect, useMemo, useRef, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { openPath } from "@tauri-apps/plugin-opener"
@@ -49,6 +53,7 @@ interface FilePreviewProps {
   textContent: string
 }
 
+/** Shows the preview for a file, with a button for the file's saved history on top. */
 export function FilePreview({ filePath, textContent }: FilePreviewProps) {
   return <div className="relative h-full min-h-0">
     <FilePreviewContent filePath={filePath} textContent={textContent} />
@@ -56,6 +61,7 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
   </div>
 }
 
+/** Chooses the right viewer for the file from its type and extension. */
 function FilePreviewContent({ filePath, textContent }: FilePreviewProps) {
   const { t } = useTranslation()
   const category = getFileCategory(filePath)
@@ -99,6 +105,7 @@ function FilePreviewContent({ filePath, textContent }: FilePreviewProps) {
   }
 }
 
+/** Draws a PDF page by page, with page and zoom controls, and can switch to the text taken from the PDF. */
 function PdfPreview({ filePath, content }: { filePath: string; content: string }) {
   const { t } = useTranslation()
   const [showText, setShowText] = useState(false)
@@ -226,6 +233,7 @@ function PdfPreview({ filePath, content }: { filePath: string; content: string }
 
 const MAX_INLINE_PDF_BYTES = 128 * 1024 * 1024
 
+/** Turns base64 text back into raw bytes. */
 export function decodeBase64(value: string): Uint8Array {
   const binary = atob(value)
   const bytes = new Uint8Array(binary.length)
@@ -233,10 +241,12 @@ export function decodeBase64(value: string): Uint8Array {
   return bytes
 }
 
+/** Rounds a page number down to a whole number and keeps it between 1 and the last page. */
 export function clampPdfPage(page: number, pageCount: number): number {
   return Math.min(Math.max(1, Math.trunc(page)), Math.max(1, pageCount))
 }
 
+/** Splits CSV-style text into rows and cells, handling quoted cells, and stops after maxRows rows. */
 export function parseDelimitedContent(content: string, delimiter: string, maxRows = 500): string[][] {
   const rows: string[][] = []
   let cells: string[] = []
@@ -257,11 +267,13 @@ export function parseDelimitedContent(content: string, delimiter: string, maxRow
   return rows
 }
 
+/** Shows a CSV or similar file as a table, using the first row as the header. */
 function DelimitedTablePreview({ filePath, content, delimiter }: { filePath: string; content: string; delimiter: string }) {
   const rows = useMemo(() => parseDelimitedContent(content, delimiter), [content, delimiter])
   return <div className="h-full overflow-auto p-4"><div className="mb-2 text-xs text-muted-foreground">{filePath}</div><table className="min-w-full border-collapse text-xs"><thead className="sticky top-0 bg-muted">{rows[0] && <tr>{rows[0].map((cell, index) => <th key={index} className="border px-2 py-1 text-left">{cell}</th>)}</tr>}</thead><tbody>{rows.slice(1).map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className="max-w-80 border px-2 py-1 align-top">{cell}</td>)}</tr>)}</tbody></table></div>
 }
 
+/** Shows an HTML file as a web page, with buttons to reload it or to see its source code. */
 function HtmlPreview({
   filePath,
   fileName,
@@ -333,6 +345,7 @@ function HtmlPreview({
   )
 }
 
+/** Draws a Mermaid diagram file as a picture. */
 function StandaloneMermaidPreview({ filePath, content }: { filePath: string; content: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto p-6" data-preview-kind="mermaid">
@@ -345,10 +358,12 @@ function StandaloneMermaidPreview({ filePath, content }: { filePath: string; con
   )
 }
 
+/** True when the path lies inside an agent-workspace folder, where the chat agent keeps its own files. */
 function isAgentWorkspacePath(filePath: string): boolean {
   return normalizePath(filePath).split("/").includes("agent-workspace")
 }
 
+/** The label shown above text taken out of an Office file, such as "Word DOCX (extracted text)". */
 function extractedTextLabel(filePath: string): string {
   switch (getFileExtension(filePath)) {
     case "doc":
@@ -380,6 +395,7 @@ function extractedTextLabel(filePath: string): string {
   }
 }
 
+/** Shows an image fitted to the panel, with a button to open it larger and zoom. */
 function ImagePreview({ filePath, fileName }: { filePath: string; fileName: string }) {
   const src = convertFileSrc(filePath)
   const [expanded, setExpanded] = useState(false)
@@ -399,6 +415,7 @@ function ImagePreview({ filePath, fileName }: { filePath: string; fileName: stri
   )
 }
 
+/** Plays a video file with the standard player controls. */
 function VideoPreview({ filePath, fileName }: { filePath: string; fileName: string }) {
   const src = convertFileSrc(filePath)
   return (
@@ -417,6 +434,7 @@ function VideoPreview({ filePath, fileName }: { filePath: string; fileName: stri
   )
 }
 
+/** Plays an audio file with the standard player controls. */
 function AudioPreview({ filePath, fileName }: { filePath: string; fileName: string }) {
   const src = convertFileSrc(filePath)
   return (
@@ -431,6 +449,7 @@ function AudioPreview({ filePath, fileName }: { filePath: string; fileName: stri
   )
 }
 
+/** Shows source code as plain text, with the detected language as a label. */
 function CodePreview({ filePath, content }: { filePath: string; content: string }) {
   const lang = getCodeLanguage(filePath)
   return (
@@ -446,6 +465,7 @@ function CodePreview({ filePath, content }: { filePath: string; content: string 
   )
 }
 
+/** Shows text or Markdown read-only, with frontmatter, math, comment markers and images from the project. */
 function TextPreview({ filePath, content, label }: { filePath: string; content: string; label: string }) {
   const projectPath = useWikiStore((s) => s.project?.path ?? null)
   const pendingScrollImageSrc = useWikiStore((s) => s.pendingScrollImageSrc)
@@ -599,6 +619,7 @@ function TextPreview({ filePath, content, label }: { filePath: string; content: 
   )
 }
 
+/** Shown for files the app can't preview. The user can try to read the file as text or open it with another program. */
 function BinaryPlaceholder({
   filePath,
   fileName,

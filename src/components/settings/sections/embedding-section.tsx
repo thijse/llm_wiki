@@ -1,3 +1,11 @@
+/**
+ * The settings section for embeddings: number lists that describe the meaning of a piece of text, used to
+ * find pages that match a question even when the words differ. The user switches them on and sets the
+ * service address, key, model, output size and extra request headers, and can test the connection.
+ *
+ * The section also shows how many text pieces are stored for the project, the last error, and lets the user
+ * rebuild the stored embeddings for all pages or remove an old-format table.
+ */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -26,6 +34,7 @@ type TestState =
   | { kind: "running"; label: string }
   | { kind: "done"; result: ProviderTestResult }
 
+/** Reads a whole number above zero from a text box, rounding down; empty or invalid text gives undefined. */
 function parsePositiveInteger(value: string): number | undefined {
   const trimmed = value.trim()
   if (trimmed === "") return undefined
@@ -55,12 +64,17 @@ const EMBEDDING_MODEL_SUGGESTIONS = [
   "mxbai-embed-large",
 ]
 
+/** Writes the extra headers as "Name: value" lines for the text box. */
 function headersToText(headers: Record<string, string>): string {
   return Object.entries(headers)
     .map(([k, v]) => `${k}: ${v}`)
     .join("\n")
 }
 
+/**
+ * Reads "Name: value" lines back into headers. Empty lines, lines starting with #, invalid names and
+ * headers the app sets itself, such as Authorization, are skipped.
+ */
 function parseHeadersText(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const rawLine of text.split(/\r?\n/)) {
@@ -76,6 +90,7 @@ function parseHeadersText(text: string): Record<string, string> {
   return out
 }
 
+/** Draws the embedding settings, the stored count for the project and the rebuild and test buttons. */
 export function EmbeddingSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

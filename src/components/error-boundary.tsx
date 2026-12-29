@@ -1,3 +1,7 @@
+/**
+ * Catches errors thrown while drawing part of the screen, so one broken view doesn't blank the whole window.
+ * Instead it shows the error message and a Retry button, or a fallback the caller provides.
+ */
 import { Component, type ReactNode } from "react"
 import i18n from "@/i18n"
 

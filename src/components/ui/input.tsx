@@ -1,8 +1,12 @@
+/**
+ * The single-line text box used across the app, with the app's own look for focus, disabled and error states.
+ */
 import * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
 
 import { cn } from "@/lib/utils"
 
+/** A styled text box that accepts the same options as a normal HTML input. */
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
     <InputPrimitive

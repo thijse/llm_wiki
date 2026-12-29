@@ -1,3 +1,7 @@
+/**
+ * A card in the maintenance settings about the background worker, the separate process that runs long jobs
+ * such as ingest and plugins. It shows the worker's state, versions and last error, and updates live.
+ */
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Cpu } from "lucide-react"

@@ -1,3 +1,10 @@
+/**
+ * A panel that folds open to show what the app is working on: the ingest queue (files waiting to be turned
+ * into wiki pages), the file changes found in watched folders, and recent activity with the pages it wrote.
+ *
+ * The user can pause and resume the queue, reorder waiting files, retry, cancel or remove tasks one by one
+ * or as a selection, retry or ignore failed file changes, and open the pages an activity wrote.
+ */
 import { useState, useEffect, useRef, useCallback } from "react"
 import {
   ChevronUp, ChevronDown, Loader2, CheckCircle2, AlertCircle,
@@ -69,10 +76,12 @@ const WIKI_TYPE_ICON_KEYS: Record<string, keyof typeof FILE_TYPE_ICONS> = {
 
 const MAX_VISIBLE_QUEUE_TASKS = 300
 
+/** Writes a failed queue action, such as a retry or cancel, to the console. */
 function reportQueueActionError(error: unknown): void {
   console.error("[activity-panel] Ingest queue action failed:", error)
 }
 
+/** Picks an icon and a type name for a written file from its page type or its folder in the wiki. */
 function getFileTypeInfo(path: string): { icon: typeof FileText; typeKey: string } {
   const inferred = inferWikiTypeFromPath(path)
   if (inferred) {
@@ -89,6 +98,7 @@ function getFileTypeInfo(path: string): { icon: typeof FileText; typeKey: string
   return { icon: FileText, typeKey: "file" }
 }
 
+/** Draws the panel with its summary line and, when opened, the queue, file change and activity lists. */
 export function ActivityPanel() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -557,6 +567,7 @@ function isRemovable(task: IngestTask): boolean {
     !hasActiveRun(task.id)
 }
 
+/** One file in the ingest queue with its status, error and the buttons that fit its state. */
 function QueueRow({ task, selected, onSelect, onRetry, onCancel, onRemove, onMove }: {
   task: IngestTask
   selected: boolean
@@ -638,6 +649,7 @@ function QueueRow({ task, selected, onSelect, onRetry, onCancel, onRemove, onMov
   )
 }
 
+/** One file change found in a watched folder; failed changes can be retried or ignored. */
 function FileSyncRow({ task, onRetry, onIgnore }: { task: FileChangeTask; onRetry: (id: string) => void; onIgnore: (id: string) => void }) {
   const { t } = useTranslation()
   const fileName = getFileName(task.path)
@@ -681,6 +693,7 @@ function FileSyncRow({ task, onRetry, onIgnore }: { task: FileChangeTask; onRetr
   )
 }
 
+/** One recent activity with its status and details; running ones can be cancelled and written files opened. */
 function ActivityRow({ item, onCancel }: { item: ActivityItem; onCancel?: () => void }) {
   const { t } = useTranslation()
   const openPathInPreview = useWikiStore((s) => s.openPathInPreview)

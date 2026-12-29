@@ -1,3 +1,7 @@
+/**
+ * The Search screen. The user types a query, can choose search options, and sees matching wiki pages and matching images in separate lists.
+ * Clicking a page opens it in the preview. Clicking an image opens it larger, with a button to jump to the page it comes from.
+ */
 import { useState, useCallback, useMemo, useEffect } from "react"
 import { Search, FileText, ImageIcon, X, ArrowUpRight, SlidersHorizontal } from "lucide-react"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -36,6 +40,7 @@ interface ImageHit extends ImageRef {
   altMatchesQuery: boolean
 }
 
+/** Draws the search box, the options and the result lists, and runs the search over the open project. */
 export function SearchView() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -422,6 +427,7 @@ export function SearchView() {
   )
 }
 
+/** Shows one image result over the whole window. Escape closes it, and the page behind does not scroll while it is open. */
 function Lightbox({
   hit,
   projectPath,
@@ -513,6 +519,7 @@ function Lightbox({
   )
 }
 
+/** The heading above a result list, with an icon, a label, the number of results and optional extra content on the right. */
 function SectionHeader({
   icon,
   label,
@@ -536,6 +543,7 @@ function SectionHeader({
   )
 }
 
+/** A small card for one image result, with its caption and the query words marked. */
 function ImageHitCard({
   hit,
   query,
@@ -603,6 +611,7 @@ function ImageHitCard({
   )
 }
 
+/** A card for one matching page, with its title, path, a snippet and the reasons it matched. */
 function SearchResultCard({
   result,
   query,
@@ -651,6 +660,7 @@ function SearchResultCard({
   )
 }
 
+/** Shows text with each word of the query marked. */
 function HighlightedText({ text, query }: { text: string; query: string }) {
   if (!query.trim()) return <>{text}</>
 
@@ -681,6 +691,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   )
 }
 
+/** Escapes special characters so the text can be searched for literally in a regular expression. */
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

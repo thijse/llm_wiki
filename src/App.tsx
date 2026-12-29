@@ -1,3 +1,10 @@
+/**
+ * The root component of the app window. On start it loads the saved settings and reopens the last project,
+ * then shows either the welcome screen (when no project is open) or the main app layout.
+ *
+ * It also handles opening, creating and switching projects, loads each project's saved review items,
+ * lint results and chats, and starts auto-save and the web clipper pickup.
+ */
 import { useState, useEffect } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { invoke } from "@tauri-apps/api/core"
@@ -23,10 +30,12 @@ import { CreateProjectDialog } from "@/components/project/create-project-dialog"
 import type { WikiProject } from "@/types/wiki"
 import { useAppDialog } from "@/stores/app-dialog-store"
 
+/** Sets the page's base font size from the zoom level, so the whole interface scales with it. */
 function applyDocumentZoom(level: number) {
   document.documentElement.style.fontSize = `${BASE_FONT_SIZE_PX * level}px`
 }
 
+/** Shows a loading message, the welcome screen or the main layout, and owns the project open and switch logic. */
 function App() {
   const appDialog = useAppDialog()
   const project = useWikiStore((s) => s.project)

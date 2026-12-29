@@ -1,3 +1,4 @@
+/** Helpers for updating the file tree shown in the sidebar without rebuilding it completely. */
 import type { FileNode } from "@/types/wiki"
 
 export interface ReplaceNodeChildrenResult {
@@ -5,6 +6,10 @@ export interface ReplaceNodeChildrenResult {
   matched: boolean
 }
 
+/**
+ * Returns a copy of the tree in which the folder at `path` gets new children, for example after it was loaded.
+ * Reports whether the folder was found; if not, the original tree is returned unchanged.
+ */
 export function replaceNodeChildren(
   nodes: FileNode[],
   path: string,

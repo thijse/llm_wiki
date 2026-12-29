@@ -1,3 +1,7 @@
+/**
+ * A settings card that shows which AI model processes new sources, where that choice comes from, and its thinking level.
+ * It links to the model settings and lets the user edit the wiki's schema.md and purpose.md instruction files.
+ */
 import { useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { Bot } from "lucide-react"
@@ -70,6 +74,7 @@ export function IngestAiSection({ onOpenModelSettings }: { onOpenModelSettings?:
   )
 }
 
+/** A plain text editor for one of the project's instruction files, saved straight to disk. */
 function InstructionFileEditor({ projectPath, file }: { projectPath: string; file: ProjectInstructionFile }) {
   const { t } = useTranslation()
   const key = file === "schema.md" ? "schema" : "purpose"

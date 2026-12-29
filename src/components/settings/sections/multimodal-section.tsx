@@ -1,3 +1,10 @@
+/**
+ * The settings section for image captions. When it is on, an AI model that can read images writes a short
+ * description of each picture found in imported documents, so search can find pictures by their content.
+ *
+ * The user picks whether to use the main AI model or a separate one, and sets its provider, address, key,
+ * model and how many images are described at the same time.
+ */
 import { useTranslation } from "react-i18next"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -18,6 +25,7 @@ const PROVIDER_OPTIONS: Array<{ value: SettingsDraft["multimodalProvider"]; labe
   { value: "ollama", label: "Ollama" },
 ]
 
+/** Draws the image caption settings and shows the provider fields only for the chosen provider. */
 export function MultimodalSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
 

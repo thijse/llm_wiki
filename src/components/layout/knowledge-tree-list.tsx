@@ -1,3 +1,7 @@
+/**
+ * The scrolling list used by the knowledge tree in the left panel.
+ * To stay fast with thousands of pages, it only creates the rows close to the visible part of the list.
+ */
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { rowsToRender, visibleRowRange } from "./knowledge-tree-window"

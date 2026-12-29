@@ -1,3 +1,7 @@
+/**
+ * The About section of the settings. It shows the app version and whether the local web clipper server and the local API server are running.
+ * The user can check for updates, turn automatic update checks on or off, and read the notes of a new release.
+ */
 import { useEffect, useState, useCallback } from "react"
 import { Download, RefreshCw, CheckCircle2, Sparkles } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -16,6 +20,7 @@ interface ApiHealth {
   allowUnauthenticated?: boolean
 }
 
+/** Draws the version, the server states and the update check controls. */
 export function AboutSection() {
   const { t } = useTranslation()
   const [clipStatus, setClipStatus] = useState<string>("...")
@@ -244,6 +249,7 @@ interface UpdateAvailableBannerProps {
   onDismiss: () => void
 }
 
+/** Tells the user a newer version exists, shows its release notes, and offers to download it or wait. */
 function UpdateAvailableBanner({
   remote,
   releaseUrl,

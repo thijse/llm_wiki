@@ -1,3 +1,8 @@
+/**
+ * Helpers for the knowledge list in the sidebar, which can hold many pages. They turn the grouped pages and
+ * raw sources into a flat list of equal-height rows, and work out which rows are visible for a scroll
+ * position, so only those rows need to be drawn.
+ */
 export interface RowRange {
   start: number
   end: number

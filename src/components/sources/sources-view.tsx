@@ -1,3 +1,7 @@
+/**
+ * The Sources screen. It shows the files in the project's raw/sources folder as a tree, with each file's ingest state.
+ * The user can import files, folders or web addresses, drop files onto the window, search the tree, open a file, send it to ingest and delete files or folders.
+ */
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { Plus, FileText, RefreshCw, BookOpen, Trash2, Folder, ChevronRight, ChevronDown, Link, ExternalLink, Search, X } from "lucide-react"
@@ -69,6 +73,7 @@ const IMPORT_FILE_FILTERS = [
 ]
 type SourceIngestStatus = "not-ingested" | "ingested" | IngestTask["status"]
 
+/** Draws the import buttons, the search box and the source tree, and keeps the ingest states up to date. */
 export function SourcesView() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -702,6 +707,7 @@ interface SourceTreeRow {
   depth: number
 }
 
+/** Counts the files in a folder tree, not counting folders. */
 function countFiles(nodes: FileNode[]): number {
   let count = 0
   for (const node of nodes) {
@@ -739,6 +745,7 @@ export function summarizeImportOutcome(
   return { importedCount: result.imported.length, skipped: result.skipped, error: null }
 }
 
+/** Keeps the entries whose name or path contains the search text, ignoring case. A matching folder keeps all its contents; other folders keep only matching children. */
 export function filterSourceTreeByQuery(
   nodes: readonly FileNode[],
   query: string,
@@ -761,10 +768,12 @@ export function filterSourceTreeByQuery(
   return nodes.map(visit).filter((node): node is FileNode => node !== null)
 }
 
+/** Sorts files and folders in the order the source tree shows them. */
 function sortSourceNodes(nodes: readonly FileNode[]): FileNode[] {
   return sortFileNodes(nodes)
 }
 
+/** Turns the tree into a flat list of rows with their depth, skipping the contents of folded folders. */
 function flattenVisibleRows(
   nodes: readonly FileNode[],
   collapsed: Record<string, boolean>,
@@ -780,6 +789,7 @@ function flattenVisibleRows(
   return rows
 }
 
+/** The foldable tree of source files with buttons per row. Long lists load more rows as the user scrolls down. */
 function SourceTree({
   nodes,
   onOpen,

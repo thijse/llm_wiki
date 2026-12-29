@@ -1,3 +1,7 @@
+/**
+ * The building blocks for pop-up dialogs used across the app, with the app's own look.
+ * They wrap the dialog parts of the Base UI library: the window, its dimmed background, header, footer, title, description and close button.
+ */
 "use client"
 
 import * as React from "react"
@@ -8,22 +12,27 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
+/** The outer part of a dialog that holds whether it is open. */
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
 
+/** The element that opens the dialog when clicked. */
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
 
+/** Places the dialog at the top level of the page, so it shows above everything else. */
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
 }
 
+/** The element that closes the dialog when clicked. */
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
 }
 
+/** The dimmed, slightly blurred background behind an open dialog. */
 function DialogOverlay({
   className,
   ...props
@@ -40,6 +49,7 @@ function DialogOverlay({
   )
 }
 
+/** The dialog window itself, centred over the dimmed background, with a close button in the corner unless turned off. */
 function DialogContent({
   className,
   children,
@@ -81,6 +91,7 @@ function DialogContent({
   )
 }
 
+/** The top area of a dialog, usually holding the title and description. */
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -91,6 +102,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** The bottom bar of a dialog for its buttons, with an optional close button. */
 function DialogFooter({
   className,
   showCloseButton = false,
@@ -118,6 +130,7 @@ function DialogFooter({
   )
 }
 
+/** The dialog's title, also read out by screen readers. */
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
@@ -131,6 +144,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   )
 }
 
+/** A short explanation under the dialog's title, in smaller, muted text. */
 function DialogDescription({
   className,
   ...props

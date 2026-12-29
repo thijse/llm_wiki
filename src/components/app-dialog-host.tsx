@@ -1,3 +1,7 @@
+/**
+ * Draws the app's shared notice and confirmation dialogs. Code anywhere in the app asks for a dialog through
+ * the app dialog store, and this component shows the current one and reports the user's answer back.
+ */
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import {
@@ -10,6 +14,7 @@ import {
 } from "@/components/ui/dialog"
 import { useAppDialogStore } from "@/stores/app-dialog-store"
 
+/** Shows the dialog waiting in the store, if any; closing it counts as a "no" answer. */
 export function AppDialogHost() {
   const { t } = useTranslation()
   const current = useAppDialogStore((state) => state.current)

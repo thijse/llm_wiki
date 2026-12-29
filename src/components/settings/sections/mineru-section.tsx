@@ -1,3 +1,7 @@
+/**
+ * The MinerU section of the settings. MinerU is a service that turns PDFs and similar documents into Markdown text.
+ * The user turns it on, chooses between the online service and a local server, fills in the address, token and parsing options, and can test the connection.
+ */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Input } from "@/components/ui/input"
@@ -14,6 +18,7 @@ interface Props {
 
 type TestState = "idle" | "running" | "success" | "failed"
 
+/** Draws the MinerU options and runs a connection test with the values typed in. */
 export function MineruSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const [testState, setTestState] = useState<TestState>("idle")

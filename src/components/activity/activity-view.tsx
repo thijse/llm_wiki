@@ -1,3 +1,11 @@
+/**
+ * The Activity page. It shows one card for each kind of background work (built-in activities and installed
+ * plugins), with its status, progress, last run and a log of earlier runs, and lets the user filter the
+ * cards by category.
+ *
+ * From a card the user can start, stop or pause the work, or open its settings. A warning banner appears
+ * when the background worker is down, with a button to restart it.
+ */
 import { useEffect, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import {
@@ -67,6 +75,7 @@ import { useWorkerStatusStore } from "@/stores/worker-status-store"
 import { useRunStore } from "@/stores/run-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** Picks the icon for a card: a spinner while running, otherwise one that matches how the last run ended. */
 function StatusIcon({ summary }: { summary: ActivitySummary }) {
   const base = "h-5 w-5 shrink-0"
   if (summary.running) return <Loader2 className={`${base} animate-spin text-blue-500`} />
@@ -85,6 +94,7 @@ function StatusIcon({ summary }: { summary: ActivitySummary }) {
   }
 }
 
+/** Shows how far a running job is; when the total is unknown it shows a pulsing bar instead. */
 function ProgressBar({ run }: { run: RunRecord }) {
   const share = progressShare(run.progress)
   return (
@@ -98,6 +108,7 @@ function ProgressBar({ run }: { run: RunRecord }) {
   )
 }
 
+/** A link to a file named in a run's log; clicking it opens the file in the preview. */
 function RefLink({ projectPath, refItem }: { projectPath: string; refItem: RunRef }) {
   const openPathInPreview = useWikiStore((s) => s.openPathInPreview)
   const name = refItem.label ?? refItem.path.split("/").pop() ?? refItem.path
@@ -113,6 +124,7 @@ function RefLink({ projectPath, refItem }: { projectPath: string; refItem: RunRe
   )
 }
 
+/** Lists the log lines of one run with their times, colouring warnings and errors and linking named files. */
 export function RunLog({ run }: { run: RunRecord }) {
   const { t } = useTranslation()
   return (
@@ -167,6 +179,10 @@ interface CardProps {
   extraButtons?: { key: string; label: string; onClick: () => void; icon?: ReactNode }[]
 }
 
+/**
+ * One card on the Activity page with the status line and action buttons. Clicking it opens the details:
+ * the last run's state, duration and numbers, its log and a short list of earlier runs.
+ */
 function ActivityCard({
   activity,
   summary,
@@ -303,6 +319,7 @@ function ActivityCard({
   )
 }
 
+/** Collects the runs, the ingest queue, the plugins and their triggers for the open project and feeds them to the page. */
 export function ActivityView() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -573,10 +590,12 @@ export function ActivityView() {
   )
 }
 
+/** Asks the app to restart the background worker; a failure is only written to the console. */
 function restartWorker(): void {
   workerRestart().catch((err: unknown) => console.error("[Activity] Restarting the background worker failed:", err))
 }
 
+/** Warns that the background worker is not running, with its last error, the next retry time and a restart button. */
 function WorkerWarningBanner({ warning, onRestart }: { warning: WorkerWarning; onRestart?: () => void }) {
   const { t } = useTranslation()
   return (
@@ -617,6 +636,10 @@ export interface PluginCardItem {
   extraButtons?: CardProps["extraButtons"]
 }
 
+/**
+ * Draws the Activity page from the data it is given: the category filter, the built-in and plugin cards,
+ * and the runs that belong to other projects. Kept apart from the data loading so it can be tested alone.
+ */
 export function ActivityPageContent({
   projectPath,
   runs,

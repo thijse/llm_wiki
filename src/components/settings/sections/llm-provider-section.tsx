@@ -1,3 +1,7 @@
+/**
+ * The AI models section of the settings. It lists the model providers, such as OpenAI, Anthropic, Azure, Ollama or a local command-line tool, and the user's own custom profiles.
+ * The user fills in the address, key and model for each, makes one active, tests the connection and sets the thinking level. The section also chooses which kind of model each task uses, and allows a different choice for the open project.
+ */
 import { useEffect, useMemo, useState } from "react"
 import { ChevronDown, ChevronRight, AlertCircle, CheckCircle2, Loader2, XCircle, Plus, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -18,10 +22,12 @@ import { normalizeReasoningForProvider, resolveReasoningCapabilities } from "@/l
 
 const HTTP_HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
+/** Writes extra HTTP headers as text, one "Name: value" line per header, for the edit box. */
 export function llmHeadersToText(headers: Record<string, string> | undefined): string {
   return Object.entries(headers ?? {}).map(([name, value]) => `${name}: ${value}`).join("\n")
 }
 
+/** Reads "Name: value" lines back into headers. Empty lines, lines starting with # and invalid names are skipped. */
 export function parseLlmHeadersText(text: string): Record<string, string> {
   const headers: Record<string, string> = {}
   for (const rawLine of text.split(/\r?\n/)) {
@@ -36,6 +42,7 @@ export function parseLlmHeadersText(text: string): Record<string, string> {
   return headers
 }
 
+/** Reads the extra request fields typed as JSON. Empty text gives undefined; anything other than a JSON object throws an error. */
 export function parseExtraRequestBody(text: string): Record<string, unknown> | undefined {
   const trimmed = text.trim()
   if (!trimmed) return undefined
@@ -46,6 +53,7 @@ export function parseExtraRequestBody(text: string): Record<string, unknown> | u
   return parsed as Record<string, unknown>
 }
 
+/** Draws the provider list, the custom profiles, the task model choices and the project override, and saves changes. */
 export function LlmProviderSection() {
   const { t } = useTranslation()
   const providerConfigs = useWikiStore((s) => s.providerConfigs)
@@ -406,6 +414,7 @@ export function LlmProviderSection() {
   )
 }
 
+/** A drop-down for choosing which kind of model, light, medium, heavy or vision, a task uses. */
 function RoleSelect({
   id,
   label,
@@ -454,6 +463,7 @@ type ProviderTestState =
   | { kind: "running"; label: string }
   | { kind: "done"; result: ProviderTestResult }
 
+/** One provider or custom profile. It folds open to edit its settings, run connection tests, rename or delete it. */
 function PresetRow({
   preset,
   override,
@@ -968,6 +978,7 @@ function PresetRow({
   )
 }
 
+/** Buttons for the model's thinking level. Only the levels the chosen provider and model support are shown. */
 function ReasoningControls({
   value,
   config,
@@ -1303,6 +1314,7 @@ function ClaudeCliStatusPill() {
   )
 }
 
+/** Checks whether the Codex command-line tool is installed and shows the result, with a button to check again. */
 function CodexCliStatusPill() {
   const { t } = useTranslation()
   const [state, setState] = useState<"loading" | "ok" | "err">("loading")

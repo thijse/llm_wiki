@@ -1,3 +1,6 @@
+/**
+ * The left panel of the main window. Two tabs let the user switch between the knowledge tree, which groups wiki pages by type, and the plain file tree.
+ */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { PanelLeftClose } from "lucide-react"
@@ -8,6 +11,7 @@ interface SidebarPanelProps {
   onCollapse?: () => void
 }
 
+/** Draws the two tabs, the chosen tree, and a button to fold the panel away. */
 export function SidebarPanel({ onCollapse }: SidebarPanelProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<"knowledge" | "files">("knowledge")

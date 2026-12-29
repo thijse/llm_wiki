@@ -20,6 +20,8 @@ const MAX_EPUB_CHAPTER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EXTRACTED_TEXT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CHAPTERS: usize = 10_000;
 
+/// Checks the file and returns the text of an EPUB or MOBI book as Markdown.
+/// Other extensions, oversized files and encrypted books give an error.
 pub fn extract_ebook_text(path: &str, extension: &str) -> Result<String, String> {
     validate_source_file(path)?;
     match extension {

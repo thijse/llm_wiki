@@ -1,3 +1,7 @@
+/**
+ * The General section of the settings, about how the desktop app starts and closes.
+ * The user chooses whether the app starts with the computer, whether it starts minimized, and what closing the window does.
+ */
 import { useTranslation } from "react-i18next"
 import { Label } from "@/components/ui/label"
 import type { CloseBehavior } from "@/stores/wiki-store"
@@ -26,6 +30,7 @@ const CLOSE_BEHAVIORS: Array<{ value: CloseBehavior; labelKey: string; hintKey: 
   },
 ]
 
+/** Draws the start and close options. Changes go into the settings draft and are saved with the Save button. */
 export function GeneralSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
 

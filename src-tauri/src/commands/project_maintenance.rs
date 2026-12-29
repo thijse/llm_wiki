@@ -1,3 +1,7 @@
+//! Project upkeep commands: export a project to a zip archive, import it again,
+//! and rebuild the wiki index page from the front matter of the pages.
+//! Archive paths are checked so files cannot be written outside the project.
+
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::{self, File};

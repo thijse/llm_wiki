@@ -1,3 +1,6 @@
+//! The Tauri commands the window calls, grouped by topic: files, projects,
+//! search, embeddings, file history and the command-line model tools.
+
 pub mod claude_cli;
 mod cli_resolver;
 pub mod codex_cli;

@@ -1,3 +1,7 @@
+/**
+ * Basic data types shared across the app: an open wiki project, an entry in the project's file tree,
+ * and a wiki page with its text and front matter (the settings block at the top of a Markdown file).
+ */
 export interface WikiProject {
   /** Stable UUID, persisted inside the project at .llm-wiki/project.json.
    *  Survives the user moving or renaming the project folder. */

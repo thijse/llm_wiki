@@ -1,3 +1,11 @@
+/**
+ * The settings section for scheduled import. When it is on, the app checks a chosen folder at a set interval
+ * and imports new and changed files into the project.
+ *
+ * The user picks the folder, the interval and which files to include, sees when the last scan ran, and can
+ * start a scan by hand. If files were removed from the folder, the app asks before removing them from the
+ * project as well.
+ */
 import { useState, useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { open } from "@tauri-apps/plugin-dialog"
@@ -20,6 +28,7 @@ interface Props {
   setDraft: DraftSetter
 }
 
+/** Draws the scheduled import settings and runs a scan when the user asks for one. */
 export function ScheduledImportSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)

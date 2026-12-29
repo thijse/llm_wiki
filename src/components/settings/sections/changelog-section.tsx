@@ -1,6 +1,8 @@
+/** The settings section that lists the changes in each released version of the app, newest first. */
 import { useTranslation } from "react-i18next"
 import { CHANGELOG } from "@/lib/changelog"
 
+/** Shows the change list in English, Chinese, Italian or Russian, following the interface language. */
 export function ChangelogSection() {
   const { t, i18n } = useTranslation()
   const language = i18n.language?.toLowerCase() ?? "en"

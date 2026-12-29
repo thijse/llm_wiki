@@ -1,3 +1,6 @@
+/**
+ * Types shared by the settings screen and its sections: the draft of all unsaved settings and the function that changes one field of it.
+ */
 import type { CustomApiMode } from "@/lib/llm-presets"
 import type { CommentMarkerRule } from "@/lib/comment-markers"
 import type { AzureModelFamily, CloseBehavior, MineruEffort, MineruLocalBackend, MineruModelVersion, MineruParseMethod, ReasoningConfig, SourceFileFilters, SourceWatchConfig } from "@/stores/wiki-store"

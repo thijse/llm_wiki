@@ -1,3 +1,7 @@
+/**
+ * The Review page, where the user handles everything that waits for a human decision.
+ * It has five tabs: review items, people names, triage of imported items, lint findings and duplicate pages. Each tab shows how many items are open.
+ */
 import { useTranslation } from "react-i18next"
 import { LintView } from "@/components/lint/lint-view"
 import { isPeopleReviewItem } from "@/lib/review-items"

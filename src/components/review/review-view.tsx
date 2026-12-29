@@ -1,3 +1,7 @@
+/**
+ * The main tab of the Review page. It lists items that wait for a human decision, such as missing pages, possible contradictions and suggestions.
+ * The user can resolve or dismiss items one by one or in a batch, send them to deep research, and let the AI score them as keep, maybe or drop.
+ */
 import { useCallback, useMemo, useState } from "react"
 import { queueResearch, queueResearchBatch } from "@/lib/deep-research-client"
 import {
@@ -44,6 +48,7 @@ const typeConfig: Record<ReviewItem["type"], { icon: typeof AlertTriangle; color
   discussion: { icon: MessageSquare, color: "text-indigo-500" },
 }
 
+/** Draws the review list with its filters, batch buttons and the resolved items below a divider. */
 export function ReviewView() {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
@@ -618,6 +623,7 @@ export function ReviewView() {
   )
 }
 
+/** One review item with its description, a selection box and a button for each action the item offers. */
 function ReviewCard({
   item,
   onResolve,
@@ -773,6 +779,7 @@ function actionLooksLikeResearch(action: string): boolean {
   )
 }
 
+/** True when an action label means "open" or "view" a page, in English or Chinese. */
 function actionLooksLikeOpen(action: string): boolean {
   const lower = action.trim().toLowerCase()
   return (
@@ -802,6 +809,7 @@ function actionIsDismissal(action: string): boolean {
   )
 }
 
+/** True for every action that is not a dismissal, since those create a page. */
 function actionLooksLikeCreate(action: string): boolean {
   // Anything that isn't a dismissal should create a page
   return !actionIsDismissal(action)

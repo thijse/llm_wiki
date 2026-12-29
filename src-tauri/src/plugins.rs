@@ -70,6 +70,8 @@ mod win_os {
     unsafe impl Send for RunJob {}
 
     impl RunJob {
+        /// Puts a running process into a new Windows job object that kills all
+        /// its processes when the job is closed. Fails if the process cannot be opened.
         pub fn assign_pid(pid: u32) -> Result<Self, String> {
             // SAFETY: Win32 handle calls check every return code and close handles on all paths.
             unsafe {
@@ -109,6 +111,7 @@ mod win_os {
             }
         }
 
+        /// Stops every process in the job, including child processes.
         pub fn terminate(&self) {
             // SAFETY: `self.0` is a valid job handle owned by `RunJob`.
             unsafe {
@@ -139,6 +142,7 @@ mod win_os {
         Some(dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
     }
 
+    /// Saves a secret in Windows Credential Manager and returns its new status.
     pub fn cred_set(target: &str, secret: &str) -> Result<CredentialStatus, String> {
         let mut target_w = to_wide_null(target);
         let mut bytes = secret.as_bytes().to_vec();
@@ -166,6 +170,8 @@ mod win_os {
         cred_status(target)
     }
 
+    /// Reads a secret and the time it was last saved from Windows Credential
+    /// Manager. Returns None when it does not exist.
     pub fn cred_get(target: &str) -> Result<Option<(String, Option<String>)>, String> {
         let target_w = to_wide_null(target);
         let mut ptr: *mut CREDENTIALW = std::ptr::null_mut();
@@ -193,6 +199,7 @@ mod win_os {
         }
     }
 
+    /// Tells whether a secret is saved and when, without returning the secret.
     pub fn cred_status(target: &str) -> Result<CredentialStatus, String> {
         match cred_get(target)? {
             Some((_secret, updated_at)) => Ok(CredentialStatus {
@@ -206,6 +213,7 @@ mod win_os {
         }
     }
 
+    /// Removes a secret from Windows Credential Manager. A missing secret is not an error.
     pub fn cred_delete(target: &str) -> Result<(), String> {
         let target_w = to_wide_null(target);
         // SAFETY: `target_w` is null-terminated and valid for the call.
@@ -236,10 +244,13 @@ mod fallback_os {
     pub struct RunJob(u32);
 
     impl RunJob {
+        /// Remembers the process id. Other systems have no job objects, so only
+        /// this one process can be stopped later.
         pub fn assign_pid(pid: u32) -> Result<Self, String> {
             Ok(Self(pid))
         }
 
+        /// Force-stops the process with `kill -9`, ignoring failures.
         pub fn terminate(&self) {
             let _killed = std::process::Command::new("kill")
                 .args(["-9", &self.0.to_string()])
@@ -248,6 +259,7 @@ mod fallback_os {
         }
     }
 
+    /// Keeps a secret in memory only, so it is lost when the app closes.
     pub fn cred_set(target: &str, secret: &str) -> Result<CredentialStatus, String> {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut guard = MEM_CREDS
@@ -260,6 +272,7 @@ mod fallback_os {
         })
     }
 
+    /// Reads a secret and the time it was saved from memory, or None.
     pub fn cred_get(target: &str) -> Result<Option<(String, Option<String>)>, String> {
         let guard = MEM_CREDS
             .lock()
@@ -269,6 +282,7 @@ mod fallback_os {
             .map(|(secret, updated)| (secret.clone(), Some(updated.clone()))))
     }
 
+    /// Tells whether a secret is kept in memory and when it was saved.
     pub fn cred_status(target: &str) -> Result<CredentialStatus, String> {
         match cred_get(target)? {
             Some((_, updated_at)) => Ok(CredentialStatus {
@@ -282,6 +296,7 @@ mod fallback_os {
         }
     }
 
+    /// Removes a secret from memory.
     pub fn cred_delete(target: &str) -> Result<(), String> {
         let mut guard = MEM_CREDS
             .lock()
@@ -302,6 +317,7 @@ pub struct PluginRuntimeState {
 }
 
 impl PluginRuntimeState {
+    /// Links a plugin run to its process so the whole run can be stopped later.
     pub fn assign_job(&self, run_id: String, pid: u32) -> Result<(), String> {
         validate_identifier("run id", &run_id)?;
         let job = os_impl::RunJob::assign_pid(pid)?;
@@ -313,6 +329,7 @@ impl PluginRuntimeState {
         Ok(())
     }
 
+    /// Forgets a plugin run and, when `terminate` is set, stops its processes first.
     pub fn release_job(&self, run_id: &str, terminate: bool) {
         let mut guard = self
             .jobs

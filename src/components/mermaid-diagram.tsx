@@ -1,3 +1,7 @@
+/**
+ * Draws Mermaid diagrams, which are charts written as text inside Markdown code blocks.
+ * A diagram is only drawn when it scrolls into view, and drawn diagrams are kept in memory. The user can open a larger, zoomable view, and a short error is shown when the diagram text is wrong.
+ */
 import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from "react"
 import { AlertTriangle, X, ZoomIn } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -9,6 +13,7 @@ interface MermaidDiagramProps {
 
 const svgCache = new Map<string, string>()
 
+/** Turns Mermaid text into a picture once it becomes visible, with a button to open a larger view. */
 export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -218,6 +223,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
   )
 }
 
+/** Shortens a Mermaid error to its first useful line, or a general hint when nothing useful is left. */
 function summarizeMermaidError(error: string): string {
   const normalized = error
     .replace(/\s*mermaid version\s+[\d.]+/gi, "")
@@ -230,6 +236,7 @@ function summarizeMermaidError(error: string): string {
   return firstUsefulLine || i18n.t("mermaid.checkSyntax", "Check the diagram syntax in the Mermaid code block.")
 }
 
+/** If a code block holds only a Mermaid diagram, returns that diagram so it isn't wrapped in a code box. Otherwise returns null. */
 export function unwrapMermaidPre(children: ReactNode): ReactNode | null {
   const childNodes = Children.toArray(children)
   if (childNodes.length !== 1) return null

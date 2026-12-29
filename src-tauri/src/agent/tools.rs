@@ -1,3 +1,10 @@
+//! The built-in tools the agent can call, such as wiki search, reading and
+//! writing wiki pages, graph and source search, web and AnyTXT search, writing
+//! files in the agent workspace and running approved shell commands.
+//!
+//! Each tool checks the turn's permissions first. Wiki writes go through the
+//! write gate with the author, the reason and the version the writer read.
+
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -750,6 +757,7 @@ pub struct PageWriter {
 }
 
 impl PageWriter {
+    /// Creates the writer details passed to the write gate.
     pub fn new(author: &str, reason: &str, base_version: Option<String>) -> Self {
         Self {
             author: author.to_string(),

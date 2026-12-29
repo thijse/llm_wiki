@@ -1,3 +1,7 @@
+/**
+ * Shows a wiki page as formatted, read-only text. It turns wiki links and embedded images into normal
+ * links and pictures, and draws tables, maths formulas and Mermaid diagrams.
+ */
 import { useMemo } from "react"
 import ReactMarkdown, { type Options as MarkdownOptions } from "react-markdown"
 import remarkGfm from "remark-gfm"

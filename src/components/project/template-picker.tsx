@@ -1,3 +1,7 @@
+/**
+ * A grid of project templates shown when the user creates a new project. Each tile shows an icon, a name and
+ * a short description, and the chosen template is highlighted.
+ */
 import { templates } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import { useTranslation } from "react-i18next"
@@ -7,6 +11,7 @@ interface TemplatePickerProps {
   onSelect: (id: string) => void
 }
 
+/** Draws one tile per template and reports the template the user clicks. */
 export function TemplatePicker({ selected, onSelect }: TemplatePickerProps) {
   const { t } = useTranslation()
 

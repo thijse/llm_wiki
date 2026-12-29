@@ -1,3 +1,7 @@
+/**
+ * The settings section for AI output. The user picks the language the AI writes in and how many earlier
+ * chat messages are sent along with each new question.
+ */
 import { useTranslation } from "react-i18next"
 import { Label } from "@/components/ui/label"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
@@ -10,6 +14,7 @@ interface Props {
 
 const HISTORY_OPTIONS = [2, 4, 6, 8, 10, 20]
 
+/** Draws the language list and the buttons for the number of earlier messages. */
 export function OutputSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   return (

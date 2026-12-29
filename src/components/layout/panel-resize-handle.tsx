@@ -1,3 +1,7 @@
+/**
+ * The thin handle at the edge of a side panel that the user drags, or moves with the arrow keys, to make
+ * the panel wider or narrower. It also holds the width rules that keep the middle content visible.
+ */
 import { useEffect, useRef } from "react"
 
 const KEYBOARD_STEP = 32
@@ -20,6 +24,7 @@ export function panelMaxWidth(reserve: number): string {
   return `calc(100% - ${reserve}px)`
 }
 
+/** Works out a panel's new width after a drag, kept between the minimum and the room left in the window. */
 export function nextPanelWidth(options: {
   side: "left" | "right"
   startWidth: number
@@ -33,6 +38,7 @@ export function nextPanelWidth(options: {
   return Math.max(min, Math.min(containerWidth - reserve, requested))
 }
 
+/** Shows the resize cursor and blocks text selection on the whole page while a drag is going on. */
 function setBodyResizing(resizing: boolean) {
   document.body.style.cursor = resizing ? "col-resize" : ""
   document.body.style.userSelect = resizing ? "none" : ""

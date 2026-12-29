@@ -1,3 +1,7 @@
+/**
+ * The main content area in the middle of the window. It shows the view the user picked in the icon bar,
+ * such as the chat, a wiki page, the sources, the review pages, the activity page, search or the graph.
+ */
 import { useEffect, useState } from "react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { ChatPanel } from "@/components/chat/chat-panel"
@@ -10,6 +14,7 @@ import { SearchView } from "@/components/search/search-view"
 import { GraphView } from "@/components/graph/graph-view"
 import { PreviewPanel } from "./preview-panel"
 
+/** Shows the current view; the sources view stays loaded but hidden after its first visit. */
 export function ContentArea() {
   const activeView = useWikiStore((s) => s.activeView)
 
@@ -39,6 +44,7 @@ export function ContentArea() {
   return <ActiveContent activeView={activeView} />
 }
 
+/** Picks the screen for a view name; unknown views show the wiki page preview. */
 function ActiveContent({
   activeView,
 }: {
@@ -72,6 +78,7 @@ function ActiveContent({
   }
 }
 
+/** Shows the skills list from the settings as a page of its own. */
 function SkillsView() {
   return (
     <div className="h-full overflow-y-auto px-8 py-6">

@@ -1,3 +1,6 @@
+//! Basic wiki types sent to the window: a project (its name and folder) and a
+//! node of the file tree shown in the sidebar.
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

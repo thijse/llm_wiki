@@ -1,3 +1,11 @@
+/**
+ * The settings section for the local API server, which lets other programs on this computer read and search
+ * the wiki over HTTP, and for the MCP server, which gives AI tools the same access.
+ *
+ * The user can switch the server on or off, set or generate the access token, allow access without a token
+ * or from the local network, and copy example commands and the MCP setup. The section shows whether the
+ * server is running and lists the available addresses (endpoints).
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   Copy,
@@ -58,6 +66,7 @@ export const API_ENDPOINTS: Array<{ method: "GET" | "POST" | "PATCH"; path: stri
   { method: "POST", path: "/api/v1/projects/{id}/chat/{sessionId}/cancel", noteKey: "endpointChatCancelNote" },
 ]
 
+/** Draws the API server settings and checks the server's status when the section opens. */
 export function ApiServerSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const [showToken, setShowToken] = useState(false)

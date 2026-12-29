@@ -1,3 +1,11 @@
+//! Creates embeddings for one wiki page: it splits the page into overlapping
+//! chunks, asks the embedding model for a vector per chunk and stores them in
+//! the vector store. An embedding is a list of numbers that lets search find
+//! text with a similar meaning.
+//!
+//! A fingerprint of the page content and the model settings is kept, so an
+//! unchanged page is not embedded again unless the caller forces it.
+
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -63,6 +71,8 @@ struct MarkdownChunk {
     heading_path: String,
 }
 
+/// Embeds a Markdown page under wiki/ and stores its chunks. It skips the work
+/// when the stored fingerprint still matches, unless `force` is set.
 pub async fn embed_wiki_page(
     project_path: &str,
     relative_path: &str,
@@ -330,6 +340,7 @@ fn revision_path(project_path: &str, page_id: &str) -> PathBuf {
         .join(format!("{key}.revision"))
 }
 
+/// Reads the saved revision of a page, or None when there is none.
 pub(crate) fn load_revision(project_path: &str, page_id: &str) -> Option<String> {
     fs::read_to_string(revision_path(project_path, page_id))
         .ok()
@@ -337,6 +348,8 @@ pub(crate) fn load_revision(project_path: &str, page_id: &str) -> Option<String>
         .filter(|value| !value.is_empty())
 }
 
+/// Saves the revision of a page through a temporary file, so a failed write
+/// does not leave a half-written file behind.
 pub(crate) fn save_revision(
     project_path: &str,
     page_id: &str,
@@ -375,6 +388,8 @@ pub(crate) fn save_revision(
     Ok(())
 }
 
+/// Deletes the saved revision of a page so it is embedded again next time.
+/// A missing file is not an error.
 pub(crate) fn invalidate_page_revision(project_path: &str, page_id: &str) -> Result<(), String> {
     match fs::remove_file(revision_path(project_path, page_id)) {
         Ok(()) => Ok(()),

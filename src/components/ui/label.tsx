@@ -1,7 +1,9 @@
+/** The app's standard form label, a styled HTML label that fades out when its field is disabled. */
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+/** Draws a label for a form field with the app's text style. */
 function Label({ className, ...props }: React.ComponentProps<"label">) {
   return (
     <label

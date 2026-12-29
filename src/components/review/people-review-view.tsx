@@ -1,3 +1,11 @@
+/**
+ * The people review page. A librarian (a background helper that tidies the wiki) finds names of people in
+ * the pages, and this page lists the names it could not match to a person page on its own.
+ *
+ * For each name the user can link it to an existing person, create a new person page, save the name as
+ * another name (alias) of a person, or ignore it. Other tabs show the directory of known people with their
+ * aliases, and the rules file, which the user can edit directly. The user can also start the name check.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
@@ -40,6 +48,7 @@ import { useWikiStore } from "@/stores/wiki-store"
 
 type PeopleSubTab = "decisions" | "directory" | "rules-file"
 
+/** Draws the people review page with its tabs and sends the user's decisions to the librarian. */
 export function PeopleReviewView() {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
@@ -548,6 +557,7 @@ export function PeopleReviewView() {
   )
 }
 
+/** One name to decide on: a new person to create, or a name that could match several people, with the pages it appears on. */
 function PeopleDecisionCard({
   item,
   allPeople,

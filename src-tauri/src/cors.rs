@@ -1,5 +1,10 @@
+//! Shared CORS rules for the local HTTP servers. CORS headers tell a browser
+//! which web pages may read the server's answers; here only browser
+//! extensions, localhost pages and the app's own window are allowed.
+
 use tiny_http::Header;
 
+/// Returns the value of the request's Origin header, if it has one.
 pub fn request_origin(request: &tiny_http::Request) -> Option<String> {
     request
         .headers()
@@ -8,6 +13,8 @@ pub fn request_origin(request: &tiny_http::Request) -> Option<String> {
         .map(|header| header.value.as_str().to_string())
 }
 
+/// Returns true for Chrome and Firefox extensions, localhost addresses and the
+/// app's own window.
 pub fn is_allowed_browser_origin(origin: &str) -> bool {
     origin.starts_with("chrome-extension://")
         || origin.starts_with("moz-extension://")
@@ -22,6 +29,8 @@ pub fn is_allowed_browser_origin(origin: &str) -> bool {
         || origin == "https://tauri.localhost"
 }
 
+/// Builds the response headers. The origin is only allowed back when it passes
+/// `is_allowed_browser_origin`, so other web sites cannot read the answer.
 pub fn local_cors_headers(origin: Option<&str>, allow_headers: &str) -> Vec<Header> {
     let mut headers = vec![
         Header::from_bytes(

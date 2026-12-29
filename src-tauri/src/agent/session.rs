@@ -1,3 +1,7 @@
+//! Stores agent chat sessions. Each session is a JSON file in the project's
+//! .llm-wiki/agent-sessions folder and keeps the last 40 messages. A limited
+//! in-memory cache avoids reading the file again on every turn.
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +40,8 @@ pub struct AgentSessionStore {
 }
 
 impl AgentSessionStore {
+    /// Adds a user message and the assistant's reply to a session, drops the
+    /// oldest messages over the limit and saves the session file.
     pub fn append_turn(
         &self,
         project_path: &str,
@@ -75,6 +81,8 @@ impl AgentSessionStore {
         saved
     }
 
+    /// Returns up to `limit` of the newest messages of a session, loading it from
+    /// disk if needed. An unknown session gives an empty list.
     pub fn recent_messages(
         &self,
         project_path: &str,
@@ -103,6 +111,8 @@ impl AgentSessionStore {
         session.messages[start..].to_vec()
     }
 
+    /// Reads all saved sessions of a project from disk, newest first. Files that
+    /// cannot be read are skipped.
     pub fn list_sessions(&self, project_path: &str) -> Vec<AgentSession> {
         let dir = Path::new(project_path)
             .join(".llm-wiki")

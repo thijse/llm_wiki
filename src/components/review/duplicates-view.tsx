@@ -1,3 +1,7 @@
+/**
+ * The Duplicates tab of the Review page. The user scans the wiki for pages that seem to describe the same thing, and sees them as groups.
+ * For each group the user picks the page to keep and queues a merge, or marks the pages as not duplicates. The merge queue runs in order and can be cancelled or retried.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
@@ -30,6 +34,7 @@ import { startDuplicateScan } from "@/lib/dedup-scan"
 
 const NO_GROUPS: GroupUiEntry[] = []
 
+/** Runs a task without waiting for it and writes any error to the console. */
 function logFailure(promise: Promise<unknown>): void {
   promise.catch((err: unknown) => console.error("[Duplicates]", err))
 }
@@ -43,6 +48,7 @@ function findTaskForGroup(
   return tasks.find((t) => groupKey(t.group.slugs) === key)
 }
 
+/** Draws the scan button, its progress, the merge queue and one card per group of possible duplicates. */
 export function DuplicatesView() {
   const { t } = useTranslation()
   const llmConfig = useWikiStore((s) => s.llmConfig)
@@ -455,6 +461,7 @@ interface ChipProps {
   pendingPosition: number
 }
 
+/** A small label with the state of a group's merge, such as merging, queued, merged or failed. */
 function TaskStatusChip({ task, pendingPosition }: ChipProps) {
   const { t } = useTranslation()
   if (task.status === "processing") {
@@ -512,6 +519,7 @@ interface CardProps {
   onNotDuplicate: () => void
 }
 
+/** One group of possible duplicate pages, where the user picks the page to keep and starts, cancels or retries the merge. */
 function DuplicateGroupCard({
   entry,
   task,
