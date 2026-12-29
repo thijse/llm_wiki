@@ -2029,9 +2029,19 @@ var jsYaml = {
 };
 //#endregion
 //#region src/lib/frontmatter.ts
+/**
+* Reads the YAML frontmatter block (the `---` fenced settings at the top of a
+* wiki page) into simple text and text-list values. It is lenient with the
+* small mistakes that model-written pages often contain, and it keeps the
+* original block so callers can write the page back without changing it.
+*/
 var FM_BLOCK_STRICT_RE = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/;
 var FM_BLOCK_ANYWHERE_RE = /\n---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/;
 var MAX_PREFIX_LINES_BEFORE_FRONTMATTER = 6;
+/**
+* Splits a page into frontmatter values, the raw frontmatter block and the body.
+* Returns null frontmatter when no block is found or the YAML cannot be parsed even after repair.
+*/
 function parseFrontmatter(content) {
 	const located = locateFrontmatterBlock(content);
 	if (!located) return {
@@ -2143,6 +2153,7 @@ function normalize(parsed) {
 	}
 	return out;
 }
+/** Turns one YAML value into text: empty for null, YYYY-MM-DD for dates, JSON for objects. */
 function stringifyScalar(v) {
 	if (v === null || v === void 0) return "";
 	if (typeof v === "string") return v;
@@ -2389,12 +2400,15 @@ var RpcPeer = class {
 		this.options.send(JSON.stringify(message));
 	}
 };
+/** Tells whether a value is a plain object (not null and not an array). */
 function isObject(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** Returns the message of an Error, or the value as text for anything else that was thrown. */
 function errorMessage(err) {
 	return err instanceof Error ? err.message : String(err);
 }
+/** Builds the error named "AbortError" that a cancelled call fails with, like the one fetch uses. */
 function abortError() {
 	const error = /* @__PURE__ */ new Error("The operation was aborted");
 	error.name = "AbortError";
@@ -2402,11 +2416,16 @@ function abortError() {
 }
 //#endregion
 //#region src/rpc/params.ts
+/** Tells whether a value is a plain object (not null and not an array). */
 function isRecord$2(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/**
+* Replaces the plugin's marked section in a page, or adds it at the end when it is missing.
+* When there is no page yet, it builds one from the optional header text and the section.
+*/
 function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody, newPageFrontmatterAndHeading) {
 	const startMarker = `<!-- ${pluginId}:${sectionName}:start -->`;
 	const endMarker = `<!-- ${pluginId}:${sectionName}:end -->`;
@@ -2431,9 +2450,14 @@ var PluginConfigurationError = class extends Error {
 		this.name = "PluginConfigurationError";
 	}
 };
+/** Returns the plugin definition unchanged; it exists so plugin code gets type checking on its definition. */
 function definePlugin(definition) {
 	return definition;
 }
+/**
+* Starts the plugin process: it talks JSON-RPC with the host over standard input and output,
+* answers the host's calls with the plugin's commands, and exits when standard input closes.
+*/
 function startPluginWorker(definition) {
 	let boundPluginId = "";
 	let boundProjectPath = "";
@@ -2737,9 +2761,11 @@ var EXCLUDED_PAGES = [
 ];
 var ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 var DEFAULT_MAX_ROWS = 200;
+/** Turns a list, or a comma-separated text, into trimmed strings without empties. */
 function stringList(raw) {
 	return (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []).map((x) => String(x).trim()).filter(Boolean);
 }
+/** True for a plain object, not null and not a list. */
 function isRecord$1(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -2792,14 +2818,17 @@ function parseOverviewDefinitions(data) {
 		problems
 	};
 }
+/** A folder as a lower-case path inside `wiki/` ending in a slash, so it can be compared with page paths. */
 function normalizeFolder(folder) {
 	const f = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
 	return f === "wiki" || f.startsWith("wiki/") ? `${f}/` : `wiki/${f}/`;
 }
+/** True for wiki pages an overview may use; app-maintained pages, lists and other overviews are left out. */
 function isOverviewCandidate(path) {
 	const lower = path.toLowerCase();
 	return lower.startsWith("wiki/") && lower.endsWith(".md") && !EXCLUDED_PAGES.includes(lower) && !EXCLUDED_PREFIXES.some((p) => lower.startsWith(p));
 }
+/** The values of a front matter field as a list of strings, whether it holds one value or a list. */
 function fieldValues(fm, field) {
 	const v = fm?.[field];
 	return (Array.isArray(v) ? v : typeof v === "string" ? [v] : []).map((x) => String(x).trim()).filter(Boolean);
@@ -2838,6 +2867,7 @@ function isOverviewCurrent(stored, ruleKey, inputs, pageExists) {
 	if (!stored || stored.status !== "current" || !pageExists) return false;
 	return sameInputs(stored, ruleKey, inputs);
 }
+/** True when the rule and the set of pages with their versions are the same as last time. */
 function sameInputs(stored, ruleKey, inputs) {
 	if (stored.ruleKey !== ruleKey) return false;
 	const before = Object.keys(stored.inputs);
@@ -2850,12 +2880,15 @@ function shouldWaitAfterFailure(stored, ruleKey, inputs, now) {
 	const at = Date.parse(stored.refreshedAt);
 	return Number.isFinite(at) && now - at < 36e5 && sameInputs(stored, ruleKey, inputs);
 }
+/** The page title from its front matter, else its file name without `.md`. */
 function pageTitle(page) {
 	return fieldValues(page.frontmatter, "title")[0] ?? page.path.replace(/^wiki\//i, "").replace(/\.md$/i, "").split("/").pop() ?? page.path;
 }
+/** Makes text safe for one table cell: no line breaks, and `|` escaped so it does not split the cell. */
 function cell(text) {
 	return text.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
 }
+/** The lower-case value a page is sorted by: its title, or the chosen front matter field. */
 function sortKey(page, field) {
 	return field === "title" ? pageTitle(page).toLowerCase() : fieldValues(page.frontmatter, field).join(", ").toLowerCase();
 }
@@ -2884,6 +2917,7 @@ function buildOverviewTable(def, pages) {
 	if (sorted.length > shown.length) lines.push("", `_${sorted.length - shown.length} more matching page(s) are not shown (limit ${def.maxRows})._`);
 	return lines.join("\n");
 }
+/** The page's `data_class`; pages without a known value count as internal. */
 function pageDataClass(fm) {
 	const v = fieldValues(fm, "data_class")[0]?.toLowerCase();
 	return v === "public" || v === "restricted" ? v : "internal";

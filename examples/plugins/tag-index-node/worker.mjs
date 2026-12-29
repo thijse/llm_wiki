@@ -2029,9 +2029,19 @@ var jsYaml = {
 };
 //#endregion
 //#region src/lib/frontmatter.ts
+/**
+* Reads the YAML frontmatter block (the `---` fenced settings at the top of a
+* wiki page) into simple text and text-list values. It is lenient with the
+* small mistakes that model-written pages often contain, and it keeps the
+* original block so callers can write the page back without changing it.
+*/
 var FM_BLOCK_STRICT_RE = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/;
 var FM_BLOCK_ANYWHERE_RE = /\n---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/;
 var MAX_PREFIX_LINES_BEFORE_FRONTMATTER = 6;
+/**
+* Splits a page into frontmatter values, the raw frontmatter block and the body.
+* Returns null frontmatter when no block is found or the YAML cannot be parsed even after repair.
+*/
 function parseFrontmatter(content) {
 	const located = locateFrontmatterBlock(content);
 	if (!located) return {
@@ -2143,6 +2153,7 @@ function normalize(parsed) {
 	}
 	return out;
 }
+/** Turns one YAML value into text: empty for null, YYYY-MM-DD for dates, JSON for objects. */
 function stringifyScalar(v) {
 	if (v === null || v === void 0) return "";
 	if (typeof v === "string") return v;
@@ -2389,12 +2400,15 @@ var RpcPeer = class {
 		this.options.send(JSON.stringify(message));
 	}
 };
+/** Tells whether a value is a plain object (not null and not an array). */
 function isObject(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** Returns the message of an Error, or the value as text for anything else that was thrown. */
 function errorMessage(err) {
 	return err instanceof Error ? err.message : String(err);
 }
+/** Builds the error named "AbortError" that a cancelled call fails with, like the one fetch uses. */
 function abortError() {
 	const error = /* @__PURE__ */ new Error("The operation was aborted");
 	error.name = "AbortError";
@@ -2402,11 +2416,16 @@ function abortError() {
 }
 //#endregion
 //#region src/rpc/params.ts
+/** Tells whether a value is a plain object (not null and not an array). */
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/**
+* Replaces the plugin's marked section in a page, or adds it at the end when it is missing.
+* When there is no page yet, it builds one from the optional header text and the section.
+*/
 function upsertOwnedSection(existingContent, pluginId, sectionName, sectionBody, newPageFrontmatterAndHeading) {
 	const startMarker = `<!-- ${pluginId}:${sectionName}:start -->`;
 	const endMarker = `<!-- ${pluginId}:${sectionName}:end -->`;
@@ -2431,9 +2450,14 @@ var PluginConfigurationError = class extends Error {
 		this.name = "PluginConfigurationError";
 	}
 };
+/** Returns the plugin definition unchanged; it exists so plugin code gets type checking on its definition. */
 function definePlugin(definition) {
 	return definition;
 }
+/**
+* Starts the plugin process: it talks JSON-RPC with the host over standard input and output,
+* answers the host's calls with the plugin's commands, and exits when standard input closes.
+*/
 function startPluginWorker(definition) {
 	let boundPluginId = "";
 	let boundProjectPath = "";

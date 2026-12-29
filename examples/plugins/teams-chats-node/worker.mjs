@@ -2236,12 +2236,15 @@ var RpcPeer = class {
 		this.options.send(JSON.stringify(message));
 	}
 };
+/** Tells whether a value is a plain object (not null and not an array). */
 function isObject(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** Returns the message of an Error, or the value as text for anything else that was thrown. */
 function errorMessage(err) {
 	return err instanceof Error ? err.message : String(err);
 }
+/** Builds the error named "AbortError" that a cancelled call fails with, like the one fetch uses. */
 function abortError() {
 	const error = /* @__PURE__ */ new Error("The operation was aborted");
 	error.name = "AbortError";
@@ -2249,14 +2252,17 @@ function abortError() {
 }
 //#endregion
 //#region src/rpc/params.ts
+/** Tells whether a value is a plain object (not null and not an array). */
 function isRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/** Turns text into a lowercase file-name-safe slug of at most 48 characters, or "item" when nothing usable is left. */
 function slugify(value) {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "") || "item";
 }
+/** Returns the first 16 bytes of the SHA-256 hash of the text as hex, used as the page version for wiki writes. */
 async function contentVersionHex(content) {
 	const bytes = new TextEncoder().encode(content);
 	const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -2275,9 +2281,14 @@ var PluginConfigurationError = class extends Error {
 		this.name = "PluginConfigurationError";
 	}
 };
+/** Returns the plugin definition unchanged; it exists so plugin code gets type checking on its definition. */
 function definePlugin(definition) {
 	return definition;
 }
+/**
+* Starts the plugin process: it talks JSON-RPC with the host over standard input and output,
+* answers the host's calls with the plugin's commands, and exits when standard input closes.
+*/
 function startPluginWorker(definition) {
 	let boundPluginId = "";
 	let boundProjectPath = "";
@@ -2570,6 +2581,10 @@ function startPluginWorker(definition) {
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
 }
+/**
+* Reads the settings most importers share, with safe defaults for missing or invalid values.
+* The source folder is the first non-empty value among the given setting keys.
+*/
 function readCommonConnectorConfig(ctx, folderKeys = [
 	"sourceFolder",
 	"exportFolder",
@@ -2600,6 +2615,7 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 		sourceFolder
 	};
 }
+/** Counts the accepted, unchanged and held-back deletions in the host's answer to a source submit. */
 function parseSourceSubmitCounts(submitRes) {
 	const receipts = isRecord$1(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
 	return {
@@ -2608,6 +2624,10 @@ function parseSourceSubmitCounts(submitRes) {
 		held: isRecord$1(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
 	};
 }
+/**
+* Sends an importer's source records to the host, saves the next plugin state, and builds the run summary.
+* In a dry run it only reports what would be sent.
+*/
 async function submitConnectorBatch(ctx, options) {
 	const itemCount = options.totalSourceItems ?? options.records.length;
 	const label = options.itemLabel ?? "item";

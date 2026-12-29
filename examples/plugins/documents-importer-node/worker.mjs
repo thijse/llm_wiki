@@ -2235,12 +2235,15 @@ var RpcPeer = class {
 		this.options.send(JSON.stringify(message));
 	}
 };
+/** Tells whether a value is a plain object (not null and not an array). */
 function isObject(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** Returns the message of an Error, or the value as text for anything else that was thrown. */
 function errorMessage(err) {
 	return err instanceof Error ? err.message : String(err);
 }
+/** Builds the error named "AbortError" that a cancelled call fails with, like the one fetch uses. */
 function abortError() {
 	const error = /* @__PURE__ */ new Error("The operation was aborted");
 	error.name = "AbortError";
@@ -2248,6 +2251,7 @@ function abortError() {
 }
 //#endregion
 //#region src/rpc/params.ts
+/** Tells whether a value is a plain object (not null and not an array). */
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -2258,6 +2262,7 @@ function isRecord(value) {
 * Each Node plugin bundles its own copy of this SDK so plugins never share runtime dependencies.
 * Pure text helpers run locally; shared state and wiki reads/writes go over JSON-RPC 2.0 to the host.
 */
+/** Turns text into a lowercase file-name-safe slug of at most 48 characters, or "item" when nothing usable is left. */
 function slugify(value) {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "") || "item";
 }
@@ -2271,9 +2276,14 @@ var PluginConfigurationError = class extends Error {
 		this.name = "PluginConfigurationError";
 	}
 };
+/** Returns the plugin definition unchanged; it exists so plugin code gets type checking on its definition. */
 function definePlugin(definition) {
 	return definition;
 }
+/**
+* Starts the plugin process: it talks JSON-RPC with the host over standard input and output,
+* answers the host's calls with the plugin's commands, and exits when standard input closes.
+*/
 function startPluginWorker(definition) {
 	let boundPluginId = "";
 	let boundProjectPath = "";
@@ -2566,6 +2576,10 @@ function startPluginWorker(definition) {
 	process.stdin.on("data", (chunk) => splitter(chunk));
 	process.stdin.on("end", () => process.exit(0));
 }
+/**
+* Reads the settings most importers share, with safe defaults for missing or invalid values.
+* The source folder is the first non-empty value among the given setting keys.
+*/
 function readCommonConnectorConfig(ctx, folderKeys = [
 	"sourceFolder",
 	"exportFolder",
@@ -2596,6 +2610,10 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 		sourceFolder
 	};
 }
+/**
+* Turns a folder setting (one path, a list of paths, or a list of folder objects) into folder entries.
+* Duplicate paths are merged, ignoring case and slashes, and keep subfolders if any copy asked for them.
+*/
 function normalizeFolderEntries(raw) {
 	const out = [];
 	const seen = /* @__PURE__ */ new Map();
@@ -2626,6 +2644,7 @@ function normalizeFolderEntries(raw) {
 	else if (isRecord(item) && typeof item.path === "string") pushEntry(item.path, item.includeSubdirs === true);
 	return out;
 }
+/** Collects the folders from all the given setting keys into one list without duplicates. */
 function readConfiguredFolders(ctx, folderKeys = [
 	"folders",
 	"reposFolders",
@@ -2654,6 +2673,7 @@ function readConfiguredFolders(ctx, folderKeys = [
 	}
 	return combined;
 }
+/** Like readConfiguredFolders, but throws a configuration error that tells the user to add a folder when none is set. */
 function requireConfiguredFolders(ctx, pluginDisplayName, folderKeys = [
 	"folders",
 	"reposFolders",
@@ -2703,9 +2723,11 @@ async function discoverFoldersMatching(folders, predicate, options) {
 	for (const folder of folders) await walk(folder.path, 0, folder.includeSubdirs);
 	return Array.from(found.values()).sort((a, b) => a.localeCompare(b));
 }
+/** Splits a setting on commas and new lines into trimmed, non-empty items; uses the fallback when the value is not text. */
 function splitCsvList(value, fallback = "") {
 	return (typeof value === "string" ? value : fallback).split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
 }
+/** Counts the accepted, unchanged and held-back deletions in the host's answer to a source submit. */
 function parseSourceSubmitCounts(submitRes) {
 	const receipts = isRecord(submitRes) && Array.isArray(submitRes.receipts) ? submitRes.receipts : [];
 	return {
@@ -2714,6 +2736,10 @@ function parseSourceSubmitCounts(submitRes) {
 		held: isRecord(submitRes) && Array.isArray(submitRes.heldDeletions) ? submitRes.heldDeletions.length : 0
 	};
 }
+/**
+* Sends an importer's source records to the host, saves the next plugin state, and builds the run summary.
+* In a dry run it only reports what would be sent.
+*/
 async function submitConnectorBatch(ctx, options) {
 	const itemCount = options.totalSourceItems ?? options.records.length;
 	const label = options.itemLabel ?? "item";
