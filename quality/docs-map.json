@@ -1,0 +1,47 @@
+{
+  "description": "Which docs describe which code. When code in a rule changes, the same commit or push must change one of its docs, or say in the commit message why no doc change is needed. Checked by scripts/quality/check-docs-sync.mjs.",
+  "rules": [
+    {
+      "id": "plugin-api",
+      "code": ["src/plugin-sdk/", "plugins-python/llm_wiki_plugin_sdk/", "plugins-dotnet/LlmWiki.PluginSdk/", "src/lib/plugins/manifest.ts", "src/worker/plugin-*"],
+      "docs": ["docs/plugins/", ".github/skills/plugin-development/", ".github/instructions/plugins.instructions.md"],
+      "why": "the plugin SDKs, the manifest and the host APIs plugins call"
+    },
+    {
+      "id": "mcp-server",
+      "code": ["mcp-server/src/"],
+      "docs": ["mcp-server/README.md", ".github/instructions/mcp-server.instructions.md"],
+      "why": "the tools the MCP server offers"
+    },
+    {
+      "id": "http-api",
+      "code": ["src-tauri/src/api_server.rs"],
+      "docs": ["docs/architecture.md", "mcp-server/README.md"],
+      "why": "the local HTTP API other programs call"
+    },
+    {
+      "id": "write-gate",
+      "code": ["src-tauri/src/write_gate.rs", "src/lib/change-service.ts"],
+      "docs": ["docs/architecture.md"],
+      "why": "how every write to the wiki is checked and recorded"
+    },
+    {
+      "id": "worker",
+      "code": ["src/ports/", "src/worker/main.ts", "src/worker/rpc-host.ts", "src/worker/ports.ts"],
+      "docs": ["docs/architecture.md", ".github/instructions/worker.instructions.md"],
+      "why": "the boundary between the window and the background worker"
+    },
+    {
+      "id": "checks",
+      "code": ["scripts/quality/", "quality/config.json", "quality/docs-map.json", ".github/workflows/", ".githooks/"],
+      "docs": ["scripts/quality/README.md", "CONTRIBUTING.md", ".github/instructions/quality.instructions.md"],
+      "why": "the check levels, CI and the git hooks"
+    },
+    {
+      "id": "build",
+      "code": ["scripts/deploy-local.ps1", "scripts/build-*", "scripts/fetch-node.mjs", "src-tauri/tauri.conf.json", "src-tauri/tauri.windows.conf.json", "src-tauri/tauri.macos.conf.json", "src-tauri/tauri.linux.conf.json"],
+      "docs": ["CONTRIBUTING.md", "docs/architecture.md", "AGENTS.md"],
+      "why": "how the app is built, packaged and installed"
+    }
+  ]
+}

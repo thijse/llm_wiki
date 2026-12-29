@@ -1,0 +1,4 @@
+#!/bin/sh
+# Code covered by quality/docs-map.json needs a doc change in the same commit, or a line
+# "Docs-checked: <rule> - <why no doc change is needed>" in the message. Opt in once with: npm run hooks:install
+exec node scripts/quality/check-docs-sync.mjs --staged --message-file="$1"

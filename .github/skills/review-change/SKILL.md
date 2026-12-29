@@ -48,7 +48,7 @@ Check only the items that apply to the areas the change touches. For each proble
 
 **Text**
 - New UI text is in all four files in `src/i18n/`.
-- Docs that describe the changed behaviour were updated in the same change: `docs/architecture.md`, `docs/plugins/`, `mcp-server/README.md`, `CONTRIBUTING.md`.
+- Docs that describe the changed behaviour were updated in the same change: `docs/architecture.md`, `docs/plugins/`, `mcp-server/README.md`, `CONTRIBUTING.md`. The `docs-sync` check only proves that a doc changed or a `Docs-checked:` reason was given; read the doc change and the reason and judge whether they are right.
 - Text people read is plain and in full sentences. New files start with a short description of their purpose.
 
 **Privacy**

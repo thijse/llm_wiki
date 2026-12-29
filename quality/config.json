@@ -113,6 +113,7 @@
       { "name": "tests", "lane": "ts", "levels": ["standard", "full", "ci"], "when": ["src/", "scripts/", "tests/", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.app.json", "vite.config.ts"], "command": ["npm", "run", "test:mocks", "--", "--testTimeout=15000"] },
       { "name": "mcp-typecheck", "lane": "ts", "levels": ["standard", "full", "ci"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "run", "typecheck"] },
       { "name": "mcp-tests", "lane": "ts", "levels": ["standard", "full", "ci"], "when": ["mcp-server/"], "command": ["npm", "--prefix", "mcp-server", "test"] },
+      { "name": "docs-sync", "lane": "ts", "levels": ["standard", "full", "ci"], "description": "code covered by quality/docs-map.json comes with a doc change or a Docs-checked line", "command": ["node", "scripts/quality/check-docs-sync.mjs"] },
       { "name": "clippy", "lane": "rust", "levels": ["standard", "full", "ci"], "platforms": ["win32"], "when": ["src-tauri/"], "command": ["npm", "run", "lint:rust"] },
       { "name": "rust-tests", "lane": "rust", "levels": ["standard"], "when": ["src-tauri/"], "command": ["npm", "run", "test:rust"] },
       { "name": "rust-tests-debug", "lane": "rust", "levels": ["ci"], "description": "Rust tests with the debug profile: a cold CI machine compiles it faster than the fast profile", "command": ["cargo", "test", "--lib", "--manifest-path", "src-tauri/Cargo.toml"] },

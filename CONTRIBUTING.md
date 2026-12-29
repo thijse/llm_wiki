@@ -39,6 +39,7 @@ The short version, with links to the details:
 - `mcp-server/` is the MCP server.
 - `examples/plugins/`, `plugins-python/` and `plugins-dotnet/` are the plugins and their SDKs. See [docs/plugins/](docs/plugins/README.md).
 - `scripts/quality/` is the check runner. See [scripts/quality/README.md](scripts/quality/README.md).
+- `scripts/docs/draw-architecture.mjs` draws the method diagram in the READMEs (`assets/llm_wiki_arch*.png`) in all four languages. Change the text in the script, then run `npm run docs:diagram`. It needs Chrome, Edge or Chromium; set `CHROME_PATH` if the script cannot find it.
 
 `.fallowrc.json` says which folders may import from which. The checks fail when a new import breaks these rules. Move the code instead of adding an exception.
 
@@ -55,6 +56,8 @@ The checks run in levels. Each level runs only what is needed for the files you 
 Read the first line of the output (the result) and the `next:` line. Exit code 3 means a tool failed to run, not that the code is clean.
 
 To run these automatically, install the git hooks once with `npm run hooks:install`. Then a commit runs the quick level and a push runs the standard level.
+
+When you change code that has its own docs (listed in `quality/docs-map.json`, for example the plugin SDKs or the MCP server), update those docs in the same commit. If nothing in them needs to change, say why in the commit message with a line like `Docs-checked: plugin-api - only renamed a private helper`. The commit hook and CI check this.
 
 GitHub Actions runs the same steps (the `ci` level in `quality/config.json`) on a clean checkout, on Windows and Linux for every push, and also on macOS for pull requests and every night. The release build stays local, because it takes hours without a build cache.
 

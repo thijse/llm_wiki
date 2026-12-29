@@ -1990,7 +1990,8 @@ mod tests {
     fn tmp_project() -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("llm-wiki-search-test-{id}"));
+        // The process id keeps two test runs at the same time (debug and release) out of each other's folders.
+        let path = std::env::temp_dir().join(format!("llm-wiki-search-test-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(path.join("wiki/concepts")).unwrap();
         path

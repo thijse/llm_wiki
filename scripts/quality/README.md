@@ -126,7 +126,22 @@ Each step has a `lane`. Steps in the same lane run one after another; different 
 
 ### Running the checks automatically
 
-`npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.
+`npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level and the docs check below, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.
+
+### Docs that follow the code (`docs-sync`)
+
+Whether a doc needs an update is a judgement, so no script can decide it. A script can make sure the question is asked and answered every time. `quality/docs-map.json` lists rules: which code (`code`) is described by which docs (`docs`). When a commit changes code of a rule, it must do one of two things:
+
+- change at least one of the rule's docs, or
+- explain in the commit message why no doc change is needed, with a line such as `Docs-checked: plugin-api - only renamed a private helper`. The reason must be at least 15 characters, so "ok" does not count. `Docs-checked: all - <reason>` settles every rule of the commit.
+
+Tests and Markdown files never count as code changes. The check runs in three places:
+
+- The `commit-msg` git hook checks the commit being made, with its message. It fails before the commit exists, so you fix it in the same commit.
+- The standard, full and ci levels run `check-docs-sync.mjs`, which checks the commits not yet pushed and lists rules that uncommitted changes will need (without failing).
+- CI checks all new commits of the push or the pull request, so the rule holds even when someone did not install the hooks.
+
+The written reason stays in the git history, so a reviewer can see what was checked and why. The check cannot tell whether a doc change is correct or complete; the review-change skill and the reviewer judge that. A new area that has docs of its own gets a new rule in `docs-map.json`.
 
 ### CI: the same steps on a clean machine
 
@@ -380,6 +395,7 @@ The second command took about 3 minutes for 60 changes. Do not add it to a check
 | `findings.mjs` | The core logic: matching, outcomes, expiry dates, building and cleaning up baselines. |
 | `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
 | `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
+| `check-docs-sync.mjs`, `docs-sync.mjs` | The docs check: code changes covered by `quality/docs-map.json` need a doc change or a `Docs-checked:` line. |
 | `check-resources.mjs`, `bundled-resources.mjs` | A custom check that every file the Tauri configs bundle with the app is in git or made by the build command, in the `findings-json` format. |
 | `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
 | `change-coupling.mjs`, `coupling.mjs` | The change-coupling report of the deep level: pairs of files that keep changing in the same commits. |

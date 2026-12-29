@@ -7,6 +7,7 @@ This repository has automatic quality checks (see `scripts/quality/README.md`). 
 
 - After each edit: `npm run check` (quick: type check, plus linter, tests and Clippy for the changed files).
 - Before you say a change is done, and before each commit: run the [review-change](../skills/review-change/SKILL.md) skill on the diff, and `npm run quality` (standard: all tests, Rust tests with the fast build profile when Rust code changed).
+- Docs: when `docs-sync` lists a rule (`OPEN` or `to do`), read the docs it names and update what your change made wrong or incomplete. Only if nothing needs to change, add `Docs-checked: <rule> - <concrete reason>` to the commit message, and tell the user. Never write a reason without reading the docs.
 - When the output says `full advised`, tell the user why and offer `npm run quality:full` (release tests and release build; run it in the background). `node scripts/quality/check.mjs --verify-full` tells whether it passed on the current commit.
 - When the output says `deep advised`, tell the user: `npm run quality:deep` writes cleanup reports to `quality/reports/` and changes nothing.
 - When a level says `SKIPPED`, nothing was checked because hardly anything changed since its last pass. Tell the user. Add `--force` only when the user asks for the run anyway.

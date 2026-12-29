@@ -12,6 +12,7 @@
     "dev:worker": "node scripts/build-worker.mjs --watch",
     "build:desktop": "npm --prefix mcp-server ci && npm run mcp:build && npm run build && npm run build:worker && npm run build:plugins && npm run fetch:node",
     "fetch:node": "node scripts/fetch-node.mjs",
+    "docs:diagram": "node scripts/docs/draw-architecture.mjs",
     "preview": "vite preview",
     "test": "npm run test:mocks && npm run test:llm",
     "test:mocks": "vitest run --exclude='**/*.real-llm.test.ts' --exclude='**/mcp-server/**'",
