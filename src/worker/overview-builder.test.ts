@@ -27,9 +27,15 @@ vi.mock("@/commands/host", () => ({
   loadStore: async () => ({ get: async () => ({}) }),
 }))
 
+const recentFor = vi.hoisted(() => ({ calls: [] as Array<{ file: string; reader: string }> }))
 vi.mock("@/commands/change-records", () => ({
   getChangeRecords: async () => [],
-  getRecentChanges: async () => ({ records: [], note: "" }),
+  getRecentChanges: async (_project: string, file: string, reader: string) => {
+    recentFor.calls.push({ file, reader })
+    return file.endsWith("projects/alpha.md")
+      ? { records: [{ time: "2026-12-01T10:00:00Z", author: "user", action: "update", reason: "Fixed the status", activity: undefined }], note: "x" }
+      : { records: [], note: "" }
+  },
 }))
 
 vi.mock("@/commands/fs", () => {
@@ -263,6 +269,68 @@ describe("overview builder plugin", () => {
     const calls = mockStreamChat.mock.calls.length
     await run()
     expect(mockStreamChat.mock.calls.length).toBe(calls)
+  })
+
+  it("previews without writing pages, the index or its state", async () => {
+    const res = await runner.run({ pluginId: "overview-builder", projectPath: projectDir, command: "preview" })
+    expect(res.state).toBe("done")
+    expect(res.stats?.refreshed).toBe(1)
+    expect(writes.filter((w) => w.path.includes("/wiki/"))).toHaveLength(0)
+    await expect(fs.access(path.join(projectDir, ".llm-wiki/index-entries.json"))).rejects.toThrow()
+    const after = await run()
+    expect(after.stats?.refreshed).toBe(1)
+  })
+
+  it("gives plugins other authors' recent changes with each page they read, and why the run started", async () => {
+    const dir = path.join(tempRoot, "reader-plugin")
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, "plugin.json"), JSON.stringify({
+      manifestVersion: 1, id: "reader", name: "Reader", version: "0.1.0", protocolVersion: 1, kinds: ["tool"],
+      runtime: { kind: "node", entry: "worker.mjs" }, capabilities: ["wiki.read"],
+      commands: [{ id: "run", title: "Run" }],
+    }), "utf8")
+    // A plugin without the SDK: answers initialize and run.start, reads one page, reports what it got.
+    await fs.writeFile(path.join(dir, "worker.mjs"), `
+import readline from "node:readline"
+const rl = readline.createInterface({ input: process.stdin })
+let next = 100
+const pending = new Map()
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n")
+const request = (method, params) => new Promise((resolve) => { const id = next++; pending.set(id, resolve); send({ id, method, params }) })
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line)
+  if (msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)(msg.result); pending.delete(msg.id); return }
+  if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, ready: true } })
+  if (msg.method === "run.start") {
+    send({ id: msg.id, result: { accepted: true } })
+    const page = await request("wiki.read", { path: "wiki/projects/alpha.md" })
+    const r = page.recentChanges[0]
+    await request("run.finish", { summary: [msg.params.trigger, r.author, r.reason].join("|"), stats: { seen: page.recentChanges.length } })
+  }
+  if (msg.method === "shutdown") process.exit(0)
+})
+`, "utf8")
+    await registry.installFromFolder(dir)
+    recentFor.calls = []
+    const res = await runner.run({ pluginId: "reader", projectPath: projectDir, trigger: "manual" })
+    expect(res.summary).toBe("manual|user|Fixed the status")
+    expect(res.stats?.seen).toBe(1)
+    expect(recentFor.calls).toEqual([{ file: `${projectDir}/wiki/projects/alpha.md`, reader: "plugin:reader" }])
+  })
+
+  it("refuses index.register to a plugin that did not ask for it", async () => {
+    const copy = path.join(tempRoot, "no-index-plugin")
+    await fs.cp(OVERVIEW_BUILDER_DIR, copy, { recursive: true, filter: (p) => !p.includes(`${path.sep}src`) })
+    const manifestPath = path.join(copy, "plugin.json")
+    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as { id: string; capabilities: string[] }
+    manifest.id = "overview-builder-no-index"
+    manifest.capabilities = manifest.capabilities.filter((c) => c !== "index.register")
+    await fs.writeFile(manifestPath, JSON.stringify(manifest), "utf8")
+    await registry.installFromFolder(copy)
+    const res = await runner.run({ pluginId: "overview-builder-no-index", projectPath: projectDir }).catch((err: unknown) => err)
+    const text = res instanceof Error ? res.message : JSON.stringify(res)
+    expect(text).toMatch(/index\.register/)
+    expect(await readPage("wiki/index.md")).not.toContain("overviews/projects")
   })
 
   it("only proposes changes in propose mode, and does not propose the same page twice", async () => {

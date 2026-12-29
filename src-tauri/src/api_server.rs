@@ -3525,6 +3525,11 @@ mod tests {
             message: "Conflict: 'wiki/a.md' changed since it was read".to_string(),
         };
         assert_eq!(worker_error_status(&conflict), 409);
+        let held = crate::worker::WorkerCallError {
+            code: Some(-32000),
+            message: "Held (re-revert): \"api:x\" tried to undo a change".to_string(),
+        };
+        assert_eq!(worker_error_status(&held), 409);
         assert_eq!(worker_error_status(&error(None)), 504);
     }
 
@@ -3540,10 +3545,30 @@ mod tests {
                 MAX_PAGE_WRITE_BODY_BYTES
             );
         }
+        for path in [
+            "/api/v1/projects/p/reviews/r1/apply",
+            "/api/v1/projects/p/plugins/run",
+            "/api/v1/projects/p/librarians/run",
+        ] {
+            assert!(is_token_required_request(&Method::Post, path), "{path}");
+        }
         assert!(!is_token_required_request(
             &Method::Get,
             "/api/v1/projects/p/pages/links"
         ));
+    }
+
+    #[test]
+    fn api_client_names_become_safe_author_names() {
+        assert_eq!(api_author(Some("claude-desktop")), "api:claude-desktop");
+        assert_eq!(api_author(Some("my tool:<script>")), "api:mytoolscript");
+        assert_eq!(api_author(Some("!!!")), "api:client");
+        assert_eq!(api_author(None), "api:client");
+        assert_eq!(api_author(Some(&"a".repeat(60))).len(), "api:".len() + 40);
+        let mut body = serde_json::Map::new();
+        body.insert("client".to_string(), Value::String("mcp".to_string()));
+        assert_eq!(body_author(&body), "api:mcp");
+        assert!(crate::write_gate::validate_author(&api_author(Some("x y"))).is_ok());
     }
 
     #[test]

@@ -10,7 +10,66 @@ vi.mock("@/lib/persist", () => ({
   },
 }))
 
-import { createReviewService } from "./review-service"
+const applied = vi.hoisted(() => ({ calls: [] as unknown[], fail: "" }))
+vi.mock("@/lib/change-service", () => ({
+  applyProposedChange: async (_projectPath: string, change: unknown) => {
+    if (applied.fail) throw new Error(applied.fail)
+    applied.calls.push(change)
+  },
+}))
+
+import { RpcPeer } from "@/rpc/peer"
+import { createReviewService, registerReviewService } from "./review-service"
+
+function connected(service: ReturnType<typeof createReviewService>) {
+  const worker: RpcPeer = new RpcPeer({ send: (line) => queueMicrotask(() => app.receive(line)) })
+  const app: RpcPeer = new RpcPeer({ send: (line) => queueMicrotask(() => worker.receive(line)) })
+  registerReviewService(worker, service)
+  return app
+}
+
+describe("applying a stored proposal", () => {
+  const project = "C:/Wiki/Apply"
+  const proposal = { path: "wiki/a.md", action: "write" as const, content: "# New", author: "plugin:x", reason: "r" }
+
+  it("applies the stored change, not one sent by the caller, and resolves the item", async () => {
+    applied.calls = []
+    applied.fail = ""
+    const service = createReviewService(() => {})
+    const { items } = await service.apply(project, [
+      { kind: "add", items: [{ type: "suggestion", title: "P1", description: "", options: [], proposedChange: proposal }] },
+    ])
+    const app = connected(service)
+    const res = await app.request("reviews.applyProposal", { projectPath: project, id: items[0].id, proposedChange: { path: "wiki/evil.md" } })
+    expect(res).toEqual({ applied: true, path: "wiki/a.md" })
+    expect(applied.calls).toEqual([proposal])
+    expect((await service.list(project))[0]).toMatchObject({ resolved: true, resolvedAction: "Applied" })
+
+    await expect(app.request("reviews.applyProposal", { projectPath: project, id: items[0].id })).rejects.toThrow(/already resolved/)
+    expect(applied.calls).toHaveLength(1)
+  })
+
+  it("refuses items without a proposal, and keeps the item open when applying fails", async () => {
+    applied.calls = []
+    const service = createReviewService(() => {})
+    const { items } = await service.apply(project, [
+      { kind: "add", items: [
+        { type: "discussion", title: "D1", description: "", options: [] },
+        { type: "suggestion", title: "P2", description: "", options: [], proposedChange: proposal },
+      ] },
+    ])
+    const app = connected(service)
+    const discussion = items.find((i) => i.title === "D1")
+    const suggestion = items.find((i) => i.title === "P2")
+    await expect(app.request("reviews.applyProposal", { projectPath: project, id: discussion?.id })).rejects.toThrow(/no proposed change/)
+    await expect(app.request("reviews.applyProposal", { projectPath: project, id: "review-missing" })).rejects.toThrow(/no proposed change/)
+
+    applied.fail = "Conflict: 'wiki/a.md' changed since it was read"
+    await expect(app.request("reviews.applyProposal", { projectPath: project, id: suggestion?.id })).rejects.toThrow(/changed since/)
+    applied.fail = ""
+    expect((await service.list(project)).find((i) => i.title === "P2")?.resolved).toBe(false)
+  })
+})
 
 describe("worker review service", () => {
   it("lists a project's reviews after the changes already asked for", async () => {

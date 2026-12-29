@@ -3288,6 +3288,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_agent_page_writes_send_their_reason_and_are_refused_on_a_stale_version() {
+        let root = std::env::temp_dir().join(format!("llm-wiki-agent-write-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".llm-wiki")).unwrap();
+        fs::create_dir_all(root.join("wiki")).unwrap();
+        fs::write(root.join("wiki/a.md"), "# One\n").unwrap();
+        let registry = BuiltinToolRegistry;
+        let context = ToolContext {
+            project_path: root.to_str().unwrap(),
+            embedding_config: None,
+            web_search_config: None,
+            anytxt_config: None,
+        };
+        let stale = registry
+            .execute(
+                "wiki.write_page",
+                json!({ "path": "wiki/a.md", "content": "# Two\n", "allowOverwrite": true,
+                        "reason": "Fix", "baseVersion": crate::write_gate::version_of("# Other\n") }),
+                context.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(stale.contains("changed since it was read"), "{stale}");
+
+        registry
+            .execute(
+                "wiki.write_page",
+                json!({ "path": "wiki/a.md", "content": "# Two\n", "allowOverwrite": true,
+                        "reason": "The user asked to rename the page",
+                        "base_version": crate::write_gate::version_of("# One\n") }),
+                context,
+            )
+            .await
+            .unwrap();
+        let records = crate::write_gate::change_records(&root, "wiki/a.md");
+        let last = records.last().unwrap();
+        assert_eq!(last.author, "agent:chat");
+        assert_eq!(last.activity.as_deref(), Some("chat"));
+        assert_eq!(
+            last.reason.as_deref(),
+            Some("The user asked to rename the page")
+        );
+        let _removed = fs::remove_dir_all(root).is_ok();
+    }
+
+    #[tokio::test]
     async fn registry_executes_project_scoped_shell_command() {
         let root = std::env::temp_dir().join(format!("llm-wiki-shell-tool-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();

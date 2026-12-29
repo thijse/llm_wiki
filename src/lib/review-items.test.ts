@@ -19,6 +19,18 @@ describe("applyReviewOp", () => {
     expect(again.items[0]).toMatchObject({ resolved: true, resolvedAction: "Done", createdAt: 5, affectedPages: ["a.md", "b.md"] })
   })
 
+  it("replaces the proposed change of an open item, but keeps the one a resolved item was decided on", () => {
+    const proposal = (content: string) => ({ path: "wiki/a.md", action: "write" as const, content, author: "plugin:x", reason: "r" })
+    const first = applyReviewOp([], { kind: "add", items: [newItem("P", { proposedChange: proposal("v1") })] }).items
+    const newer = applyReviewOp(first, { kind: "add", items: [newItem("P", { proposedChange: proposal("v2") })] }).items
+    expect(newer[0].proposedChange?.content).toBe("v2")
+    const withoutProposal = applyReviewOp(newer, { kind: "add", items: [newItem("P")] }).items
+    expect(withoutProposal[0].proposedChange?.content).toBe("v2")
+    const resolved = applyReviewOp(newer, { kind: "resolve", ids: [newer[0].id], action: "Applied" }).items
+    const late = applyReviewOp(resolved, { kind: "add", items: [newItem("P", { proposedChange: proposal("v3") })] }).items
+    expect(late[0].proposedChange?.content).toBe("v2")
+  })
+
   it("resolves, reports unknown ids, and keeps the old action when none is given", () => {
     const items = [stored("A", { resolved: true, resolvedAction: "Earlier" }), stored("B")]
     const result = applyReviewOp(items, { kind: "resolve", ids: [items[0].id, items[1].id, "review-unknown"] })

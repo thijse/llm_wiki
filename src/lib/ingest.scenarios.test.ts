@@ -25,8 +25,22 @@ vi.mock("@/commands/fs", () => realFs)
 let pendingResponses: string[] = []
 let streamCallCount = 0
 let afterStreamToken: ((callIndex: number, token: string) => void) | null = null
+const sentMessages: Array<Array<{ role: string; content: string }>> = []
+const recentChangeCalls = vi.hoisted(() => [] as Array<{ file: string; reader: string }>)
+vi.mock("@/commands/change-records", () => ({
+  getRecentChanges: async (_project: string, file: string, reader: string) => {
+    recentChangeCalls.push({ file, reader })
+    return {
+      records: [],
+      note: "Recent changes to this page by other authors (newest first).\n- 2026-12-01, user, update: Corrected the year",
+    }
+  },
+  moveChangeRecords: async () => undefined,
+  getChangeRecords: async () => [],
+}))
 vi.mock("./llm-client", () => ({
-  streamChat: vi.fn(async (_cfg, _msgs, cb) => {
+  streamChat: vi.fn(async (_cfg, msgs, cb) => {
+    sentMessages.push(msgs)
     streamCallCount += 1
     const callIndex = streamCallCount
     const resp = pendingResponses.shift() ?? ""
@@ -59,6 +73,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   pendingResponses = []
+  sentMessages.length = 0
+  recentChangeCalls.length = 0
   streamCallCount = 0
   afterStreamToken = null
   useReviewStore.setState({ items: [] })
@@ -269,6 +285,23 @@ describe("ingest scenarios (fixture-driven)", () => {
     expect(cachedWritten).toEqual(firstWritten)
     const activities = useActivityStore.getState().items
     expect(activities.some((item) => item.detail.includes("Skipped (unchanged)"))).toBe(true)
+  })
+
+  it("tells the merge model about other authors' recent changes before it merges an existing page", async () => {
+    const scenario = ingestScenarios[0]
+    ctx = await setup(scenario)
+    await writeFileRaw(
+      `${ctx.tmp.path}/wiki/concepts/rope.md`,
+      "---\ntitle: Rotary Position Embedding\nsources: [other.md]\n---\n\n# Rotary Position Embedding\n\nIntroduced in 2021 by the user's correction, with a long explanation that differs from the new text.\n",
+    )
+    pendingResponses.push("---\ntitle: Rotary Position Embedding\nsources: [other.md, rope-paper.md]\n---\n\n# Rotary Position Embedding\n\nIntroduced in 2021 by the user's correction, with a long explanation that differs from the new text. RoPE rotates pairs of dimensions in [[attention]] queries and keys.\n")
+    await autoIngest(ctx.tmp.path, path.join(ctx.tmp.path, scenario.source.path), useWikiStore.getState().llmConfig)
+
+    expect(recentChangeCalls).toContainEqual({ file: `${ctx.tmp.path}/wiki/concepts/rope.md`.replace(/\\/g, "/"), reader: "ingest" })
+    const merge = sentMessages.find((msgs) => msgs.some((m) => m.content.includes("## Why the page looks the way it does")))
+    expect(merge, "no merge prompt carried the recent changes").toBeTruthy()
+    expect(merge?.find((m) => m.role === "user")?.content).toContain("Corrected the year")
+    expect(merge?.find((m) => m.role === "system")?.content).toContain("Why the page looks the way it does")
   })
 
   it("serializes concurrent ingestion of the same source and reuses its cache", async () => {

@@ -344,6 +344,50 @@ describe("Phase 6 shared platform services", () => {
     expect(await fs.readFile(page, "utf8")).toBe("# 4\n")
   })
 
+  it("refuses broken proposals and pages outside wiki/, and deletes a page when the proposal says so", async () => {
+    const base = { action: "write" as const, author: "plugin:x", reason: "r" }
+    await expect(applyProposedChange(projectDir, { ...base, path: "wiki/a.md" })).rejects.toThrow(/no content/)
+    await expect(applyProposedChange(projectDir, { ...base, path: "../outside.md", content: "x" })).rejects.toThrow(/under wiki/)
+    await expect(applyProposedChange(projectDir, { ...base, path: ".llm-wiki/project.json", content: "x" })).rejects.toThrow(/under wiki/)
+
+    const page = path.join(projectDir, "wiki/gone.md")
+    await fs.mkdir(path.dirname(page), { recursive: true })
+    await fs.writeFile(page, "# Gone\n", "utf8")
+    await applyProposedChange(projectDir, { ...base, action: "delete", path: "wiki/gone.md" })
+    await expect(fs.access(page)).rejects.toThrow()
+  })
+
+  it("lets a maintenance author rewrite its own section, offers discussions only to settle, and protects pages", async () => {
+    const rel = "wiki/index.md"
+    const full = path.join(projectDir, rel)
+    await fs.mkdir(path.dirname(full), { recursive: true })
+    await fs.writeFile(full, "# Index\n\n<!-- index-entries:top:start -->\nold\n<!-- index-entries:top:end -->\n", "utf8")
+    const own = await submitChangeset({
+      projectPath: projectDir,
+      author: "maintenance:index-entries",
+      changes: [{ path: rel, content: "# Index\n\n<!-- index-entries:top:start -->\nnew\n<!-- index-entries:top:end -->\n", reason: "r" }],
+    })
+    expect(own[0]?.outcome).toBe("written")
+
+    await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:x",
+      changes: [{ path: rel, mode: "discussion", reason: "Is this list still useful?" }],
+    })
+    const discussion = addedReviews.find((r) => r.title === `Discussion on ${rel}`)
+    expect(discussion?.options).toEqual([{ label: "Mark as settled", action: "dismiss" }])
+
+    const pinned = path.join(projectDir, "wiki/pinned.md")
+    await fs.writeFile(pinned, "---\nprotected_from: [plugin:*]\n---\n# Pinned\n", "utf8")
+    const blocked = await submitChangeset({
+      projectPath: projectDir,
+      author: "plugin:x",
+      changes: [{ path: "wiki/pinned.md", content: "# Changed\n", reason: "r" }],
+    })
+    expect(blocked[0]).toMatchObject({ outcome: "discussion", note: "Page is protected from automated edits" })
+    expect(await fs.readFile(pinned, "utf8")).toContain("# Pinned")
+  })
+
   it("submits source batches with receipts, skips unchanged items, enforces stable paths, and holds back bulk deletes", async () => {
     const records = Array.from({ length: 6 }, (_, i) => ({
       id: `msg-${i + 1}`,

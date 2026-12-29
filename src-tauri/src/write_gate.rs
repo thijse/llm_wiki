@@ -1377,6 +1377,134 @@ Also known as: J. Jansen
     }
 
     #[test]
+    fn tells_ai_authors_only_about_recent_non_delete_changes_and_at_most_ten() {
+        let dir = project();
+        let now = chrono::Utc::now();
+        let record = |author: &str, action: &str, days_ago: i64, n: usize| ChangeRecord {
+            time: (now - chrono::TimeDelta::days(days_ago) + chrono::TimeDelta::seconds(n as i64))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            path: "wiki/a.md".to_string(),
+            author: author.to_string(),
+            action: action.to_string(),
+            reason: Some(format!("r{n}")),
+            evidence: Vec::new(),
+            run: None,
+            activity: None,
+            version: None,
+        };
+        append_record(dir.path(), &record("user", "update", 40, 0)).unwrap();
+        for n in 1..=12 {
+            append_record(dir.path(), &record("user", "update", 1, n)).unwrap();
+        }
+        append_record(dir.path(), &record("plugin:x", "delete", 0, 13)).unwrap();
+        append_record(dir.path(), &record("ingest", "update", 0, 14)).unwrap();
+
+        let seen = recent_changes_by_others(dir.path(), "wiki/a.md", "ingest");
+        assert_eq!(seen.len(), 10);
+        assert!(seen
+            .iter()
+            .all(|r| r.author == "user" && r.action != "delete"));
+        assert_eq!(seen[0].reason.as_deref(), Some("r12"));
+        assert!(!seen.iter().any(|r| r.reason.as_deref() == Some("r0")));
+    }
+
+    #[test]
+    fn names_the_activity_of_each_author() {
+        assert_eq!(activity_for("ingest", None).as_deref(), Some("ingest"));
+        assert_eq!(
+            activity_for("librarian:list-builder", None).as_deref(),
+            Some("list-builder")
+        );
+        assert_eq!(
+            activity_for("maintenance:index-entries", None).as_deref(),
+            Some("index-entries")
+        );
+        assert_eq!(activity_for("agent:chat", None).as_deref(), Some("chat"));
+        assert_eq!(
+            activity_for("plugin:tags", None).as_deref(),
+            Some("plugin:tags")
+        );
+        assert_eq!(activity_for("api:mcp", None).as_deref(), Some("api:mcp"));
+        assert_eq!(activity_for("user", None), None);
+        assert_eq!(
+            activity_for("user", Some("  lint  ")).as_deref(),
+            Some("lint")
+        );
+        assert_eq!(activity_for("user", Some("   ")), None);
+        assert_eq!(
+            activity_for("user", Some(&"x".repeat(100))).map(|a| a.len()),
+            Some(80)
+        );
+    }
+
+    #[test]
+    fn lets_a_maintenance_author_rewrite_its_own_section_and_keeps_it_on_rename() {
+        let dir = project();
+        let page = dir.path().join("wiki/index.md");
+        let block = |body: &str| {
+            format!("# Index\n\n<!-- index-entries:top:start -->\n{body}\n<!-- index-entries:top:end -->\n")
+        };
+        for body in ["- [[a]]", "- [[b]]"] {
+            write(request(
+                page.clone(),
+                &block(body),
+                BaseVersion::Any,
+                "maintenance:index-entries",
+                Some("Entries"),
+            ))
+            .unwrap();
+        }
+        assert!(fs::read_to_string(&page).unwrap().contains("- [[b]]"));
+        assert!(load_section_hashes(dir.path(), "wiki/index.md").contains_key("index-entries:top"));
+
+        fs::rename(&page, dir.path().join("wiki/home.md")).unwrap();
+        move_records(
+            dir.path(),
+            "wiki/index.md",
+            "wiki/home.md",
+            "rename",
+            "user",
+            None,
+        )
+        .unwrap();
+        assert!(load_section_hashes(dir.path(), "wiki/index.md").is_empty());
+        assert!(load_section_hashes(dir.path(), "wiki/home.md").contains_key("index-entries:top"));
+    }
+
+    #[test]
+    fn a_merge_keeps_both_histories_in_time_order() {
+        let dir = project();
+        let at = |s: &str, path: &str, reason: &str| ChangeRecord {
+            time: s.to_string(),
+            path: path.to_string(),
+            author: "user".to_string(),
+            action: "update".to_string(),
+            reason: Some(reason.to_string()),
+            evidence: Vec::new(),
+            run: None,
+            activity: None,
+            version: None,
+        };
+        append_record(dir.path(), &at("2026-01-01T00:00:00Z", "wiki/a.md", "a1")).unwrap();
+        append_record(dir.path(), &at("2026-01-03T00:00:00Z", "wiki/a.md", "a2")).unwrap();
+        append_record(dir.path(), &at("2026-01-02T00:00:00Z", "wiki/b.md", "b1")).unwrap();
+        move_records(
+            dir.path(),
+            "wiki/a.md",
+            "wiki/b.md",
+            "merge",
+            "maintenance:dedup-merge",
+            Some("Merged".into()),
+        )
+        .unwrap();
+        let reasons: Vec<_> = change_records(dir.path(), "wiki/b.md")
+            .into_iter()
+            .map(|r| r.reason.unwrap_or_default())
+            .collect();
+        assert_eq!(reasons, vec!["a1", "b1", "a2", "Merged"]);
+    }
+
+    #[test]
     fn version_matches_the_typescript_text_version() {
         // `textVersion` in src/commands/write-context.ts pins the same value.
         assert_eq!(version_of("# A\n"), "aa1237b773c38dbddef583c4868aaea7");

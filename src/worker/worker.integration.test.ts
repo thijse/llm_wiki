@@ -31,6 +31,7 @@ let buildDir = ""
 let clipChecks = 0
 /** The author the worker sent with each write (see the write gate). */
 const writeAuthors: Array<string | undefined> = []
+const writeWho: Array<{ path: string; author?: string; activity?: string; run?: string }> = []
 
 beforeAll(async () => {
   buildDir = await fs.mkdtemp(path.join(os.tmpdir(), "llmwiki-worker-build-"))
@@ -55,9 +56,14 @@ async function fakeCommand(
     case "preprocess_file":
       if (!(await realFs.fileExists(p))) throw new Error(`File does not exist: '${p}'`)
       return realFs.readFile(p)
-    case "write_file":
-      writeAuthors.push((args.who as { author?: string } | undefined)?.author)
+    case "write_file": {
+      const who = args.who as { author?: string; activity?: string; run?: string } | undefined
+      writeAuthors.push(who?.author)
+      writeWho.push({ path: p, author: who?.author, activity: who?.activity, run: who?.run })
       return realFs.writeFile(p, String(args.contents))
+    }
+    case "get_recent_changes":
+      return { records: [], note: "" }
     case "write_file_atomic":
       writeAuthors.push((args.who as { author?: string } | undefined)?.author)
       return realFs.writeFileAtomic(p, String(args.contents))
@@ -166,6 +172,16 @@ describe("background worker (built bundle, child process)", () => {
         await realFs.writeFile(`${project.path}/${rel}`, content)
       }
       await realFs.writeFile(`${project.path}/${scenario.source.path}`, scenario.source.content)
+      // Entries registered earlier (by a plugin that is gone, and by another owner) are refreshed after ingest.
+      await realFs.writeFile(`${project.path}/wiki/overviews/models.md`, "# Models\n")
+      await realFs.writeFile(`${project.path}/wiki/overviews/old.md`, "# Old\n")
+      await realFs.writeFile(
+        `${project.path}/.llm-wiki/index-entries.json`,
+        JSON.stringify({
+          "maintenance:test": [{ path: "wiki/overviews/models.md", title: "Models", priority: 80 }],
+          "plugin:uninstalled": [{ path: "wiki/overviews/old.md", title: "Old", priority: 80 }],
+        }),
+      )
 
       const store = {
         projectRegistry: { "project-1": { id: "project-1", path: project.path, name: "E2E", lastOpened: 0 } },
@@ -209,8 +225,16 @@ describe("background worker (built bundle, child process)", () => {
         await expect(realFs.fileExists(`${project.path}/${written}`), `${written} was not written`).resolves.toBe(true)
       }
       expect(model.requests.length).toBeGreaterThanOrEqual(2)
-      // Import writes are named "ingest" for the write gate.
+      // Import writes are named "ingest" for the write gate, with the Activity and the id of the ingest run.
       expect(writeAuthors).toContain("ingest")
+      const ingestWrites = writeWho.filter((w) => w.author === "ingest")
+      expect(ingestWrites.every((w) => w.activity === "ingest" && typeof w.run === "string" && w.run.length > 0)).toBe(true)
+      await vi.waitFor(async () => {
+        const index = await realFs.readFile(`${project.path}/wiki/index.md`)
+        expect(index).toContain("[[overviews/models]] — Models")
+        expect(index).not.toContain("overviews/old")
+      }, { timeout: 5_000 })
+      expect(writeWho.some((w) => w.author === "maintenance:index-entries" && w.path.endsWith("wiki/index.md"))).toBe(true)
       expect(events.some((e) => e.topic === "activity.upsert" && (e.payload as { item: { status: string } }).item.status === "done")).toBe(true)
       expect(events.some((e) => e.topic === "files.changed")).toBe(true)
       const queueEvent = await waitFor(events, (e) => e.topic === "ingest.queue", 5_000, describeState)

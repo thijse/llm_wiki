@@ -116,6 +116,10 @@ struct AgentLoopAction {
     #[serde(default)]
     allow_overwrite: Option<bool>,
     #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    base_version: Option<String>,
+    #[serde(default)]
     include_content: Option<bool>,
     #[serde(default)]
     top_k: Option<usize>,
@@ -2205,6 +2209,8 @@ impl AgentRuntime {
                     "path": path,
                     "content": content,
                     "allowOverwrite": action.allow_overwrite.unwrap_or(false),
+                    "reason": action.reason,
+                    "baseVersion": action.base_version,
                 }))
             }
             "workspace.write_file" | "workspace.append_file" => {
@@ -4960,6 +4966,29 @@ mod tests {
     }
 
     #[test]
+    fn agent_loop_page_writes_pass_on_the_reason_and_the_version_read() {
+        let project = tempdir_for_agent_runtime_test();
+        let runtime = AgentRuntime::new(
+            "project-1",
+            project.to_string_lossy(),
+            None,
+            None,
+            None,
+            None,
+        );
+        let action = parse_agent_loop_action(
+            r##"{"action":"tool","tool":"wiki.write_page","path":"wiki/a.md","content":"# A","allowOverwrite":true,"reason":"User asked to fix the date","baseVersion":"abc123"}"##,
+        );
+        let input = runtime
+            .agent_loop_tool_input(&AgentChatRequest::default(), "wiki.write_page", &action)
+            .unwrap();
+        assert_eq!(input["reason"], "User asked to fix the date");
+        assert_eq!(input["baseVersion"], "abc123");
+        assert_eq!(input["allowOverwrite"], true);
+        let _removed = std::fs::remove_dir_all(project).is_ok();
+    }
+
+    #[test]
     fn workspace_write_tool_input_allows_empty_initializer_content() {
         let project = tempdir_for_agent_runtime_test();
         let runtime = AgentRuntime::new(
@@ -4988,7 +5017,7 @@ mod tests {
 
         assert_eq!(input["path"], "ppt/index.html");
         assert_eq!(input["content"], "");
-        let _ = std::fs::remove_dir_all(project);
+        let _removed = std::fs::remove_dir_all(project).is_ok();
     }
 
     #[test]

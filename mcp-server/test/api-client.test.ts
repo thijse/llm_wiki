@@ -146,6 +146,51 @@ test("writePage posts exact content and requires verified persistence", async ()
   })
 })
 
+test("writePage sends the reason, the version read and the client name", async () => {
+  let body: Record<string, unknown> = {}
+  const client = new LlmWikiApiClient({
+    fetchImpl: async (_input, init) => {
+      body = JSON.parse(String(init?.body))
+      return new Response(JSON.stringify({ ok: true, result: { path: "wiki/a.md", bytes: 1, verified: true } }), { status: 200 })
+    },
+  })
+  await client.writePage("wiki/a.md", "x", "current", true, { reason: "Fix date", baseVersion: "v1", client: "claude" })
+  assert.deepEqual(body, { path: "wiki/a.md", content: "x", allowOverwrite: true, reason: "Fix date", baseVersion: "v1", client: "claude" })
+  await client.writePage("wiki/a.md", "x")
+  assert.deepEqual(body, { path: "wiki/a.md", content: "x", allowOverwrite: false })
+})
+
+test("fileContent returns the page version and the note about recent changes", async () => {
+  const client = new LlmWikiApiClient({
+    fetchImpl: async (input) => {
+      assert.equal(String(input), "http://127.0.0.1:19828/api/v1/projects/p/files/content?path=wiki%2Fa.md")
+      return new Response(JSON.stringify({ ok: true, path: "wiki/a.md", content: "# A", version: "v9", recentChanges: "Recent changes..." }), { status: 200 })
+    },
+  })
+  assert.deepEqual(await client.fileContent("p", "wiki/a.md"), {
+    path: "wiki/a.md",
+    content: "# A",
+    version: "v9",
+    recentChanges: "Recent changes...",
+  })
+  const empty = new LlmWikiApiClient({
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, content: "", recentChanges: "" }), { status: 200 }),
+  })
+  assert.equal((await empty.fileContent("p", "wiki/b.md")).recentChanges, undefined)
+})
+
+test("applyProposal posts to the review's apply route", async () => {
+  const calls: Array<{ url: string; method?: string }> = []
+  const client = new LlmWikiApiClient({
+    fetchImpl: async (input, init) => {
+      calls.push({ url: String(input), method: init?.method })
+      return new Response(JSON.stringify({ ok: true, applied: true }), { status: 200 })
+    },
+  })
+  await client.applyProposal("p", "review/1")
+  assert.deepEqual(calls, [{ url: "http://127.0.0.1:19828/api/v1/projects/p/reviews/review%2F1/apply", method: "POST" }])
+})
+
 test("writePage rejects an unverified success response", async () => {
   const client = new LlmWikiApiClient({
     fetchImpl: async () => new Response(JSON.stringify({

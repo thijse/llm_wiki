@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 const invoke = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock("./host", () => ({ invoke }))
 
+import { getRecentChanges, moveChangeRecords } from "./change-records"
 import { deleteFile, writeFile } from "./fs"
 import {
   basedOn,
@@ -71,5 +72,25 @@ describe("write context", () => {
       })
     await Promise.all([work("ingest", 20), work("maintenance:dedup-merge", 5)])
     expect(seen.sort()).toEqual(["ingest=ingest", "maintenance:dedup-merge=maintenance:dedup-merge"])
+  })
+})
+
+describe("change record commands", () => {
+  it("ask the core for a reader's view of recent changes", async () => {
+    await getRecentChanges("C:/Wiki/P", "C:/Wiki/P/wiki/a.md", "ingest")
+    expect(invoke).toHaveBeenLastCalledWith("get_recent_changes", { projectPath: "C:/Wiki/P", filePath: "C:/Wiki/P/wiki/a.md", reader: "ingest" })
+  })
+
+  it("move records as the current author, sending only the author and the reason", async () => {
+    await moveChangeRecords("C:/Wiki/P", "wiki/a.md", "wiki/b.md", "merge")
+    expect(invoke).toHaveBeenLastCalledWith("move_change_records", {
+      projectPath: "C:/Wiki/P", fromPath: "wiki/a.md", toPath: "wiki/b.md", action: "merge", who: undefined,
+    })
+    const who = { author: "maintenance:dedup-merge", reason: "Merged duplicates", baseVersion: "v1", run: "run-1" }
+    await withWriteAuthor(who, () => moveChangeRecords("C:/Wiki/P", "wiki/a.md", "wiki/b.md", "merge"))
+    expect(invoke).toHaveBeenLastCalledWith("move_change_records", {
+      projectPath: "C:/Wiki/P", fromPath: "wiki/a.md", toPath: "wiki/b.md", action: "merge",
+      who: { author: "maintenance:dedup-merge", reason: "Merged duplicates" },
+    })
   })
 })

@@ -84,7 +84,9 @@ export function registerPluginService(
   const refreshEntries = async (projectPath: string): Promise<void> => {
     const reg = await getRegistry()
     const installed = new Set(reg.list().map((p) => `plugin:${p.manifest.id}`))
-    await refreshIndexEntries(projectPath, { isOwnerActive: (owner) => installed.has(owner) })
+    await refreshIndexEntries(projectPath, {
+      isOwnerActive: (owner) => !owner.startsWith("plugin:") || installed.has(owner),
+    })
   }
 
   const notifyChanged = async (list: InstalledPluginSummary[]) => {

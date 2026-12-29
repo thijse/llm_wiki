@@ -95,6 +95,23 @@ fn worker_author(args: &Value) -> Result<fs::WriteAuthor, String> {
     Ok(who)
 }
 
+/// Like [`worker_author`] for moving change records; the caller's reason is kept.
+fn worker_record_mover(
+    who: Option<crate::write_gate::RecordMover>,
+) -> Option<crate::write_gate::RecordMover> {
+    let unnamed = who
+        .as_ref()
+        .and_then(|w| w.author.as_deref())
+        .is_none_or(|author| author == "user");
+    if !unnamed {
+        return who;
+    }
+    Some(crate::write_gate::RecordMover {
+        author: Some("maintenance:worker".to_string()),
+        reason: who.and_then(|w| w.reason),
+    })
+}
+
 /// Runs a blocking command (one that reads or hashes many files) off the async threads.
 async fn blocking<T, F>(f: F) -> Result<T, String>
 where
@@ -193,29 +210,16 @@ pub async fn host_invoke<R: Runtime>(
             )
             .await,
         ),
-        "move_change_records" => {
-            let mut who: Option<crate::write_gate::RecordMover> = arg(a, "who")?;
-            if who
-                .as_ref()
-                .and_then(|w| w.author.as_deref())
-                .is_none_or(|author| author == "user")
-            {
-                who = Some(crate::write_gate::RecordMover {
-                    author: Some("maintenance:worker".to_string()),
-                    reason: who.and_then(|w| w.reason),
-                });
-            }
-            to_json(
-                crate::write_gate::move_change_records(
-                    arg(a, "projectPath")?,
-                    arg(a, "fromPath")?,
-                    arg(a, "toPath")?,
-                    arg(a, "action")?,
-                    who,
-                )
-                .await,
+        "move_change_records" => to_json(
+            crate::write_gate::move_change_records(
+                arg(a, "projectPath")?,
+                arg(a, "fromPath")?,
+                arg(a, "toPath")?,
+                arg(a, "action")?,
+                worker_record_mover(arg(a, "who")?),
             )
-        }
+            .await,
+        ),
         "embedding_fetch" => to_json(
             search::embedding_fetch(arg(a, "text")?, arg(a, "cfg")?, arg(a, "maxRetries")?).await,
         ),
@@ -438,5 +442,35 @@ mod tests {
         assert_eq!(arg::<Option<usize>>(&args, "maxDepth").unwrap(), None);
         let err = arg::<String>(&json!({ "path": 3 }), "path").unwrap_err();
         assert!(err.contains("\"path\""), "{err}");
+    }
+
+    #[test]
+    fn the_worker_never_writes_or_moves_records_as_the_user() {
+        for args in [
+            json!({}),
+            json!({ "who": { "author": "user", "reason": "x" } }),
+        ] {
+            let who = worker_author(&args).unwrap();
+            assert_eq!(who.author.as_deref(), Some("maintenance:worker"));
+        }
+        let named =
+            worker_author(&json!({ "who": { "author": "ingest", "reason": "r" } })).unwrap();
+        assert_eq!(named.author.as_deref(), Some("ingest"));
+
+        let moved = worker_record_mover(None).unwrap();
+        assert_eq!(moved.author.as_deref(), Some("maintenance:worker"));
+        let as_user = worker_record_mover(Some(crate::write_gate::RecordMover {
+            author: Some("user".to_string()),
+            reason: Some("Merged".to_string()),
+        }))
+        .unwrap();
+        assert_eq!(as_user.author.as_deref(), Some("maintenance:worker"));
+        assert_eq!(as_user.reason.as_deref(), Some("Merged"));
+        let dedup = worker_record_mover(Some(crate::write_gate::RecordMover {
+            author: Some("maintenance:dedup-merge".to_string()),
+            reason: None,
+        }))
+        .unwrap();
+        assert_eq!(dedup.author.as_deref(), Some("maintenance:dedup-merge"));
     }
 }
