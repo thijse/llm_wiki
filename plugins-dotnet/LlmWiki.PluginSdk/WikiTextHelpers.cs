@@ -121,4 +121,24 @@ public static partial class WikiTextHelpers
         }
         return string.IsNullOrEmpty(suffix) ? $"{prefix}\n\n{block}\n" : $"{prefix}\n\n{block}\n\n{suffix}";
     }
+
+    [GeneratedRegex(@"<!--\s*([^>]+?)\s*-->")]
+    private static partial Regex HtmlCommentRegex();
+
+    [GeneratedRegex(@"^(?:llm-wiki:(?:embedded-images|no-agents|recent-start|recent-end)|[^:\s]+:[^:\s]+:(?:start|end))$", RegexOptions.IgnoreCase)]
+    private static partial Regex OwnedMarkerInnerRegex();
+
+    /// <summary>
+    /// Removes owned-section and lock marker comments copied from external sources,
+    /// matching stripOwnedSectionMarkers in src/lib/owned-sections.ts.
+    /// </summary>
+    public static string StripOwnedSectionMarkers(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return string.Empty;
+        return HtmlCommentRegex().Replace(content, match =>
+        {
+            var inner = match.Groups[1].Value.Trim();
+            return OwnedMarkerInnerRegex().IsMatch(inner) ? string.Empty : match.Value;
+        });
+    }
 }

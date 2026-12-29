@@ -13,6 +13,7 @@
   },
   "capabilities": [
     "sources.submit",
+    "models.generate",
     "state.read",
     "state.write"
   ],
@@ -41,11 +42,13 @@
     }
   ],
   "configuration": {
-    "presets": ["connector-common"],
+    "presets": ["connector-common", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "exportFolder": "",
       "minTurns": 1,
+      "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal"
     }
   }

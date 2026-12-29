@@ -2,7 +2,7 @@
 import { workerCall } from "@/commands/worker"
 import { saveScheduledImportConfig } from "@/lib/project-store"
 import type { ScanResult } from "@/lib/scheduled-import"
-import { useWikiStore, type ScheduledImportConfig } from "@/stores/wiki-store"
+import { useWikiStore, type ScheduledImportConfig, type SourceFileFilters } from "@/stores/wiki-store"
 import type { WikiProject } from "@/types/wiki"
 
 /** A scan copies files and may remove sources; that can take a while on a large folder. */
@@ -21,11 +21,16 @@ export async function stopScheduledImport(): Promise<void> {
 export async function scanAndImport(
   project: WikiProject,
   importPath: string,
-  options: { confirmRemovals?: boolean } = {},
+  options: { confirmRemovals?: boolean; filters?: SourceFileFilters } = {},
 ): Promise<ScanResult> {
   return workerCall<ScanResult>(
     "scheduledImport.scan",
-    { project: projectRef(project), importPath, confirmRemovals: options.confirmRemovals === true },
+    {
+      project: projectRef(project),
+      importPath,
+      confirmRemovals: options.confirmRemovals === true,
+      ...(options.filters ? { filters: options.filters } : {}),
+    },
     SCAN_TIMEOUT_MS,
   )
 }

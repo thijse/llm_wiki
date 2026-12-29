@@ -21,7 +21,13 @@ const queues = new Map<string, Promise<unknown>>()
 function serialized<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
   const key = projectPath.toLowerCase()
   const next = (queues.get(key) ?? Promise.resolve()).then(fn, fn)
-  queues.set(key, next.catch(() => undefined))
+  queues.set(
+    key,
+    next.catch(() => {
+      /* the caller gets this error from `next`; the queue only has to keep going */
+      return undefined
+    }),
+  )
   return next
 }
 
@@ -30,7 +36,10 @@ function storePath(projectPath: string): string {
 }
 
 export async function readIndexEntryStore(projectPath: string): Promise<IndexEntryStore> {
-  const raw = await readFile(storePath(projectPath)).catch(() => null)
+  const raw = await readFile(storePath(projectPath)).catch(() => {
+    /* no store file yet: no plugin has registered entries */
+    return null
+  })
   if (!raw) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -99,7 +108,10 @@ async function writeEntries(pp: string, current: IndexEntryStore, run?: string):
     const full = `${pp}/${file}`
     // A second try covers ingest writing the page between our read and our write.
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const text = await readFile(full).catch(() => null)
+      const text = await readFile(full).catch(() => {
+        /* the page does not exist yet; ingest creates it later */
+        return null
+      })
       if (text === null) break
       const next = apply(text)
       if (next === text) break

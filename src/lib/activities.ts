@@ -9,6 +9,7 @@ import type { WorkerStatus } from "@/commands/worker"
 export type { ActivityCategoryTag }
 
 export type ActivityId =
+  | "source-folder"
   | "ingest"
   | "scheduled-import"
   | "lint"
@@ -16,9 +17,11 @@ export type ActivityId =
   | "list-builder"
   | "source-list-linker"
   | "people-name-resolver"
+  | "hub-review"
 
 /** In the order the page shows them. */
 export const ACTIVITY_IDS: ActivityId[] = [
+  "source-folder",
   "ingest",
   "scheduled-import",
   "lint",
@@ -26,6 +29,7 @@ export const ACTIVITY_IDS: ActivityId[] = [
   "list-builder",
   "source-list-linker",
   "people-name-resolver",
+  "hub-review",
 ]
 
 export const ACTIVITY_CATEGORY_TAGS: readonly ActivityCategoryTag[] = [
@@ -36,6 +40,7 @@ export const ACTIVITY_CATEGORY_TAGS: readonly ActivityCategoryTag[] = [
 ]
 
 export const BUILTIN_ACTIVITY_TAGS: Record<ActivityId, ActivityCategoryTag[]> = {
+  "source-folder": ["connector", "maintenance"],
   ingest: ["content-generation"],
   "scheduled-import": ["connector"],
   lint: ["maintenance"],
@@ -43,6 +48,7 @@ export const BUILTIN_ACTIVITY_TAGS: Record<ActivityId, ActivityCategoryTag[]> = 
   "list-builder": ["content-generation", "librarian"],
   "source-list-linker": ["librarian"],
   "people-name-resolver": ["librarian"],
+  "hub-review": ["librarian", "maintenance"],
 }
 
 export function matchesActivityTagFilter(

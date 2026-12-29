@@ -43,7 +43,7 @@ export interface PluginPromptSpec {
   id: string
   title: string
   file: string
-  role: "light" | "heavy" | "vision"
+  role: "light" | "medium" | "heavy" | "vision"
   description?: string
 }
 
@@ -522,8 +522,8 @@ function parsePrompts(raw: unknown): PluginPromptSpec[] {
     const title = requireString(item, "title", `prompts[${idx}]`)
     const file = assertSafePackageRelPath(requireString(item, "file", `prompts[${idx}]`), `prompts[${idx}].file`)
     const roleRaw = item.role
-    const role: "light" | "heavy" | "vision" =
-      roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
+    const role: "light" | "medium" | "heavy" | "vision" =
+      roleRaw === "medium" || roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
     return {
       id,
       title,

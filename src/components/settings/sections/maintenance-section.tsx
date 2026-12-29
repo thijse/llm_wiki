@@ -19,11 +19,11 @@ import {
   clearFileHistory,
   getFileHistorySettings,
   getFileHistoryStats,
-  openProject,
   setFileHistorySettings,
   type FileHistorySettings,
   type FileHistoryStats,
 } from "@/commands/fs"
+import { openProject } from "@/lib/project-open"
 import { addToRecentProjects } from "@/lib/project-store"
 import { BackgroundWorkerCard } from "./background-worker-card"
 

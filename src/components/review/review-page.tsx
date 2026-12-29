@@ -8,12 +8,14 @@ import { useWikiStore, type WikiState } from "@/stores/wiki-store"
 import { DuplicatesView } from "./duplicates-view"
 import { PeopleReviewView } from "./people-review-view"
 import { ReviewView } from "./review-view"
+import { TriageReviewView } from "./triage-review-view"
 
-export type ReviewTab = "review" | "people" | "lint" | "duplicates"
+export type ReviewTab = "review" | "people" | "triage" | "lint" | "duplicates"
 
-/** The views "people-review", "lint" and "duplicates" are tabs of the Review page. */
+/** The views "people-review", "triage-review", "lint" and "duplicates" are tabs of the Review page. */
 export function reviewTabFor(view: WikiState["activeView"]): ReviewTab {
   if (view === "people-review") return "people"
+  if (view === "triage-review") return "triage"
   return view === "lint" || view === "duplicates" ? view : "review"
 }
 
@@ -52,6 +54,9 @@ export function ReviewPage() {
         <button type="button" className={tabClass(tab === "people")} onClick={() => setActiveView("people-review")}>
           {t("review.tabs.people", { count: peopleCount })}
         </button>
+        <button type="button" className={tabClass(tab === "triage")} onClick={() => setActiveView("triage-review")}>
+          {t("review.tabs.triage")}
+        </button>
         <button type="button" className={tabClass(tab === "lint")} onClick={() => setActiveView("lint")}>
           {t("review.tabs.lint", { count: lintCount })}
         </button>
@@ -66,6 +71,8 @@ export function ReviewPage() {
           <DuplicatesView />
         ) : tab === "people" ? (
           <PeopleReviewView />
+        ) : tab === "triage" ? (
+          <TriageReviewView />
         ) : (
           <ReviewView />
         )}

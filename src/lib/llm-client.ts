@@ -206,6 +206,22 @@ function shouldRetryWithoutTemperature(
   )
 }
 
+function stripMarkupForWafRetry(
+  messages: import("./llm-providers").ChatMessage[],
+): { changed: boolean; messages: import("./llm-providers").ChatMessage[] } {
+  let changed = false
+  const cleaned = messages.map((m) => {
+    if (typeof m.content !== "string") return m
+    const next = m.content
+      .replace(/<[^>]+>/g, " ")
+      .replace(/```[a-zA-Z0-9_-]*\n?/g, "")
+      .replace(/[ \t]{2,}/g, " ")
+    if (next !== m.content) changed = true
+    return next === m.content ? m : { ...m, content: next }
+  })
+  return { changed, messages: cleaned }
+}
+
 export async function streamChat(
   config: LlmConfig,
   messages: import("./llm-providers").ChatMessage[],
@@ -219,7 +235,7 @@ export async function streamChat(
    * Previously we spread them onto the body here, which broke Gemini
    * with "Unknown name 'temperature': Cannot find field." HTTP 400.
    */
-  requestOverrides?: RequestOverrides,
+  requestOverrides?: RequestOverrides & { __wafRetried?: boolean },
 ): Promise<void> {
   const { onToken, onDone, onError } = callbacks
 
@@ -328,6 +344,15 @@ export async function streamChat(
     if (shouldRetryWithoutTemperature(config, response.status, errorDetail, requestOverrides)) {
       const { temperature: _temperature, ...retryOverrides } = requestOverrides ?? {}
       return streamChat(config, messages, callbacks, signal, retryOverrides)
+    }
+    if (response.status === 403 && !requestOverrides?.__wafRetried) {
+      const stripped = stripMarkupForWafRetry(messages)
+      if (stripped.changed) {
+        return streamChat(config, stripped.messages, callbacks, signal, {
+          ...requestOverrides,
+          __wafRetried: true,
+        })
+      }
     }
     if (
       response.status === 404 &&

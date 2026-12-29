@@ -24,6 +24,21 @@
       "help": "Helps name one-on-one chats 'Chat with <Colleague>' instead of 'Chat with <Your Name>'. If you leave this empty (the default), live Microsoft Teams mode detects your name automatically from your signed-in account; for offline export files, type your name as it appears in the chat export.",
       "default": ""
     },
+    "processSharedFiles": {
+      "type": "boolean",
+      "title": "Read shared files",
+      "description": "Turn files shared in chats into text, so their content reaches the wiki.",
+      "help": "When on (the default), each file shared in a new chat message is read and added below that message: Word, Excel, PowerPoint and PDF files as text, and pictures as a short description. Pay slips and similar HR files are always skipped. The app first looks for a copy in the folder below, then asks Teams for the file. Turn this off to keep only the file names.",
+      "default": true
+    },
+    "sharedFilesFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "Synced files folder (optional)",
+      "description": "A folder on this computer where shared files are synced, for example your OneDrive folder.",
+      "help": "Company file servers often refuse direct downloads. If your shared files are synced to this computer, choose that folder here and the app reads the local copy instead. Leave it empty (the default) to only ask Teams for the file.",
+      "default": ""
+    },
     "digestMaxMessages": {
       "type": "integer",
       "title": "Digest threshold (messages per week)",

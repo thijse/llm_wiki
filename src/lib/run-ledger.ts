@@ -56,7 +56,7 @@ export function createRunLedger(io: RunLedgerIo) {
       projectPath,
       timer: setTimeout(() => {
         saveTimers.delete(key)
-        saveNow(projectPath).catch(() => undefined)
+        saveNow(projectPath).catch(() => { /* saveNow logs its own errors and never rejects */ })
       }, SAVE_MS),
     })
   }
@@ -110,10 +110,10 @@ export function createRunLedger(io: RunLedgerIo) {
       runs = result.runs
       const run = result.changed
       if (!run) return null
-      if (op.kind === "start") ensureLoaded(run.projectPath).catch(() => undefined)
+      if (op.kind === "start") ensureLoaded(run.projectPath).catch(() => { /* ensureLoaded logs its own errors */ })
       if (op.kind === "start" || op.kind === "finish") {
         notifyNow(run.id)
-        saveNow(run.projectPath).catch(() => undefined)
+        saveNow(run.projectPath).catch(() => { /* saveNow logs its own errors and never rejects */ })
       } else {
         notifySoon(run.id)
         saveSoon(run.projectPath)

@@ -5,6 +5,8 @@ import {
   normalizeDisplayName,
   parseTeamsChatsArray,
   parseTeamsPeopleArray,
+  processSharedFiles,
+  type SharedFileSources,
   type TeamsChatMessage,
   type TeamsConversation,
   type TeamsPersonProfile,
@@ -24,6 +26,8 @@ function isAllowedReadOnlyTool(name: string): boolean {
 }
 
 export interface TeamsMcpOptions {
+  /** When set, shared files of fresh messages are turned into text before the session closes. */
+  sharedFiles?: Omit<SharedFileSources, "download">
   /** Optional path to a custom Node MCP server script (used by automated tests). */
   mcpServerScript?: string
   /** Earliest timestamp ISO string to include. */
@@ -281,6 +285,7 @@ export async function readTeamsChatsViaMcp(
     for (const raw of rawChats) {
       if (options.signal?.aborted) break
       if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id.trim()) continue
+      if (raw.id.startsWith("48:")) continue
       if (!msgTool) continue
 
       const msgRes = await client
@@ -299,13 +304,126 @@ export async function readTeamsChatsViaMcp(
       chats.push(...hydrated)
     }
 
-    return {
-      chats: filterChatsSince(chats, options.sinceIso),
-      detectedSelfName,
+    // Calendar meeting chats (when the MCP server exposes teams_get_meetings).
+    if (client.hasTool("teams_get_meetings") && msgTool && !options.signal?.aborted) {
+      const meetRes = await client
+        .callReadOnlyTool("teams_get_meetings", { since: options.sinceIso })
+        .catch(() => null)
+      const parsedMeets = tryParseJsonFromToolResult(meetRes)
+      const meetArr = Array.isArray(parsedMeets)
+        ? parsedMeets
+        : isRecord(parsedMeets) && Array.isArray(parsedMeets.meetings)
+          ? parsedMeets.meetings
+          : isRecord(parsedMeets) && Array.isArray(parsedMeets.value)
+            ? parsedMeets.value
+            : []
+      const seenChatIds = new Set(chats.map((c) => c.id))
+      for (const m of meetArr) {
+        if (options.signal?.aborted) break
+        if (!isRecord(m)) continue
+        const chatId = typeof m.chatId === "string" ? m.chatId : typeof m.id === "string" ? m.id : ""
+        if (!chatId || chatId.startsWith("48:") || seenChatIds.has(chatId)) continue
+        seenChatIds.add(chatId)
+        const msgRes = await client
+          .callReadOnlyTool(msgTool, { chatId, id: chatId, limit: 100 })
+          .catch(() => null)
+        const parsedMsgs = tryParseJsonFromToolResult(msgRes)
+        const msgArr = Array.isArray(parsedMsgs)
+          ? parsedMsgs
+          : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.messages)
+            ? parsedMsgs.messages
+            : []
+        const topic = typeof m.subject === "string" ? m.subject : typeof m.topic === "string" ? m.topic : "Meeting Chat"
+        chats.push(...parseTeamsChatsArray([{ id: chatId, chatType: "meeting", topic, messages: msgArr }]))
+      }
     }
+
+    // Teams channels (when teams_list_teams + teams_list_channels + teams_get_channel_messages exist).
+    if (
+      client.hasTool("teams_list_teams") &&
+      client.hasTool("teams_list_channels") &&
+      client.hasTool("teams_get_channel_messages") &&
+      !options.signal?.aborted
+    ) {
+      const teamsRes = await client.callReadOnlyTool("teams_list_teams", {}).catch(() => null)
+      const parsedTeams = tryParseJsonFromToolResult(teamsRes)
+      const teamArr = Array.isArray(parsedTeams)
+        ? parsedTeams
+        : isRecord(parsedTeams) && Array.isArray(parsedTeams.teams)
+          ? parsedTeams.teams
+          : isRecord(parsedTeams) && Array.isArray(parsedTeams.value)
+            ? parsedTeams.value
+            : []
+      for (const team of teamArr) {
+        if (options.signal?.aborted) break
+        if (!isRecord(team) || typeof team.id !== "string") continue
+        const teamName = typeof team.displayName === "string" ? team.displayName : team.id
+        const chRes = await client
+          .callReadOnlyTool("teams_list_channels", { teamId: team.id })
+          .catch(() => null)
+        const parsedCh = tryParseJsonFromToolResult(chRes)
+        const chArr = Array.isArray(parsedCh)
+          ? parsedCh
+          : isRecord(parsedCh) && Array.isArray(parsedCh.channels)
+            ? parsedCh.channels
+            : []
+        for (const ch of chArr) {
+          if (options.signal?.aborted) break
+          if (!isRecord(ch) || typeof ch.id !== "string") continue
+          const chName = typeof ch.displayName === "string" ? ch.displayName : ch.id
+          const msgRes = await client
+            .callReadOnlyTool("teams_get_channel_messages", { teamId: team.id, channelId: ch.id, limit: 80 })
+            .catch(() => null)
+          const parsedMsgs = tryParseJsonFromToolResult(msgRes)
+          const msgArr = Array.isArray(parsedMsgs)
+            ? parsedMsgs
+            : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.messages)
+              ? parsedMsgs.messages
+              : []
+          chats.push(
+            ...parseTeamsChatsArray([
+              {
+                id: `channel:${team.id}:${ch.id}`,
+                chatType: "channel",
+                topic: `${teamName} / ${chName}`,
+                messages: msgArr,
+              },
+            ]),
+          )
+        }
+      }
+    }
+
+    let recent = filterChatsSince(chats, overlapSinceIso(options.sinceIso))
+    if (options.sharedFiles && !options.signal?.aborted) {
+      const fileTool = ["teams_get_file", "teams_get_shared_file", "teams_read_file"].find((t) => client.hasTool(t))
+      recent = await processSharedFiles(recent, {
+        ...options.sharedFiles,
+        download: fileTool
+          ? async (att) => {
+              const res = await client.callReadOnlyTool(fileTool, { url: att.contentUrl, name: att.name }).catch(() => null)
+              const image = isRecord(res) ? extractImageContent(res.content) : null
+              if (image) return { base64: image.base64 }
+              const parsed = tryParseJsonFromToolResult(res)
+              if (isRecord(parsed) && typeof parsed.base64 === "string") {
+                return { base64: parsed.base64, mimeType: typeof parsed.mimeType === "string" ? parsed.mimeType : undefined }
+              }
+              return null
+            }
+          : undefined,
+      })
+    }
+    return { chats: recent, detectedSelfName }
   } finally {
     await client.close()
   }
+}
+
+function overlapSinceIso(sinceIso?: string): string | undefined {
+  if (!sinceIso) return undefined
+  const ms = Date.parse(sinceIso)
+  if (!Number.isFinite(ms)) return sinceIso
+  return new Date(ms - 86_400_000).toISOString()
 }
 
 function filterChatsSince(chats: TeamsConversation[], sinceIso?: string): TeamsConversation[] {

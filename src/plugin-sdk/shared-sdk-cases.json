@@ -33,5 +33,29 @@
       "expectedItemsCount": 2,
       "expectedHeader": "// Top explanation"
     }
+  ],
+  "upsertHeaderOwnedSection": [
+    {
+      "existing": null,
+      "pluginId": "outlook-people",
+      "sectionName": "profile",
+      "body": "**Role:** Architect",
+      "header": "---\ntitle: Sara Lind\n---\n\n# Sara Lind",
+      "expected": "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n\n<!-- outlook-people:profile:start -->\n**Role:** Architect\n<!-- outlook-people:profile:end -->\n"
+    },
+    {
+      "existing": "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n\n<!-- outlook-people:profile:start -->\nOld card\n<!-- outlook-people:profile:end -->\n\nLeads architecture reviews.\n",
+      "pluginId": "outlook-people",
+      "sectionName": "profile",
+      "body": "**Role:** Chief Architect",
+      "header": "",
+      "expected": "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n\n<!-- outlook-people:profile:start -->\n**Role:** Chief Architect\n<!-- outlook-people:profile:end -->\n\nLeads architecture reviews.\n"
+    }
+  ],
+  "stripOwnedSectionMarkers": [
+    {
+      "input": "Hello <!-- teams-people:directory:start -->world<!-- teams-people:directory:end --> <!-- llm-wiki:no-agents --> <!-- keep me -->",
+      "expected": "Hello world  <!-- keep me -->"
+    }
   ]
 }

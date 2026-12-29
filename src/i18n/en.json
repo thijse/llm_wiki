@@ -496,8 +496,20 @@
     "issues": "{{count}} issue",
     "issues_plural": "{{count}} issues"
   },
+  "triageReview": {
+    "title": "Triage Inbox",
+    "description": "Uncertain items held out of raw/sources/ after Stage 1 and Stage 2 review. Your decision locks the verdict and teaches future runs.",
+    "empty": "No items are waiting for triage.",
+    "suggestedSummary": "Suggested summary",
+    "actions": {
+      "workHigh": "Work (Full source)",
+      "workLow": "Work (Digest only)",
+      "personal": "Personal (Exclude)",
+      "skip": "Leave out"
+    }
+  },
   "review": {
-    "tabs": { "items": "To review ({{count}})", "people": "People ({{count}})", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
+    "tabs": { "items": "To review ({{count}})", "people": "People ({{count}})", "triage": "Triage", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
     "title": "Review",
     "clearResolved": "Clear resolved",
     "refresh": "Refresh",
@@ -611,7 +623,14 @@
         "title": "Activity",
         "description": "Configure each importer, librarian, and maintenance task, and choose when it runs.",
         "builtInGroup": "Built-in activities",
-        "pluginsGroup": "Connectors and librarians",
+        "pluginsGroup": "Plugin activities",
+        "builtInBadge": "Built-in",
+        "pluginBadge": "Plugin",
+        "groupBy": "Group by",
+        "sortBy": "Sort by",
+        "origin": "Built-in or plugin",
+        "activityType": "Activity type",
+        "activityName": "Name",
         "managePlugins": "Install or reload plugins",
         "triggersHeading": "When to run automatically",
         "triggersHint": "Combine any triggers below. Last-run times and cumulative counters stay saved across app restarts.",
@@ -732,6 +751,12 @@
         "dedupFileEditorTitle": "Not-duplicates list file",
         "dedupFileEditorDesc": "Edit page slug pairs that should stay separate during duplicate scans.",
         "dedupFileEditorHover": "Project file (.llm-wiki/dedup-not-duplicates.json) listing groups of wiki page slugs that you marked as separate topics rather than duplicates. Default is [] (no pairs excluded).",
+        "excludeFileEditorTitle": "Excluded sources list",
+        "excludeFileEditorDesc": "Skip matching senders, titles, or paths before importing and prune them if already imported.",
+        "excludeFileEditorHover": "Plain text list (.llm-wiki/exclude.txt) with one pattern per line. Lines starting with # are comments. Default is empty (nothing excluded).",
+        "dataPolicyEditorTitle": "Restricted data model policy",
+        "dataPolicyEditorDesc": "Control which AI providers are allowed to process sources marked data_class: restricted.",
+        "dataPolicyEditorHover": "Project policy file (.llm-wiki/data-policy.json). By default only local Ollama is allowed for restricted data. Add provider names (for example \"azure\" or \"custom\") to allowedRestrictedProviders if your corporate gateway is approved for restricted data.",
         "peopleRulesTab": "Rules file (people-rules.json)",
         "browseFolder": "Browse",
         "addFolder": "Add folder",
@@ -768,18 +793,29 @@
         "title": "LLM Models",
         "description": "Configure built-in providers or add multiple custom endpoints. Activating one automatically deactivates the others, while every provider keeps its own credentials and model settings.",
         "taskRouting": {
-          "chat": "Chat model",
-          "ingest": "Ingest model",
+          "chat": "Chat role",
+          "ingest": "Ingest role",
           "activeDefault": "Use active model",
-          "hint": "Choose separate models for interactive chat and document ingest. The active model remains the fallback."
+          "hint": "Choose a role for interactive chat and document ingest. Each role uses the provider, model, and thinking level set below.",
+          "rolesTitle": "Model roles",
+          "rolesHint": "Set the provider, model, and thinking level for each role. Plugins such as Semantic Linker select one of these roles. A thinking level set here wins over the provider's own setting for Chat and Ingest; auto keeps the provider's setting.",
+          "roleDefault": "Use active model",
+          "roleModelPlaceholder": "Provider default model",
+          "roleThinking": "Thinking",
+          "roles": {
+            "light": "Light (fast triage and summaries)",
+            "medium": "Medium (second-look review)",
+            "heavy": "Heavy (deep analysis and hub review)",
+            "vision": "Vision (images and screenshots)"
+          }
         },
       "projectOverride": {
-          "enabled": "Use a project-specific model",
+          "enabled": "Use project-specific roles",
           "provider": "Project provider",
           "selectProvider": "Select a provider",
           "model": "Project model",
           "modelPlaceholder": "Use the provider's configured model",
-          "hint": "When enabled, this project uses the selected provider and model for both Chat and Ingest. Credentials remain in the global provider settings."
+          "hint": "When enabled, choose separate shared roles for this project's Chat and Ingest work. Provider credentials remain in the global model-role settings."
         },
         "customProfiles": {
           "add": "Add custom provider",
@@ -865,7 +901,7 @@
 
           "hint": "Controls reasoning for chat. Document ingest uses the separate setting below.",
           "ingestTitle": "Reasoning during ingest",
-          "ingestHint": "Off is usually right: ingest asks for structured output and thinking costs time without helping. Raise it only if the model refuses to run with reasoning disabled."
+          "ingestHint": "Off is usually right: ingest asks for structured output and thinking costs time without helping. Raise it only if the model refuses to run with reasoning disabled. If the Ingest role has its own thinking level (not auto), that one is used instead."
         },
         "contextSizeM": "{{value}}M characters",
         "contextSizeK": "{{value}}K characters",
@@ -1036,14 +1072,14 @@
         "acceptInvalidCertsHelp": "Use only with a trusted corporate proxy. This disables certificate verification for outbound requests and can expose encrypted traffic to interception."
       },
       "sourceWatch": {
-        "title": "Source Folder Auto Watch",
-        "description": "Monitor raw/sources for external changes and choose which files are allowed into automatic ingest.",
-        "enable": "Monitor project source folder",
-        "enableDescription": "Refreshes the Sources view and indexes allowed new or modified files under raw/sources.",
+        "title": "Sources folder",
+        "description": "Keeps the wiki up to date when files in its own sources folder (raw/sources) are added, changed, moved or removed outside the app, for example in File Explorer or by a sync tool. Files that the app's importers and connectors add are queued by them directly.",
+        "enable": "Watch this project's sources folder",
+        "enableDescription": "Notices new, changed, moved and removed files under raw/sources right away. For removed files it also removes the wiki pages that were made from them.",
         "allProjects": "Monitor all recent projects",
         "allProjectsDescription": "Keep watching source folders for every recent project that has monitoring enabled. Background changes are queued for that project and run when it is opened.",
-        "autoIngest": "Auto-ingest allowed source files",
-        "autoIngestDescription": "When disabled, external changes still refresh the file tree but do not create ingest tasks.",
+        "autoIngest": "Queue new and changed files for processing",
+        "autoIngestDescription": "When off, changes still refresh the Sources list, but nothing is queued. Removed files are still cleaned up.",
         "persistExtractedMarkdown": "Keep parsed Markdown",
         "persistExtractedMarkdownDescription": "Save extracted document text under raw/parsed using the same folder structure as raw/sources.",
         "parsingConcurrency": "Concurrent document parsers",
@@ -1054,7 +1090,7 @@
         "fileTypes": "Allowed file types",
         "fileTypesDescription": "Document types are enabled by default. Media, binaries, source code, and config-like formats stay off unless selected.",
         "exclusions": "Exclusions and limits",
-        "maxSize": "Maximum auto-ingest file size (MB)",
+        "maxSize": "Maximum file size (MB)",
         "excludeDirs": "Excluded folders",
         "excludeDirsPlaceholder": ".git, node_modules, drafts, subdir/drafts",
         "excludeDirsHint": "Folder names match any path segment. Paths such as subdir/drafts match that nested folder.",
@@ -1063,6 +1099,7 @@
         "excludeExtensionsHint": "Use extensions without dots. These override the allowed file type checkboxes.",
         "excludeGlobs": "Excluded filename patterns",
         "excludeGlobsHint": "Use comma-separated patterns such as *.draft.*, ~$*, .~lock.*#.",
+        "filtersScope": "These filters decide which files in the sources folder are queued on their own. Importing files or a folder yourself on the Sources page also uses the exclusions and the size limit. The Watched folder has its own filters.",
         "groups": {
           "documents": "Documents",
           "presentations": "Presentations",
@@ -1074,14 +1111,36 @@
           "code": "Source code"
         }
       },
+      "sourceProcessing": {
+        "title": "Processing sources",
+        "description": "Settings for every queued source, whatever added it: the Sources folder, the Watched folder, a connector, or an import you started yourself.",
+        "ai": {
+          "title": "AI model and instructions",
+          "description": "An AI model reads each source in two steps: first it notes the main people, ideas and findings, then it writes or updates wiki pages. It follows the rules in schema.md and the goal in purpose.md, both shown below. Images get a short description from the Vision role, and new pages are added to search with the embedding model.",
+          "role": "Model role",
+          "roleFromGlobal": "set in Settings, LLM Models",
+          "roleFromProject": "set for this project",
+          "model": "Model",
+          "noModel": "provider default",
+          "thinking": "Thinking level",
+          "openModels": "Change model or thinking level",
+          "schemaTitle": "Wiki schema",
+          "schemaDescription": "The rules for page types, folders and page headers. The AI must follow them when it writes pages.",
+          "schemaHover": "schema.md in the project folder. The table under \"Page Types\" also decides which folder each page type goes to. Changes apply to the next sources that are processed.",
+          "purposeTitle": "Wiki purpose",
+          "purposeDescription": "What this wiki is for and what matters in it. The AI uses it to decide what to write down.",
+          "purposeHover": "purpose.md in the project folder. Changes apply to the next sources that are processed."
+        }
+      },
       "scheduledImport": {
-        "title": "Scheduled Import",
-        "description": "Automatically monitor a directory and import new or modified files at regular intervals.",
-        "enable": "Enable scheduled import",
+        "title": "Watched folder",
+        "description": "Copies new and changed files from a folder outside the wiki into the wiki's sources, on a timer.",
+        "enable": "Check this folder on a timer",
         "directory": "Monitor Directory",
-        "directoryHelp": "Choose an external folder outside the current LLM Wiki project. Project folders such as raw, raw/sources, wiki, and .llm-wiki are skipped because source folder monitoring already handles them.",
-        "managedPathWarning": "This path is inside the current LLM Wiki project and is already managed by source folder monitoring. Pick an external folder to avoid duplicate scans.",
-        "privacyNotice": "Files from the selected directory may be copied into this project and sent to your configured LLM during ingest. Removed files are not automatically deleted from the project.",
+        "directoryHelp": "Choose a folder outside this wiki. Folders inside the wiki, such as raw/sources, are skipped: the Sources folder activity already watches them.",
+        "managedPathWarning": "This folder is inside this wiki, and the Sources folder activity already watches it. Choose a folder outside the wiki, so files are not scanned twice.",
+        "privacyNotice": "Files from this folder are copied into the wiki and sent to your AI model when they are processed. When files disappear from the folder, the app removes a few of their sources on its own and asks before it removes more.",
+        "filtersScope": "These filters decide which files are copied in from the Watched folder. They start as a copy of the Sources folder's filters, and changing them here does not change those.",
         "browse": "Browse",
         "selectDirectory": "Select Directory to Monitor",
         "interval": "Scan Interval (minutes)",
@@ -1399,6 +1458,8 @@
     "paused": "paused",
     "timerOn": "Checks every {{minutes}} minutes.",
     "timerOff": "The timer is off; only Run now checks the folder.",
+    "watchOn": "Watching for changes.",
+    "watchOff": "Watching is off; only Check now looks for changes.",
     "needsFolder": "Choose a folder in Settings, Activity, Watched folder first.",
     "needsModel": "Set up an AI model in Settings first.",
     "preview": "Preview",
@@ -1415,7 +1476,7 @@
     "otherProjects": "Working in other projects",
     "workerDown": {
       "title": "The background program is not running",
-      "explanation": "Processing sources, the watched folder and saving reviews wait until it runs again. Nothing is lost; the app keeps trying to start it.",
+      "explanation": "Processing sources, the sources folder, the watched folder and saving reviews wait until it runs again. Nothing is lost; the app keeps trying to start it.",
       "nextTry": "Next try at {{time}}.",
       "restart": "Start it now"
     },
@@ -1441,9 +1502,13 @@
       "failed": "Failed"
     },
     "activities": {
+      "source-folder": {
+        "name": "Sources folder",
+        "description": "Watches the wiki's own sources folder for files added, changed, moved or removed outside the app. Queues new and changed files, and cleans up after removed ones."
+      },
       "ingest": {
         "name": "Processing sources",
-        "description": "Reads new and changed sources and writes or updates wiki pages from them."
+        "description": "Takes queued sources, whatever added them, and writes or updates wiki pages from them."
       },
       "scheduled-import": {
         "name": "Watched folder",
@@ -1472,6 +1537,10 @@
       "index-entries": {
         "name": "Index entries from plugins",
         "description": "Lists the overviews and lists that plugins register in index.md and overview.md."
+      },
+      "hub-review": {
+        "name": "Hub page review",
+        "description": "Once a week, the strongest model reads project, organization, and person pages that changed, and puts old open actions, conflicting facts, or wrong names on the Review page."
       }
     }
   },

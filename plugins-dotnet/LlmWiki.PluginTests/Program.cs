@@ -61,11 +61,32 @@ foreach (var item in casesDoc.RootElement.GetProperty("commentedJson").Enumerate
     using var doc = CommentedJson.ParseDocument(input);
     AssertEqual(doc.RootElement.GetProperty("url").GetString(), expectedUrl, "CommentedJson.url");
     AssertEqual(doc.RootElement.GetProperty("items").GetArrayLength(), expectedCount, "CommentedJson.items");
-    var extracted = CommentedJson.ExtractComments(input);
+    var extracted = CommentedJson.ExtractJsonComments(input);
     AssertEqual(extracted.Header, expectedHeader, "CommentedJson.header");
-    var roundTrip = CommentedJson.Stringify(new { url = expectedUrl, items = new[] { "one", "two" } }, existingText: input);
+    var roundTrip = CommentedJson.StringifyCommentedJson(new { url = expectedUrl, items = new[] { "one", "two" } }, existingText: input);
     AssertTrue(roundTrip.StartsWith(expectedHeader + "\n{", StringComparison.Ordinal), "CommentedJson.roundTripHeader");
     AssertTrue(roundTrip.Contains("  // Keep URL slashes intact\n  \"url\":", StringComparison.Ordinal), "CommentedJson.roundTripPropComment");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("upsertHeaderOwnedSection").EnumerateArray())
+{
+    var existing = item.GetProperty("existing").ValueKind == JsonValueKind.Null
+        ? null
+        : item.GetProperty("existing").GetString();
+    var pluginId = item.GetProperty("pluginId").GetString()!;
+    var sectionName = item.GetProperty("sectionName").GetString()!;
+    var body = item.GetProperty("body").GetString()!;
+    var header = item.GetProperty("header").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    var actual = WikiTextHelpers.UpsertHeaderOwnedSection(existing, pluginId, sectionName, body, header);
+    AssertEqual(actual, expected, $"UpsertHeaderOwnedSection({pluginId}:{sectionName})");
+}
+
+foreach (var item in casesDoc.RootElement.GetProperty("stripOwnedSectionMarkers").EnumerateArray())
+{
+    var input = item.GetProperty("input").GetString()!;
+    var expected = item.GetProperty("expected").GetString()!;
+    AssertEqual(WikiTextHelpers.StripOwnedSectionMarkers(input), expected, "StripOwnedSectionMarkers");
 }
 Console.WriteLine("ok  shared cross-SDK JSON test cases");
 
@@ -157,6 +178,63 @@ AssertTrue(finish1.GetProperty("summary").GetString()!.Contains("Synced 4 messag
 AssertEqual(finish2.GetProperty("summary").GetString(), "No new Outlook messages since last sync", "Summary 2");
 Console.WriteLine("ok  OutlookConnectorPlugin JSON-RPC protocol and checkpoint sync");
 
+// 4b. A new reply in an existing thread-month rebuilds the thread file with the earlier message kept.
+var growingMessages = new List<MailMessageItem>(sampleMessages)
+{
+    new(
+        EntryId: "m5",
+        InternetMessageId: "<msg5@example.org>",
+        ConversationId: "conv-arch",
+        Subject: "Re: Architecture Review",
+        SenderName: "Jan Jansen",
+        SenderEmail: "jan@example.org",
+        Recipients: new[] { "Sara Lind" },
+        ReceivedUtc: DateTimeOffset.Parse("2026-11-20T10:00:00Z"),
+        FolderName: "Inbox",
+        BodyText: "Late November decision.")
+};
+var growingHost = new FakePluginHost();
+var growingReader = new FakeMailReader(sampleMessages);
+await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(growingReader), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(growingMessages)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+AssertEqual(growingHost.SubmittedBatches.Count, 2, "Growing thread submits a second batch");
+var novThread = growingHost.SubmittedBatches[1].Records.Single();
+AssertTrue(novThread.RelativePath!.StartsWith("mail/2026-11/mail-2026-11-02-architecture-review-", StringComparison.Ordinal), "Same Nov thread file");
+AssertTrue(novThread.Content.Contains("November follow-up notes.", StringComparison.Ordinal), "Earlier cached message kept");
+AssertTrue(novThread.Content.Contains("Late November decision.", StringComparison.Ordinal), "New message added");
+Console.WriteLine("ok  OutlookConnectorPlugin rebuilds a grown thread from the staging cache");
+
+// 4c. Attachments are processed by the host and shown in the thread; triage gets headers and counts.
+var attachMessages = new List<MailMessageItem>
+{
+    new(
+        EntryId: "a1",
+        InternetMessageId: "<att1@example.org>",
+        ConversationId: "conv-plan",
+        Subject: "Test plan",
+        SenderName: "Me Myself",
+        SenderEmail: "me@example.org",
+        Recipients: new[] { "Sara Lind", "Jan Jansen" },
+        ReceivedUtc: DateTimeOffset.Parse("2026-12-01T09:00:00Z"),
+        FolderName: "Sent Items",
+        BodyText: "Here is the plan.",
+        IsMine: true,
+        Headers: new Dictionary<string, string> { ["Precedence"] = "bulk" },
+        Attachments: new[] { new MailAttachmentItem("plan.docx", Bytes: new byte[] { 1, 2, 3 }) })
+};
+var attachHost = new FakePluginHost();
+await attachHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(attachMessages)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+var attachRecord = attachHost.SubmittedBatches.Single().Records.Single();
+AssertTrue(attachRecord.Content.Contains("### Attachment: plan.docx", StringComparison.Ordinal), "Attachment section");
+AssertTrue(attachRecord.Content.Contains("Processed attachment", StringComparison.Ordinal), "Attachment text from host");
+AssertTrue(attachRecord.Content.Contains("role: output", StringComparison.Ordinal), "Mail role output");
+var facts = MailGrouping.TriageFacts(attachMessages);
+AssertEqual(facts.RecipientCount, 2, "Triage recipient count");
+AssertEqual(facts.AttachmentNames.Single(), "plan.docx", "Triage attachment names");
+AssertTrue(facts.Headers is null, "Own mail is never treated as bulk");
+AssertTrue(MailGrouping.TriageFacts(new[] { attachMessages[0] with { IsMine = false } }).Headers!.ContainsKey("Precedence"), "Bulk header passed on");
+Console.WriteLine("ok  OutlookConnectorPlugin attachments, mail role, and triage facts");
+
 // 5. Verify CalendarGrouping and OutlookMeetingsPlugin over the shared C# library.
 var sampleMeetings = new List<CalendarMeetingItem>
 {
@@ -222,6 +300,16 @@ AssertEqual(meetingsHost.SubmittedBatches[0].Records.Count, 3, "Recurring series
 AssertTrue(mFinish1.GetProperty("summary").GetString()!.Contains("Synced 4 meeting(s)", StringComparison.Ordinal), "Meetings summary");
 Console.WriteLine("ok  OutlookMeetingsPlugin recurring series, agenda, and short-meetings grouping");
 
+// 5b. Closed months are written once and then left alone; an open month is rebuilt with its cached meetings.
+var octLate = sampleMeetings[3] with { EntryId = "cal-5", Subject = "Late note", StartUtc = DateTimeOffset.Parse("2026-10-30T10:00:00Z") };
+var closedBefore = DateTimeOffset.Parse("2026-11-01T00:00:00Z");
+AssertEqual(CalendarGrouping.SelectAffectedMeetings(sampleMeetings, new[] { octLate }, closedBefore).Count, 0, "Closed month not rewritten");
+AssertEqual(CalendarGrouping.SelectAffectedMeetings(Array.Empty<CalendarMeetingItem>(), new[] { octLate }, closedBefore).Count, 1, "Closed month first import");
+var openMonth = DateTimeOffset.Parse("2026-10-01T00:00:00Z");
+var affected = CalendarGrouping.SelectAffectedMeetings(sampleMeetings, new[] { octLate }, openMonth);
+AssertTrue(affected.Any(m => m.EntryId == "cal-4") && affected.Any(m => m.EntryId == "cal-5"), "Open month rebuilt with cached short meetings");
+Console.WriteLine("ok  CalendarGrouping keeps closed months and rebuilds open ones from the cache");
+
 // 6. Verify OutlookPeoplePlugin writes contact photos via wiki.writeMedia, places profile card under # Heading,
 //    and PluginConfigurationException reports needsAttention cleanly without crashing.
 var samplePeople = new List<OutlookPersonRecord>
@@ -286,7 +374,7 @@ return 0;
 
 sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<MailMessageItem> ReadMessagesSince(
         IReadOnlyList<string> folderNames,
@@ -297,7 +385,7 @@ sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceRea
 
 sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalendarSourceReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<CalendarMeetingItem> ReadMeetingsSince(
         DateTimeOffset sinceUtc,
@@ -307,7 +395,7 @@ sealed class FakeCalendarReader(IReadOnlyList<CalendarMeetingItem> all) : ICalen
 
 sealed class FakePeopleReader(IReadOnlyList<OutlookPersonRecord> all) : IPeopleDirectoryReader
 {
-    public HealthStatus CheckHealth() => new(true);
+    public PluginHealthStatus CheckHealth() => new(true);
 
     public IReadOnlyList<OutlookPersonRecord> ResolvePeople(
         IReadOnlyList<string> queries,
@@ -318,9 +406,9 @@ sealed class FakePeopleReader(IReadOnlyList<OutlookPersonRecord> all) : IPeopleD
 
 sealed class UnconfiguredMailPlugin : ILlmWikiPlugin
 {
-    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
-        Task.FromResult(new HealthStatus(false, "Classic Outlook is not running"));
+    public Task<PluginHealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken) =>
+        Task.FromResult(new PluginHealthStatus(false, "Classic Outlook is not running"));
 
-    public Task<PluginRunResult> ExecuteAsync(PluginRunContext context, CancellationToken cancellationToken) =>
+    public Task<PluginCommandOutput> ExecuteAsync(PluginRunContext context, CancellationToken cancellationToken) =>
         throw new PluginConfigurationException("Classic Outlook is not running. Start Classic Outlook on Windows, then run this connector again.");
 }

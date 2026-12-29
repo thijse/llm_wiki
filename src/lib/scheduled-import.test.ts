@@ -641,6 +641,48 @@ describe("scanAndImport failure handling", () => {
     expect(mocks.enqueueInactiveProjectBatch).not.toHaveBeenCalled()
   })
 
+  it("uses the watched folder's own saved filters instead of the sources folder's", async () => {
+    useWikiStore.setState({
+      sourceWatchConfig: { ...useWikiStore.getState().sourceWatchConfig, excludeGlobs: [] },
+    })
+    mocks.loadScheduledImportConfig.mockResolvedValue({
+      enabled: true,
+      path: "/Users/me/inbox",
+      interval: 60,
+      lastScan: null,
+      filters: { includeExtensions: [], excludeExtensions: [], excludeDirs: [], excludeGlobs: ["*.draft.pdf"], maxFileSizeMb: 50 },
+    })
+    mocks.listDirectory.mockResolvedValue([
+      { name: "paper.draft.pdf", path: "/Users/me/inbox/paper.draft.pdf", is_dir: false },
+    ])
+
+    await scanAndImport(project, "/Users/me/inbox")
+
+    expect(mocks.loadScheduledImportConfig).toHaveBeenCalledWith(project.path)
+    expect(mocks.getFileSize).not.toHaveBeenCalled()
+    expect(mocks.copyFile).not.toHaveBeenCalled()
+  })
+
+  it("lets filters passed with a scan win over the saved ones, so unsaved settings apply to Scan Now", async () => {
+    mocks.loadScheduledImportConfig.mockResolvedValue({
+      enabled: true,
+      path: "/Users/me/inbox",
+      interval: 60,
+      lastScan: null,
+      filters: { includeExtensions: [], excludeExtensions: [], excludeDirs: [], excludeGlobs: [], maxFileSizeMb: 50 },
+    })
+    mocks.listDirectory.mockResolvedValue([
+      { name: "paper.pdf", path: "/Users/me/inbox/paper.pdf", is_dir: false },
+    ])
+
+    await scanAndImport(project, "/Users/me/inbox", {
+      filters: { includeExtensions: [], excludeExtensions: ["pdf"], excludeDirs: [], excludeGlobs: [], maxFileSizeMb: 50 },
+    })
+
+    expect(mocks.getFileSize).not.toHaveBeenCalled()
+    expect(mocks.copyFile).not.toHaveBeenCalled()
+  })
+
   it("uses the lower scheduled-import and source-watch file size limit", async () => {
     useWikiStore.setState({
       sourceWatchConfig: {

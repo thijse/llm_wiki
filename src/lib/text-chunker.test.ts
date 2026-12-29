@@ -470,9 +470,9 @@ describe("chunkMarkdown — realistic wiki fixture", () => {
 
   it("each chunk is ≤ maxChars (or flagged oversized)", () => {
     const result = chunkMarkdown(wikiPage)
-    for (const c of result) {
-      if (!c.oversized) expect(c.text.length).toBeLessThanOrEqual(1500)
-    }
+    expect(result.length).toBeGreaterThan(0)
+    const tooLong = result.filter((c) => !c.oversized && c.text.length > 1500)
+    expect(tooLong).toEqual([])
   })
 
   it("only the preamble chunk has empty headingPath; every heading-scoped chunk has one", () => {

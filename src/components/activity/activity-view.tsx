@@ -308,6 +308,7 @@ export function ActivityView() {
   const project = useWikiStore((s) => s.project)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const scheduledImportConfig = useWikiStore((s) => s.scheduledImportConfig)
+  const sourceWatchConfig = useWikiStore((s) => s.sourceWatchConfig)
   const llmConfig = useWikiStore((s) => s.llmConfig)
   const runs = useRunStore((s) => s.runs)
   const markSeen = useRunStore((s) => s.markSeen)
@@ -387,14 +388,14 @@ export function ActivityView() {
       .then(({ runLintPass }) => runLintPass(project.path))
       .catch((err: unknown) => console.error("[Activity] Lint failed:", err))
   }
-  const runBuiltInLibrarian = (id: "list-builder" | "source-list-linker" | "people-name-resolver") => () => {
+  const runBuiltInLibrarian = (id: "list-builder" | "source-list-linker" | "people-name-resolver" | "hub-review") => () => {
     import("@/lib/librarian-client")
       .then(({ runLibrarian }) => runLibrarian(project.path, id, "manual"))
       .catch((err: unknown) => console.error(`[Activity] Librarian ${id} failed:`, err))
   }
   const scanWatchedFolder = () => {
     import("@/lib/scheduled-import-client")
-      .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path))
+      .then(({ scanAndImport }) => scanAndImport(project, scheduledImportConfig.path, { filters: scheduledImportConfig.filters }))
       .catch((err: unknown) => console.error("[Activity] Watched folder scan failed:", err))
   }
   const checkSources = () => {
@@ -438,9 +439,13 @@ export function ActivityView() {
         : []
 
   const actions: CardActions = {
-    ingest: {
+    "source-folder": {
       onRunNow: checkSources,
       runNowLabelKey: "activityPage.checkNow",
+      onOpenSettings: openSettings("activity", "source-folder"),
+      notes: [t(sourceWatchConfig.enabled ? "activityPage.watchOn" : "activityPage.watchOff")],
+    },
+    ingest: {
       onOpenSettings: openSettings("activity", "ingest"),
       notes: queueNote ? [queueNote] : [],
       extraButtons: [
@@ -481,6 +486,16 @@ export function ActivityView() {
       onRunNow: runBuiltInLibrarian("source-list-linker"),
       onOpenSettings: openSettings("activity", "source-list-linker"),
       notes: triggerNotesFor("source-list-linker"),
+    },
+    "hub-review": {
+      onRunNow: runBuiltInLibrarian("hub-review"),
+      runNowDisabled: !hasUsableLlm(llmConfig),
+      runNowHintKey: "activityPage.needsModel",
+      onOpenSettings: openSettings("activity", "hub-review"),
+      notes: triggerNotesFor("hub-review"),
+      extraButtons: [
+        { key: "findings", label: t("activityPage.openFindings"), onClick: () => setActiveView("review") },
+      ],
     },
     "people-name-resolver": {
       onRunNow: runBuiltInLibrarian("people-name-resolver"),

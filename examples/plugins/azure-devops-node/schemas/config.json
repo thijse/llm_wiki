@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "properties": {
+    "organizationUrl": {
+      "type": "string",
+      "title": "Azure DevOps organization URL",
+      "description": "Organization URL (for example https://dev.azure.com/my-org) when reading live over REST API.",
+      "help": "Enter your Azure DevOps organization address (such as https://dev.azure.com/my-org) together with a project name and Personal Access Token below. Leave this empty (the default) if you are importing from an offline export folder instead.",
+      "default": ""
+    },
+    "projectName": {
+      "type": "string",
+      "title": "Azure DevOps project name",
+      "description": "Project name inside the Azure DevOps organization.",
+      "help": "The exact name of the Azure DevOps project whose Features, Stories, and Tasks you want to import. Leave empty when using an offline export folder.",
+      "default": ""
+    },
+    "patSecret": {
+      "type": "string",
+      "format": "secret",
+      "title": "Personal Access Token (PAT)",
+      "description": "Read-only Azure DevOps Work Items token stored safely in Windows Credential Manager.",
+      "help": "Your Azure DevOps Personal Access Token with Work Items (Read) scope. Stored in Windows Credential Manager and never written to wiki files or plain JSON settings. Leave unset if using an offline export folder.",
+      "default": ""
+    },
+    "exportFolder": {
+      "type": "string",
+      "format": "path",
+      "title": "Offline export folder (optional)",
+      "description": "Folder containing exported work-items.json or *.json work item files when not connecting live.",
+      "help": "Only needed if you exported Azure DevOps work items to JSON files on disk instead of connecting live with an organization URL and token. Leave empty (the default) when connecting live.",
+      "default": ""
+    }
+  }
+}

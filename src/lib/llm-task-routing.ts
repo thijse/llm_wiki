@@ -1,25 +1,69 @@
-import { findLlmPreset } from "@/components/settings/llm-presets"
-import { resolveConfig } from "@/components/settings/preset-resolver"
+import { findLlmPreset } from "@/lib/llm-presets"
+import { resolveConfig } from "@/lib/preset-resolver"
 import type {
   LlmConfig,
   ProjectLlmOverride,
   CustomLlmPreset,
   ProviderConfigs,
+  ReasoningConfig,
   TaskModelRoutingConfig,
 } from "@/stores/wiki-store"
 import { settings } from "@/ports"
 
 export type LlmTaskKind = "chat" | "ingest"
+export type ModelRole = "light" | "medium" | "heavy" | "vision"
+
+const MODEL_ROLES: readonly ModelRole[] = ["light", "medium", "heavy", "vision"]
+
+export function modelRoleForTask(
+  task: LlmTaskKind,
+  routing: TaskModelRoutingConfig,
+  projectOverride?: ProjectLlmOverride,
+): ModelRole {
+  const selected = projectOverride?.enabled
+    ? (task === "chat" ? projectOverride.chatRole : projectOverride.ingestRole)
+    : (task === "chat" ? routing.chatRole : routing.ingestRole)
+  return MODEL_ROLES.includes(selected as ModelRole)
+    ? selected as ModelRole
+    : task === "chat" ? "heavy" : "light"
+}
+
+export function resolveModelRoleConfig(
+  role: ModelRole,
+  fallback: LlmConfig,
+  providerConfigs: ProviderConfigs,
+  routing: TaskModelRoutingConfig,
+  customPresets: CustomLlmPreset[] = [],
+): LlmConfig {
+  const profile = routing.roleProfiles?.[role]
+  let resolved = fallback
+  if (profile?.presetId) {
+    const preset = findLlmPreset(profile.presetId, customPresets)
+    if (preset) {
+      resolved = resolveConfig(preset, providerConfigs[profile.presetId], fallback)
+    }
+  }
+  return profile?.model?.trim() ? { ...resolved, model: profile.model.trim() } : resolved
+}
 
 export function resolveProjectLlmConfig(
   globalConfig: LlmConfig,
   providerConfigs: ProviderConfigs,
   projectOverride: ProjectLlmOverride,
   customPresets: CustomLlmPreset[] = [],
+  routing?: TaskModelRoutingConfig,
 ): LlmConfig {
-  // Keep this fallback contract aligned with project_llm_config in
-  // src-tauri/src/api_server.rs. Native API/MCP callers resolve the same
-  // persisted override without running this TypeScript code.
+  // A project selects which shared role its Chat work uses. The legacy
+  // provider/model fields stay readable so earlier saved projects still work.
+  if (projectOverride.enabled && routing && (projectOverride.chatRole || projectOverride.ingestRole)) {
+    return resolveModelRoleConfig(
+      modelRoleForTask("chat", routing, projectOverride),
+      globalConfig,
+      providerConfigs,
+      routing,
+      customPresets,
+    )
+  }
   if (!projectOverride.enabled || !projectOverride.presetId) return globalConfig
   const preset = findLlmPreset(projectOverride.presetId, customPresets)
   if (!preset) return globalConfig
@@ -51,12 +95,40 @@ export function resolveTaskLlmConfig(
   projectOverride?: ProjectLlmOverride,
   customPresets: CustomLlmPreset[] = [],
 ): LlmConfig {
-  if (projectOverride?.enabled) return fallback
-  const presetId = task === "chat" ? routing.chatPresetId : routing.ingestPresetId
-  if (!presetId) return fallback
-  const preset = findLlmPreset(presetId, customPresets)
-  if (!preset) return fallback
-  return resolveConfig(preset, providerConfigs[presetId], fallback)
+  // Existing project-specific provider/model selections remain effective until
+  // a user selects project roles. This prevents a settings upgrade changing a
+  // project's model unexpectedly.
+  if (projectOverride?.enabled && !projectOverride.chatRole && !projectOverride.ingestRole) {
+    return fallback
+  }
+  const role = modelRoleForTask(task, routing, projectOverride)
+  const hasRoleProfile = Boolean(routing.roleProfiles?.[role]?.presetId)
+  if (!hasRoleProfile) {
+    // Direct callers may still provide an unnormalized legacy routing object.
+    // The store loader migrates this shape into role profiles before the app uses it.
+    const legacyPresetId = task === "chat" ? routing.chatPresetId : routing.ingestPresetId
+    if (legacyPresetId) {
+      const preset = findLlmPreset(legacyPresetId, customPresets)
+      if (preset) return resolveConfig(preset, providerConfigs[legacyPresetId], fallback)
+    }
+  }
+  const resolved = resolveModelRoleConfig(role, fallback, providerConfigs, routing, customPresets)
+  return withRoleReasoning(task, resolved, routing.roleProfiles?.[role]?.reasoning)
+}
+
+/**
+ * A thinking level set on the role wins over the provider's own setting for that task.
+ * "auto" on a role means "not set", so the provider's setting (for ingest: off by default) stays.
+ */
+function withRoleReasoning(
+  task: LlmTaskKind,
+  config: LlmConfig,
+  roleReasoning: ReasoningConfig | undefined,
+): LlmConfig {
+  if (!roleReasoning || roleReasoning.mode === "auto") return config
+  return task === "ingest"
+    ? { ...config, ingestReasoning: roleReasoning, roleReasoningExplicit: true }
+    : { ...config, reasoning: roleReasoning, roleReasoningExplicit: true }
 }
 
 /** Resolve against one atomic Zustand snapshot for imperative/background code. */

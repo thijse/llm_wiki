@@ -228,6 +228,91 @@ export interface PluginSourceBatchRequest {
   confirmLargeDelete?: boolean
 }
 
+export interface PluginSourceReceipt {
+  id: string
+  path: string
+  status: string
+  reason?: string
+}
+
+export interface PluginSourceBatchResult {
+  receipts: PluginSourceReceipt[]
+  checkpoint?: string
+  deletedPaths?: string[]
+  heldDeletions?: string[]
+  warnings?: string[]
+}
+
+export interface PluginHealthStatus {
+  healthy: boolean
+  reason?: string
+}
+
+export interface PluginModelResult {
+  text: string
+  role: string
+  provider: string
+  model: string
+}
+
+export interface PluginTriageCandidate {
+  id: string
+  title: string
+  content: string
+  triageText?: string
+  date?: string
+  relativePath?: string
+  dataClass?: "public" | "internal" | "restricted"
+  tags?: string[]
+  people?: string[]
+  projects?: string[]
+  headers?: Record<string, string>
+  recipientCount?: number
+  messageCount?: number
+  attachmentCount?: number
+  attachmentNames?: string[]
+}
+
+export interface PluginTriageVerdict {
+  scope: string
+  value: string
+  by: string
+  knowledge?: string
+  reason?: string
+}
+
+export interface PluginTriageDecision {
+  id: string
+  action: "high" | "low" | "skip" | "inbox"
+  redactedContent: string
+  verdict: PluginTriageVerdict
+  inShortBlock?: string
+}
+
+export interface PluginStagingItem<T = unknown> {
+  id: string
+  data: T
+  messageCount?: number
+  attachmentCount?: number
+  latestIso?: string
+}
+
+export interface PluginAttachmentResult {
+  name: string
+  keep: boolean
+  kind: "text" | "image" | "skipped"
+  summary?: string
+  reason?: string
+}
+
+export interface PluginManagedFile<T = unknown> {
+  id: string
+  path: string
+  exists: boolean
+  text: string
+  data: T
+}
+
 export interface PluginCommandOutput {
   summary?: string
   stats?: Record<string, number>
@@ -265,12 +350,19 @@ export interface PluginRunContext {
   }
   models: {
     generate(options: {
-      role?: "light" | "heavy" | "vision"
+      role?: "light" | "medium" | "heavy" | "vision"
       systemPrompt?: string
       userPrompt: string
       dataClass?: "public" | "internal" | "restricted"
       maxTokens?: number
-    }): Promise<{ text: string; role: string; provider: string; model: string }>
+    }): Promise<PluginModelResult>
+    describeImage(options: {
+      imageBase64: string
+      mimeType?: string
+      prompt?: string
+      dataClass?: "public" | "internal" | "restricted"
+      maxTokens?: number
+    }): Promise<PluginModelResult>
   }
   changes: {
     submit(changes: PluginChange[], defaultMode?: "apply" | "propose" | "discussion"): Promise<PluginChangeReceipt[]>
@@ -280,12 +372,31 @@ export interface PluginRunContext {
     register(entries: PluginIndexEntry[]): Promise<{ pagesWritten: number }>
   }
   sources: {
-    submit(batch: PluginSourceBatchRequest): Promise<unknown>
+    submit(batch: PluginSourceBatchRequest): Promise<PluginSourceBatchResult>
     status(pathOrId: string): Promise<unknown>
+    triage(options: {
+      useAi?: boolean
+      candidates: PluginTriageCandidate[]
+    }): Promise<{ decisions: PluginTriageDecision[] }>
+  }
+  staging: {
+    read<T = unknown>(id: string): Promise<PluginStagingItem<T> | null>
+    write(record: PluginStagingItem): Promise<void>
+    list<T = unknown>(): Promise<Array<PluginStagingItem<T>>>
+  }
+  attachments: {
+    process(att: {
+      name: string
+      mimeType?: string
+      base64?: string
+      textContent?: string
+      sizeBytes?: number
+      dataClass?: "public" | "internal" | "restricted"
+    }): Promise<PluginAttachmentResult>
   }
   files: {
-    read<T = unknown>(id: string): Promise<{ id: string; path: string; exists: boolean; text: string; data: T }>
-    write(id: string, data: unknown): Promise<{ id: string; path: string; text: string; data: unknown }>
+    read<T = unknown>(id: string): Promise<PluginManagedFile<T>>
+    write(id: string, data: unknown): Promise<PluginManagedFile>
   }
   state: {
     read(): Promise<Record<string, unknown>>
@@ -299,7 +410,7 @@ export type PluginEvaluationDecision =
   | { action: "run"; input?: Record<string, unknown> }
 
 export interface PluginDefinition {
-  healthCheck?: (projectPath: string) => Promise<{ healthy: boolean; reason?: string }> | { healthy: boolean; reason?: string }
+  healthCheck?: (projectPath: string) => Promise<PluginHealthStatus> | PluginHealthStatus
   evaluateEvents?: (ctx: {
     projectPath: string
     events: unknown[]
@@ -513,6 +624,22 @@ export function startPluginWorker(definition: PluginDefinition): void {
             model: typeof res.model === "string" ? res.model : "",
           }
         },
+        describeImage: async (opts) => {
+          const res = await peer.request<unknown>(
+            "models.describeImage",
+            opts,
+            { signal: cancelController.signal },
+          )
+          if (!isRecord(res) || typeof res.text !== "string") {
+            throw new Error("Invalid models.describeImage reply")
+          }
+          return {
+            text: res.text,
+            role: "vision",
+            provider: typeof res.provider === "string" ? res.provider : "",
+            model: typeof res.model === "string" ? res.model : "",
+          }
+        },
       },
       changes: {
         submit: async (changes, defaultMode) => {
@@ -544,9 +671,50 @@ export function startPluginWorker(definition: PluginDefinition): void {
       },
       sources: {
         submit: (batch) =>
-          peer.request("sources.submit", batch, { signal: cancelController.signal }),
+          peer.request<PluginSourceBatchResult>("sources.submit", batch, { signal: cancelController.signal }),
         status: (pathOrId) =>
           peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
+        triage: async (opts) => {
+          const res = await peer.request<unknown>("sources.triage", opts, {
+            signal: cancelController.signal,
+          })
+          if (!isRecord(res) || !Array.isArray(res.decisions)) {
+            throw new Error("Invalid sources.triage reply")
+          }
+          return res as { decisions: PluginTriageDecision[] }
+        },
+      },
+      staging: {
+        read: async <T = unknown>(id: string) => {
+          const res = await peer.request<unknown>(
+            "staging.read",
+            { id },
+            { signal: cancelController.signal },
+          )
+          if (!isRecord(res) || !isRecord(res.item)) return null
+          return res.item as unknown as PluginStagingItem<T>
+        },
+        write: async (record) => {
+          await peer.request("staging.write", record, { signal: cancelController.signal })
+        },
+        list: async <T = unknown>() => {
+          const res = await peer.request<unknown>("staging.list", {}, {
+            signal: cancelController.signal,
+          })
+          if (!isRecord(res) || !Array.isArray(res.items)) return []
+          return res.items as Array<PluginStagingItem<T>>
+        },
+      },
+      attachments: {
+        process: async (att) => {
+          const res = await peer.request<unknown>("attachments.process", att, {
+            signal: cancelController.signal,
+          })
+          if (!isRecord(res) || typeof res.name !== "string") {
+            throw new Error("Invalid attachments.process reply")
+          }
+          return res as unknown as PluginAttachmentResult
+        },
       },
       files: {
         read: async <T = unknown>(id: string) => {
@@ -574,6 +742,7 @@ export function startPluginWorker(definition: PluginDefinition): void {
           return {
             id: typeof res.id === "string" ? res.id : id,
             path: res.path,
+            exists: true,
             text: res.text,
             data: res.data,
           }
@@ -645,7 +814,7 @@ export interface CommonConnectorConfig {
   lookbackDays: number
   confirmLargeDelete: boolean
   useAiTriage: boolean
-  modelRole: "light" | "heavy" | "vision"
+  modelRole: "light" | "medium" | "heavy" | "vision"
   sourceFolder: string
 }
 
@@ -666,7 +835,7 @@ export function readCommonConnectorConfig(
   const useAiTriage = raw.useAiTriage === true
   const roleRaw = raw.modelRole
   const modelRole: CommonConnectorConfig["modelRole"] =
-    roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
+    roleRaw === "medium" || roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light"
 
   let sourceFolder = ""
   for (const key of folderKeys) {

@@ -581,7 +581,9 @@ export class AutomationEngine {
         if (bucket.timer) clearTimeout(bucket.timer)
         bucket.timer = setTimeout(() => {
           bucket.timer = null
-          this.flushBucket(subscriber, spec, projectPath, bucket, effectiveTrigger).catch(() => undefined)
+          this.flushBucket(subscriber, spec, projectPath, bucket, effectiveTrigger).catch((err: unknown) => {
+            console.warn(`[automation] failed deferred run for ${subscriber.targetId}:`, err)
+          })
         }, Math.max(50, decision.delayMs))
         return
       }

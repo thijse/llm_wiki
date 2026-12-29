@@ -14,40 +14,75 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         _reader = reader ?? new OutlookComCalendarReader();
     }
 
-    public Task<HealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken)
+    public Task<PluginHealthStatus> CheckHealthAsync(string projectPath, CancellationToken cancellationToken)
     {
         return Task.FromResult(_reader.CheckHealth());
     }
 
-    public async Task<PluginRunResult> ExecuteAsync(
+    public async Task<PluginCommandOutput> ExecuteAsync(
         PluginRunContext context,
         CancellationToken cancellationToken)
     {
-        var common = context.GetCommonConnectorConfig();
-        var skipSubjects = PluginRunContext.SplitCsvList(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
+        var common = ConnectorHelpers.ReadCommonConnectorConfig(context);
+        var skipSubjects = ConnectorHelpers.SplitCsvList(context.GetConfigString("skipSubjectPatterns", "Canceled:, Out of Office, Focus Time"));
         var includeDeclined = context.GetConfigBool("includeDeclined", false);
 
         var sinceUtc = await context.ReadCursorUtcAsync("lastStartUtc", common.LookbackDays, cancellationToken)
             .ConfigureAwait(false);
 
-        context.ReportProgress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
-        var meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
-                       ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
-
         var rules = new CalendarFilterRules(skipSubjects, includeDeclined, common.DataClass);
-        var records = CalendarGrouping.BuildSourceRecords(meetings, rules);
+        var noFetch = context.Command.Equals("re-render", StringComparison.OrdinalIgnoreCase);
+        var cached = new List<CalendarMeetingItem>();
+        foreach (var item in await context.Staging.ListAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var m = item.Data.Deserialize<CalendarMeetingItem>(PluginJson.Options);
+            if (m is not null) cached.Add(m);
+        }
+
+        IReadOnlyList<CalendarMeetingItem> meetings;
+        IReadOnlyList<CalendarMeetingItem> renderMeetings;
+        if (noFetch)
+        {
+            context.Progress("Re-rendering Outlook meetings from local staging cache");
+            meetings = cached;
+            renderMeetings = cached;
+        }
+        else
+        {
+            context.Progress($"Reading calendar meetings newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
+            meetings = ExtractFixtureMeetingsIfProvided(context.Input, sinceUtc)
+                       ?? _reader.ReadMeetingsSince(sinceUtc, cancellationToken);
+            // Months before the previous one are closed: a late calendar edit there does not rewrite them.
+            var now = DateTimeOffset.UtcNow;
+            var closedBefore = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(-1);
+            renderMeetings = CalendarGrouping.SelectAffectedMeetings(cached, meetings, closedBefore);
+            if (!context.DryRun)
+            {
+                foreach (var m in meetings)
+                {
+                    await context.Staging.WriteAsync(
+                        m.EntryId,
+                        m,
+                        latestIso: m.StartUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                        ct: cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        var records = CalendarGrouping.BuildSourceRecords(renderMeetings, rules);
 
         var nextCursorUtc = meetings.Count > 0 ? meetings.Max(m => m.StartUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
-        return await context.SubmitConnectorBatchAsync(
+        return await ConnectorHelpers.SubmitConnectorBatchAsync(
+            context,
             records: records,
             checkpoint: checkpointIso,
             itemLabel: "meeting",
             emptyLabel: "Outlook meeting",
             totalSourceItems: meetings.Count,
             listingMode: "cursor",
-            nextState: meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
+            nextState: !noFetch && meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
             ct: cancellationToken).ConfigureAwait(false);
     }
 

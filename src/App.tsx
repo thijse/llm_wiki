@@ -9,10 +9,11 @@ import { useReviewStore } from "@/stores/review-store"
 import { useLintStore } from "@/stores/lint-store"
 import { useChatStore } from "@/stores/chat-store"
 import { BASE_FONT_SIZE_PX, useZoomStore } from "@/stores/zoom-store"
-import { openProject } from "@/commands/fs"
+import { openProject } from "@/lib/project-open"
 import { getLastProject, getRecentProjects, saveLastProject, loadLlmConfig, loadLanguage, loadSearchApiConfig, loadEmbeddingConfig, loadMineruConfig, loadMultimodalConfig, loadOutputLanguage, loadProviderConfigs, loadCustomLlmPresets, loadActivePresetId, loadTaskModelRouting, loadProjectLlmOverride, loadProxyConfig, loadScheduledImportConfig, saveScheduledImportConfig, loadSourceWatchAllProjects, loadSourceWatchConfig, loadApiConfig, loadGeneralConfig, loadZoomLevel } from "@/lib/project-store"
 import { loadReviewItems, loadLintItems, loadChatHistory, loadChatPreferences } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
+import { reportSaveError } from "@/lib/save-errors"
 import { startClipWatcher } from "@/lib/clip-watcher-client"
 import { DEFAULT_SOURCE_WATCH_CONFIG } from "@/lib/source-watch-config"
 import { useGlobalShortcut } from "@/hooks/use-global-shortcut"
@@ -339,8 +340,8 @@ function App() {
           // `llmConfig` snapshot from a previous launch would keep the
           // old value. Overrides still win, so an explicit user choice
           // is preserved.
-          const { findLlmPreset } = await import("@/components/settings/llm-presets")
-          const { resolveConfig } = await import("@/components/settings/preset-resolver")
+          const { findLlmPreset } = await import("@/lib/llm-presets")
+          const { resolveConfig } = await import("@/lib/preset-resolver")
           const preset = findLlmPreset(savedActivePreset, savedCustomLlmPresets)
           if (preset) {
             const currentFallback = useWikiStore.getState().llmConfig
@@ -462,6 +463,7 @@ function App() {
         llmState.providerConfigs,
         projectLlmOverride,
         llmState.customLlmPresets,
+        llmState.taskModelRouting,
       ))
       const [projectOutputLang, globalOutputLang] = await Promise.all([
         loadOutputLanguage(proj.id),
@@ -633,7 +635,8 @@ function App() {
     const currentProject = useWikiStore.getState().project
     if (currentProject) {
       const currentConfig = useWikiStore.getState().scheduledImportConfig
-      saveScheduledImportConfig(currentProject.path, currentConfig).catch(() => {})
+      saveScheduledImportConfig(currentProject.path, currentConfig)
+        .catch((err: unknown) => reportSaveError("the scheduled import settings", err))
     }
 
     // Flush outgoing project's review/lint/chat to disk and suspend auto-save

@@ -22,6 +22,7 @@
     "lint": "node scripts/quality/run.mjs",
     "lint:rust": "node scripts/quality/run.mjs --tools=clippy",
     "report:structure": "fallow dead-code && fallow dupes && fallow health --hotspots",
+    "report:duplicates": "node scripts/quality/run.mjs --tools=duplicates",
     "test:rust": "cargo test --profile fast --lib --manifest-path src-tauri/Cargo.toml",
     "test:rust:release": "cargo test --release --lib --manifest-path src-tauri/Cargo.toml",
     "build:fast": "tauri build --no-bundle -- --profile fast",
@@ -29,6 +30,7 @@
     "check": "node scripts/quality/check.mjs",
     "quality": "node scripts/quality/check.mjs --level=standard",
     "quality:full": "node scripts/quality/check.mjs --level=full",
+    "quality:deep": "node scripts/quality/check.mjs --level=deep",
     "hooks:install": "git config core.hooksPath .githooks",
     "tauri": "tauri"
   },

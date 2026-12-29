@@ -166,10 +166,10 @@ export function WelcomeScreen({
                       title={missing ? t("welcome.forgetProject") : undefined}
                       aria-label={missing ? t("welcome.forgetProject") : undefined}
                       onClick={(e) => {
-                        handleRemoveRecent(e, proj).catch(() => {})
+                        handleRemoveRecent(e, proj).catch(() => { /* handleRemoveRecent shows its own errors */ })
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRemoveRecent(e, proj).catch(() => {})
+                        if (e.key === "Enter") handleRemoveRecent(e, proj).catch(() => { /* handleRemoveRecent shows its own errors */ })
                       }}
                       className={`ml-2 shrink-0 rounded p-1 transition-opacity hover:bg-destructive/10 ${
                         missing ? "opacity-100" : "opacity-0 group-hover:opacity-100"

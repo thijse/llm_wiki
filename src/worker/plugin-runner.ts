@@ -17,6 +17,7 @@ import { parseIndexEntries } from "@/lib/index-entries"
 import { registerIndexEntries } from "@/lib/index-entries-service"
 import { getRelativePath, normalizePath } from "@/lib/path-utils"
 import {
+  describeImageWithModelRole,
   generateWithModelRole,
   getWikiPageGraph,
   getWikiReadiness,
@@ -32,6 +33,17 @@ import {
   parseSubmittedChanges,
 } from "@/lib/service-requests"
 import { getSourceSubmissionStatus, submitSourceBatch } from "@/lib/source-submission"
+import {
+  listStagingItems,
+  readStagingItem,
+  writeStagingItem,
+} from "@/lib/raw-staging-cache"
+import { processAttachment } from "@/lib/attachment-preprocessor"
+import {
+  triageSourceCandidates,
+  type TriageCandidateInput,
+} from "@/lib/source-triage"
+import { appendToTriageDigest, digestSummary } from "@/lib/triage-digest"
 import {
   assertSafePackageRelPath,
   checkNodeVersionRequirement,
@@ -615,7 +627,8 @@ export class PluginRunner {
           }
           const p = isRecord(params) ? params : {}
           const userPrompt = stringParam(params, "userPrompt")
-          const role: ModelRole = p.role === "heavy" || p.role === "vision" ? p.role : "light"
+          const role: ModelRole =
+            p.role === "medium" || p.role === "heavy" || p.role === "vision" ? p.role : "light"
           const dataClass: DataClass =
             p.dataClass === "restricted" || p.dataClass === "public" ? p.dataClass : "internal"
           return generateWithModelRole({
@@ -623,6 +636,26 @@ export class PluginRunner {
             role,
             systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : undefined,
             userPrompt,
+            dataClass,
+            maxTokens: typeof p.maxTokens === "number" ? p.maxTokens : undefined,
+            signal: abortController.signal,
+          })
+        })
+
+        peer.handle("models.describeImage", async (params) => {
+          requireCapability(summary.manifest, "models.generate", "models.describeImage")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          const imageBase64 = stringParam(params, "imageBase64")
+          const dataClass: DataClass =
+            p.dataClass === "restricted" || p.dataClass === "public" ? p.dataClass : "internal"
+          return describeImageWithModelRole({
+            projectPath,
+            imageBase64,
+            mimeType: typeof p.mimeType === "string" ? p.mimeType : undefined,
+            prompt: typeof p.prompt === "string" ? p.prompt : undefined,
             dataClass,
             maxTokens: typeof p.maxTokens === "number" ? p.maxTokens : undefined,
             signal: abortController.signal,
@@ -710,6 +743,127 @@ export class PluginRunner {
             runId: run,
             records,
             ...parseSourceBatchOptions(p),
+          })
+        })
+
+        peer.handle("sources.triage", async (params) => {
+          requireCapability(summary.manifest, "sources.submit", "models.generate")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          if (!Array.isArray(p.candidates)) {
+            throw new RpcError(RpcErrorCode.InvalidRequest, 'sources.triage requires a "candidates" array')
+          }
+          const candidates: TriageCandidateInput[] = p.candidates
+            .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.id === "string")
+            .map((item) => ({
+              id: item.id as string,
+              title: typeof item.title === "string" ? item.title : (item.id as string),
+              content: typeof item.content === "string" ? item.content : "",
+              triageText: typeof item.triageText === "string" ? item.triageText : undefined,
+              date: typeof item.date === "string" ? item.date : undefined,
+              relativePath: typeof item.relativePath === "string" ? item.relativePath : undefined,
+              dataClass:
+                item.dataClass === "public" || item.dataClass === "internal" || item.dataClass === "restricted"
+                  ? item.dataClass
+                  : undefined,
+              tags: Array.isArray(item.tags) ? item.tags.filter((x): x is string => typeof x === "string") : undefined,
+              people: Array.isArray(item.people) ? item.people.filter((x): x is string => typeof x === "string") : undefined,
+              projects: Array.isArray(item.projects) ? item.projects.filter((x): x is string => typeof x === "string") : undefined,
+              messageCount: typeof item.messageCount === "number" ? item.messageCount : undefined,
+              attachmentCount: typeof item.attachmentCount === "number" ? item.attachmentCount : undefined,
+              attachmentNames: Array.isArray(item.attachmentNames)
+                ? item.attachmentNames.filter((x): x is string => typeof x === "string")
+                : undefined,
+              recipientCount: typeof item.recipientCount === "number" ? item.recipientCount : undefined,
+              headers: isRecord(item.headers)
+                ? Object.fromEntries(
+                    Object.entries(item.headers).filter((e): e is [string, string] => typeof e[1] === "string"),
+                  )
+                : undefined,
+              useAi: typeof item.useAi === "boolean" ? item.useAi : undefined,
+            }))
+          const decisions = await triageSourceCandidates(projectPath, summary.manifest.id, candidates, {
+            useAi: p.useAi === true,
+          })
+          if (!dryRun) {
+            const byId = new Map(candidates.map((c) => [c.id, c]))
+            await appendToTriageDigest(
+              projectPath,
+              summary.manifest.id,
+              decisions
+                .filter((d) => d.action === "low")
+                .map((d) => {
+                  const c = byId.get(d.id)
+                  return {
+                    id: d.id,
+                    title: c?.title ?? d.id,
+                    date: c?.date,
+                    dataClass: c?.dataClass,
+                    summary: digestSummary(d.verdict.knowledge, d.redactedContent),
+                  }
+                }),
+            )
+          }
+          return { decisions }
+        })
+
+        peer.handle("staging.read", async (params) => {
+          requireCapability(summary.manifest, "state.read", "staging.read")
+          const id = stringParam(params, "id")
+          return { item: await readStagingItem(projectPath, summary.manifest.id, id) }
+        })
+
+        peer.handle("staging.write", async (params) => {
+          requireCapability(summary.manifest, "state.write", "state.checkpoint", "staging.write")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          const id = stringParam(params, "id")
+          if (dryRun) {
+            return {
+              item: {
+                id,
+                pluginId: summary.manifest.id,
+                updatedAt: new Date().toISOString(),
+                data: p.data ?? {},
+              },
+              dryRun: true,
+            }
+          }
+          const item = await writeStagingItem(projectPath, summary.manifest.id, {
+            id,
+            messageCount: typeof p.messageCount === "number" ? p.messageCount : undefined,
+            attachmentCount: typeof p.attachmentCount === "number" ? p.attachmentCount : undefined,
+            latestIso: typeof p.latestIso === "string" ? p.latestIso : undefined,
+            data: p.data ?? {},
+          })
+          return { item }
+        })
+
+        peer.handle("staging.list", async () => {
+          requireCapability(summary.manifest, "state.read", "staging.read")
+          return { items: await listStagingItems(projectPath, summary.manifest.id) }
+        })
+
+        peer.handle("attachments.process", async (params) => {
+          requireCapability(summary.manifest, "sources.submit", "models.generate")
+          if (stopRequested) {
+            throw new RpcError(RpcErrorCode.RequestCancelled, "Run is stopping")
+          }
+          const p = isRecord(params) ? params : {}
+          const name = stringParam(params, "name")
+          const dc: DataClass =
+            p.dataClass === "public" || p.dataClass === "restricted" ? p.dataClass : "internal"
+          return processAttachment(projectPath, {
+            name,
+            mimeType: typeof p.mimeType === "string" ? p.mimeType : undefined,
+            base64: typeof p.base64 === "string" ? p.base64 : undefined,
+            textContent: typeof p.textContent === "string" ? p.textContent : undefined,
+            sizeBytes: typeof p.sizeBytes === "number" ? p.sizeBytes : undefined,
+            dataClass: dc,
           })
         })
 

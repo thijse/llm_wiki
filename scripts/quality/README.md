@@ -17,8 +17,9 @@ A few words used below:
 ## Quick start
 
 ```sh
-npm run lint                     # the default tools (oxlint, ipc); the same as: node scripts/quality/run.mjs
+npm run lint                     # the default tools (oxlint, ipc, silent-catch, architecture); the same as: node scripts/quality/run.mjs
 npm run lint:rust                # clippy (slow: it compiles the Rust code)
+npm run report:duplicates        # copied code, only counted (see "Checks for quickly written code")
 node scripts/quality/run.mjs --changed          # only the files you changed since the last commit
 node scripts/quality/run.mjs --help
 node scripts/quality/run.mjs --list-tools
@@ -37,13 +38,14 @@ The first line gives the result and the counts. Each finding starts with the fil
 
 ## Check levels: what to run when
 
-`check.mjs` runs tests, linters and builds in three levels. The levels are set up in the `checks` section of `quality/config.json`. The script stops at the first step that fails. It writes the output of each step to `.git/quality-logs/<step>.log` and shows only the last lines of a step that failed.
+`check.mjs` runs tests, linters and builds in four levels. The levels are set up in the `checks` section of `quality/config.json`. The script stops at the first step that fails. It writes the output of each step to `.git/quality-logs/<step>.log` and shows only the last lines of a step that failed.
 
 | Level | Command | When | What runs |
 |---|---|---|---|
 | quick | `npm run check` | After each edit | The type check, plus the linter, tests and Clippy for the changed files only |
 | standard | `npm run quality` | Before each commit | The type check, the full linter and all mock tests. The MCP server checks, Clippy and the Rust tests (with the fast profile) only when their folder changed |
 | full | `npm run quality:full` | Before pushing, before deploying a release, or when the tool advises it | Everything, with no path filters. The Rust tests and the app build use the release profile, with LTO |
+| deep | `npm run quality:deep` | Every few weeks, or when the tool advises it, before a cleanup round | Reports on what to clean up: refactoring targets, copied code, files that keep changing together, and Rust import cycles. It changes nothing and never fails because of a finding |
 
 The tool **advises** a full run (with a `full advised:` line, and in the `next:` line) when a file from the `fullWhen` list changed since the last full run that passed. Those files are the dependency lists, the build profiles, the build script, the Windows manifest, the Tauri settings and the permissions (`capabilities`). For those changes, the release build can behave differently from the fast build: LTO decides which code ends up in the program, and a manifest or permission change only shows in the real app. When a full run passes and there are no unsaved changes, the script stores the commit in `.git/quality-last-full`. Until that file exists, it compares with the point where the branch left `fullSince` (here `origin/main`).
 
@@ -62,7 +64,54 @@ full advised: src-tauri/Cargo.lock changed (dependency versions changed)
 next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
 ```
 
-Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. Exit codes: 0 means passed, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. `--force` runs a heavy level even when the tool thinks it is not needed (see below). Exit codes: 0 means passed or skipped, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+
+### Advice based on how much changed
+
+The heavy levels take long, so it is easy to put them off, and also easy to run them when nothing changed. The `schedule` section of the settings helps with both. For each heavy level it lists two kinds of limits. Each limit counts the work since that level last passed: the number of commits, the number of code files changed, the number of lines changed, or the number of days. Test files, lockfiles and documents are not counted.
+
+- **Advice.** When the work since the last pass of a heavier level reaches one of its `advise` limits, a lighter level says so, with the reason. For example, after a quick check:
+
+  ```text
+  full advised: since its last pass (77876f7a): 7967 lines changed (advice from 4000). Release tests and the release build catch what the fast profile misses
+  deep advised: since its last pass (never): it never passed here. Refactoring reports: what to clean up before more features pile on
+  next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
+  ```
+
+  A level that never passed is advised as soon as it has a schedule.
+- **Skip.** When a heavy level is asked for, but the work since its last pass stays below *every* `skipBelow` limit, it does not run. It says why, and how to run it anyway:
+
+  ```text
+  check deep: SKIPPED deep last passed on bb025ba1; since then only 0 commits, 2 code files and 168 lines changed in 0 days. That is below every limit (20 code files changed, 2000 lines changed), so this run would mostly repeat the last one.
+  next: this level was not run. To run it anyway: node scripts/quality/check.mjs --level=deep --force
+  ```
+
+  A skipped run ends with exit code 0, because nothing failed. The deploy gate `--verify-full` is not affected: it still needs a real full pass on the current commit.
+
+The last pass of each scheduled level is kept in `.git/quality-last-<level>` (for the full level still `.git/quality-last-full`). Only a pass with no unsaved changes counts.
+
+The limits here:
+
+| Level | Advised from | Skipped below |
+|---|---|---|
+| full | 15 commits, 4,000 lines or 14 days | 3 files and 100 lines |
+| deep | 40 commits, 15,000 lines or 30 days | 20 files and 2,000 lines |
+
+### The deep level: what to clean up
+
+The deep level runs tools that look at the whole program at once. Their output is not a list of errors but a list of suggestions, to read before a cleanup round. Each report is saved in `quality/reports/<step>.txt` (not part of git), and the run shows where.
+
+| Step | What it shows | Tool |
+|---|---|---|
+| `refactor-targets` | The TypeScript files most worth cleaning up, ranked by complexity, size, how many files depend on them, and unused code. Each comes with an estimate of the effort | `fallow health --targets` |
+| `duplicates` | Blocks of code that appear in more than one place | `fallow dupes` |
+| `change-coupling` | Pairs of files that nearly always change in the same commit, also across TypeScript and Rust. Such a pair often repeats a rule or a data shape that should live in one place | `scripts/quality/change-coupling.mjs` |
+| `rust-cycles` | Rust files that import each other in a circle, also over three or more files | `code-ranker check` (only when installed) |
+| `rust-structure` | Korsai's analysis across Rust functions | `korsai` (only when installed) |
+
+A step whose program is not installed is skipped and says so (`requires` in the settings). To install the optional tools: `cargo binstall code-ranker`, and Korsai from its release page. Code Ranker needs `cargo metadata` to have run once with a network connection.
+
+Read these reports with care. They point at places to look, not at mistakes. Fallow, for example, lists the source files of the example plugins as unused, because the app loads them in a way Fallow cannot see. Before acting on a suggestion, write a test that pins down the current behaviour first. When an agent splits a large function, the new parts should each make sense on their own; many small helpers that each take half of the old function's variables are not an improvement.
 
 ### Steps side by side
 
@@ -203,7 +252,7 @@ New findings are listed in full; accepted ones only as a count. The format name 
 ```json
 {
   "baseline": "quality/baseline.json",
-  "defaultTools": ["oxlint", "ipc"],
+  "defaultTools": ["oxlint", "ipc", "silent-catch", "architecture"],
   "tools": {
     "oxlint": { "description": "...", "command": ["npx", "--no-install", "oxlint", "--type-aware", "-f", "json", "src"], "format": "oxlint-json", "okExitCodes": [0, 1] },
     "clippy": { "description": "...", "command": ["cargo", "clippy", "--all-targets", "--message-format=json"], "cwd": "src-tauri", "format": "cargo-json" }
@@ -245,9 +294,67 @@ The tool's name is stored as `finding.tool`, so the baseline, the policy and the
 
 Only for a tool that has no SARIF or JSON output: add a converter function to `adapters.mjs` (it takes the text and returns `{ findings, failures }`), add it to `ADAPTERS`, and write tests for a normal run, an empty run and a broken run.
 
+## Checks for quickly written code
+
+Code that is written fast, by people or by AI tools, tends to have the same weak spots: errors that disappear without a trace, code that reaches into parts of the program where it does not belong, tests that pass without testing anything, and the same helper copied into several files. The checks below look for exactly those. Each one was tried out first, and each one caught a mistake that was planted on purpose before it was added here.
+
+| Check | What it looks for | Outcome of a new finding | When it runs |
+|---|---|---|---|
+| `silent-catch` | Error handlers that do nothing, such as `.catch(() => {})` | BLOCK | Every lint run |
+| `architecture` | Folders that import from folders they should not use, and import cycles | BLOCK | Every lint run |
+| Test rules in Oxlint | Tests that test nothing, forgotten `.only`, a missing `await` before an `expect` | BLOCK, or REVIEW for the milder ones | Every lint run |
+| `duplicates` | Blocks of code that were copied | Only counted | By hand: `npm run report:duplicates` |
+| Mutation testing | Tests that do not notice when the code changes | Only read by a person | By hand, see below |
+
+The old findings of each check are in the baseline, so only new ones fail.
+
+### Errors that disappear (`silent-catch`)
+
+When the program saves a file and the save fails, the error is passed to the error handler of that action. If the handler is empty, nobody hears about it: the screen shows the change, but it was never written to disk. `scripts/quality/check-silent-catch.mjs` finds these empty handlers in `src/` (tests are skipped).
+
+What to do with a finding:
+
+- If the error matters (a save, a write, a setting), handle it: show a message, log it, or pass it on. First write a test that makes the action fail, and check that the test notices the problem.
+- If the error really does not matter, keep the empty handler and write a short comment inside it that says why. For example `.catch(() => { /* the folder may already exist */ })`. The check accepts a handler with a comment, because the comment tells the next reader that it was a choice.
+
+### Folder rules (`architecture`)
+
+The file `.fallowrc.json` divides `src/` into zones (groups of folders), such as `commands`, `lib`, `stores`, `worker` and `components`, and lists which zones each zone may import from. For example, the background worker (`src/worker`) may not use the screen's stores (`src/stores`), because the worker runs without a screen. An import of only a type (`import type ...`) is allowed in a few places, because it disappears when the program is built. Test files are in their own zone and may import anything.
+
+The tool, Fallow, follows every kind of import, also relative paths like `../stores/...`. It also reports import cycles: two files that import each other, which can make one of them load before the other is ready. To add a folder to `src/`, add it to a zone in `.fallowrc.json`.
+
+### Test rules
+
+These rules from Oxlint's `vitest` plugin apply to test files only (`.oxlintrc.json`, in the section for tests):
+
+| Rule | Why |
+|---|---|
+| `no-focused-tests` | `it.only` makes the test runner skip all other tests in the file. It is easy to forget. |
+| `valid-expect` | An `expect(...).resolves` or `.rejects` without `await` never fails the test. |
+| `no-identical-title`, `no-standalone-expect` | Two tests with the same name, or an `expect` outside a test. |
+| `expect-expect` (REVIEW) | A test with no `expect` passes whatever the code does. |
+| `no-disabled-tests` (REVIEW) | A skipped test (`it.skip`) is shown, so it is not forgotten. |
+
+### Copied code (`duplicates`)
+
+`npm run report:duplicates` runs `fallow dupes` through the runner and only counts the copied blocks. Built files and copied libraries are left out through `ignorePatterns` in `.fallowrc.json`. To see where the copies are, run `npx fallow dupes`. Not every copy has to be merged: a repeated piece of screen layout is often fine. Copies of the same calculation are worth merging, because a fix in one copy is easily missed in the other.
+
+### Mutation testing
+
+A mutation tool makes a small change to the code, for example it turns `>` into `>=` or `true` into `false`, and then runs the tests. If the tests still pass, that change "survived": the tests did not notice it. A surviving change shows a test that is missing or too weak. Fallow can do this for TypeScript files. It is slow, because the tests run again for every change, so use it on one or two small files with pure logic at a time:
+
+```sh
+npx fallow mutation --plan src/lib/source-watch-config.ts        # only lists the changes; runs nothing
+npx fallow mutation src/lib/source-watch-config.ts --max-mutants 60 --concurrency 6
+```
+
+The second command took about 3 minutes for 60 changes. Do not add it to a check level, and do not aim for a fixed score. Read the surviving changes, and add a test where one shows a real gap.
+
 ## For coding agents
 
 - Run `npm run check` (the quick level) after editing, and `npm run quality` (the standard level) before committing. When the output says `full advised`, tell the user, and run `npm run quality:full` before pushing or deploying. It takes much longer.
+- When the output says `deep advised`, tell the user. The deep level only writes reports; run it when the user wants to plan a cleanup.
+- When a level says `SKIPPED`, nothing was checked. Tell the user why it was skipped. Use `--force` only when the user asks for the run anyway.
 - Run `node scripts/quality/run.mjs --changed` after editing; it only reports on what you touched. Run it without `--changed` before you finish.
 - Read the first line (the result and the counts) and the `next:` line. Use `--json` when you need to process the findings in a program.
 - Exit code 3 means a tool did not work. Do not conclude that the code is clean.
@@ -262,6 +369,8 @@ Only for a tool that has no SARIF or JSON output: add a converter function to `a
 | `findings.mjs` | The core logic: matching, outcomes, expiry dates, building and cleaning up baselines. |
 | `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
 | `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
+| `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
+| `change-coupling.mjs`, `coupling.mjs` | The change-coupling report of the deep level: pairs of files that keep changing in the same commits. |
 | `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |
 | `checks.mjs` | Logic only for the check levels: options, checking the settings, choosing steps (`when`, `changedArgs`), advising a full run, the text output. |
 | `report.mjs` | Writes `quality/report.html` and adds runs to the run log. `run.mjs` and `check.mjs` use it. |

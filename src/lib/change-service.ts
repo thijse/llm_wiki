@@ -11,10 +11,10 @@ import { createDirectory, deleteFile, parseHeldWrite, readFile, writeFile } from
 import { textVersion, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { extractOwnedSections, isProtectedFromIngest } from "@/lib/owned-sections"
-import { normalizePath } from "@/lib/path-utils"
+import { getFileStem, normalizePath } from "@/lib/path-utils"
 import { APPLY_PROPOSAL_ACTION } from "@/lib/review-actions"
 import { reviewIdFor, type ProposedChange, type ReviewItem } from "@/lib/review-items"
-import { reviews } from "@/ports"
+import { reviews, settings } from "@/ports"
 
 export type ChangeMode = "apply" | "propose" | "discussion"
 
@@ -200,7 +200,10 @@ export async function submitChangeset(options: {
     }
 
     const fullPath = `${pp}/${rel}`
-    const existing = await readFile(fullPath).catch(() => null)
+    const existing = await readFile(fullPath).catch(() => {
+      /* no file yet: this change creates the page */
+      return null
+    })
 
     if (existing !== null) {
       if (isProtectedFromAuthor(existing, options.author)) {
@@ -281,6 +284,26 @@ export async function submitChangeset(options: {
       continue
     }
     receipts.push({ path: rel, outcome: "written" })
+
+    // Keep the vector store in sync for every page written or deleted via submitChangeset.
+    try {
+      const embCfg = settings().embeddingConfig
+      if (embCfg?.enabled) {
+        const { embedPage, removePageEmbedding, wikiPageIdFromPath } = await import("@/lib/embedding")
+        const pageId = wikiPageIdFromPath(pp, fullPath)
+        if (action === "delete") {
+          await removePageEmbedding(pp, pageId)
+        } else if (typeof change.content === "string") {
+          const parsed = parseFrontmatter(change.content)
+          const title = typeof parsed.frontmatter?.title === "string" && parsed.frontmatter.title.trim()
+            ? parsed.frontmatter.title.trim()
+            : getFileStem(rel)
+          await embedPage(pp, pageId, title, change.content, embCfg)
+        }
+      }
+    } catch {
+      // Vector re-indexing is best-effort; never fail a committed wiki write.
+    }
   }
 
   return receipts

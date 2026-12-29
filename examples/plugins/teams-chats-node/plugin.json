@@ -14,6 +14,7 @@
   "capabilities": [
     "sources.submit",
     "sources.status",
+    "models.generate",
     "state.read",
     "state.write"
   ],
@@ -22,6 +23,12 @@
       "id": "run",
       "title": "Sync Teams chats",
       "description": "Import weekly chat transcripts and digests from Microsoft Teams or the export folder.",
+      "supportsCancel": true
+    },
+    {
+      "id": "re-render",
+      "title": "Re-render from cache",
+      "description": "Regenerate Teams source files from the local staging cache without fetching from Teams.",
       "supportsCancel": true
     },
     {
@@ -42,7 +49,7 @@
     }
   ],
   "configuration": {
-    "presets": ["connector-common", "cursor-window"],
+    "presets": ["connector-common", "cursor-window", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "sourceMode": "auto",
@@ -50,6 +57,10 @@
       "lookbackDays": 30,
       "selfName": "",
       "digestMaxMessages": 2,
+      "processSharedFiles": true,
+      "sharedFilesFolder": "",
+      "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal"
     }
   }

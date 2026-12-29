@@ -51,7 +51,7 @@ describe("resolveTaskLlmConfig", () => {
       "chat",
       fallback,
       { "custom-team": { apiKey: "team-key", model: "team-model", baseUrl: "https://gateway.example/v1" } },
-      { chatPresetId: "custom-team", ingestPresetId: null },
+      { chatPresetId: "custom-team", ingestPresetId: null, chatRole: "heavy", roleProfiles: { heavy: { presetId: "custom-team" } } },
       undefined,
       custom,
     )).toMatchObject({
@@ -60,6 +60,57 @@ describe("resolveTaskLlmConfig", () => {
       model: "team-model",
       customEndpoint: "https://gateway.example/v1",
     })
+  })
+
+  it("routes Chat and Ingest through their selected model roles", () => {
+    const configs = {
+      openai: { apiKey: "chat-key", model: "chat-model" },
+      anthropic: { apiKey: "ingest-key", model: "ingest-model" },
+    }
+    const routing = {
+      chatPresetId: null,
+      ingestPresetId: null,
+      chatRole: "medium" as const,
+      ingestRole: "light" as const,
+      roleProfiles: {
+        medium: { presetId: "openai" },
+        light: { presetId: "anthropic" },
+      },
+    }
+    expect(resolveTaskLlmConfig("chat", fallback, configs, routing)).toMatchObject({
+      provider: "openai", model: "chat-model",
+    })
+    expect(resolveTaskLlmConfig("ingest", fallback, configs, routing)).toMatchObject({
+      provider: "anthropic", model: "ingest-model",
+    })
+  })
+})
+
+describe("thinking level set on a role", () => {
+  const routing = (mode: "auto" | "off" | "low" | "high") => ({
+    chatPresetId: null,
+    ingestPresetId: null,
+    chatRole: "heavy" as const,
+    ingestRole: "light" as const,
+    roleProfiles: { light: { presetId: null, reasoning: { mode } }, heavy: { presetId: null, reasoning: { mode } } },
+  })
+  const withProvider = { ...fallback, reasoning: { mode: "medium" as const }, ingestReasoning: { mode: "off" as const } }
+
+  it("is used by ingest when the ingest role has one", () => {
+    const resolved = resolveTaskLlmConfig("ingest", withProvider, {}, routing("high"))
+    expect(resolved.ingestReasoning).toEqual({ mode: "high" })
+    expect(resolved.reasoning).toEqual({ mode: "medium" })
+  })
+
+  it("is used by chat when the chat role has one", () => {
+    const resolved = resolveTaskLlmConfig("chat", withProvider, {}, routing("low"))
+    expect(resolved.reasoning).toEqual({ mode: "low" })
+    expect(resolved.ingestReasoning).toEqual({ mode: "off" })
+  })
+
+  it("keeps the provider's setting when the role says auto", () => {
+    expect(resolveTaskLlmConfig("ingest", withProvider, {}, routing("auto")).ingestReasoning).toEqual({ mode: "off" })
+    expect(resolveTaskLlmConfig("chat", withProvider, {}, routing("auto")).reasoning).toEqual({ mode: "medium" })
   })
 })
 

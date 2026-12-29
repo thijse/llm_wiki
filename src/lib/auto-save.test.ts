@@ -31,6 +31,7 @@ import { useReviewStore } from "@/stores/review-store"
 import { useLintStore } from "@/stores/lint-store"
 import { useChatStore } from "@/stores/chat-store"
 import { useWikiStore } from "@/stores/wiki-store"
+import { useActivityStore } from "@/stores/activity-store"
 import type { ReviewItem } from "@/stores/review-store"
 
 function setProjectPath(path: string | null): void {
@@ -149,6 +150,40 @@ describe("auto-save project-switch guard", () => {
       disabledSkills: [],
     })
     expect(saveReviewItems).toHaveBeenCalled()
+  })
+
+  it("shows a failed background save in the Activity panel", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    useActivityStore.setState({ items: [] })
+    setProjectPath("/proj/A")
+    saveReviewItems.mockRejectedValueOnce(new Error("disk full"))
+    saveLintItems.mockRejectedValueOnce(new Error("read-only folder"))
+    saveChatHistory.mockRejectedValueOnce(new Error("no space"))
+
+    useReviewStore.setState({ items: [review("r1")] })
+    useLintStore.setState({ items: [{ id: "l1" } as never] })
+    useChatStore.setState({ conversations: [], messages: [] })
+    await vi.runAllTimersAsync()
+
+    const failed = useActivityStore.getState().items.filter((item) => item.status === "error")
+    expect(failed.map((item) => item.detail).sort()).toEqual(["disk full", "no space", "read-only folder"])
+  })
+
+  it("shows a failed save before a project switch and still suspends auto-save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    useActivityStore.setState({ items: [] })
+    setProjectPath("/proj/A")
+    saveLintItems.mockRejectedValueOnce(new Error("disk full"))
+
+    await flushAndSuspendAutoSave()
+
+    expect(useActivityStore.getState().items).toEqual([
+      expect.objectContaining({ status: "error", title: "Could not save the lint list", detail: "disk full" }),
+    ])
+    saveLintItems.mockClear()
+    useLintStore.setState({ items: [] })
+    vi.runAllTimers()
+    expect(saveLintItems).not.toHaveBeenCalled()
   })
 
   it("persists chat search preferences on flush", async () => {

@@ -214,6 +214,17 @@ describe("forgetProject", () => {
     expect(storage.has("scheduledImportConfig:C:/w/a")).toBe(false)
   })
 
+  it("reports a failed override save to the caller and still runs the next one", async () => {
+    const { saveProjectLlmOverride } = await import("./project-store")
+    seed()
+    failingWrites.add("projectLlmOverrides")
+    await expect(saveProjectLlmOverride("a", { enabled: false } as ProjectLlmOverride)).rejects.toThrow("cannot write")
+
+    failingWrites.clear()
+    await saveProjectLlmOverride("a", { enabled: false } as ProjectLlmOverride)
+    expect((storage.get("projectLlmOverrides") as Record<string, ProjectLlmOverride>).a).toEqual({ enabled: false })
+  })
+
   it("does not lose the deletion to an in-flight override save", async () => {
     const { forgetProject, saveProjectLlmOverride } = await import("./project-store")
     seed()

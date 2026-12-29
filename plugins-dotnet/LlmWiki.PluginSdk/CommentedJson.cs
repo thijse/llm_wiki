@@ -26,7 +26,7 @@ public static class CommentedJson
     private static string StripBom(string text) =>
         text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
 
-    public static string StripComments(string rawText)
+    public static string StripJsonComments(string rawText)
     {
         var input = StripBom(rawText);
         var len = input.Length;
@@ -136,10 +136,24 @@ public static class CommentedJson
     }
 
     public static JsonDocument ParseDocument(string rawText) =>
-        JsonDocument.Parse(StripComments(rawText));
+        JsonDocument.Parse(StripJsonComments(rawText));
 
-    public static T? Deserialize<T>(string rawText, JsonSerializerOptions? options = null) =>
-        JsonSerializer.Deserialize<T>(StripComments(rawText), options);
+    public static (JsonElement Parsed, string FormattedText) EnsureCommentHeaderOnRawJson(
+        string rawText,
+        IEnumerable<string>? defaultHeader = null)
+    {
+        using var doc = ParseDocument(rawText);
+        var parsed = doc.RootElement.Clone();
+        var normalized = StripBom(rawText).Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
+        var existing = ExtractJsonComments(normalized);
+        var header = FormatCommentBlock(defaultHeader);
+        return string.IsNullOrEmpty(existing.Header) && !string.IsNullOrEmpty(header)
+            ? (parsed, $"{header}\n{normalized.TrimStart()}\n")
+            : (parsed, $"{normalized}\n");
+    }
+
+    public static T? ParseCommentedJson<T>(string rawText, JsonSerializerOptions? options = null) =>
+        JsonSerializer.Deserialize<T>(StripJsonComments(rawText), options);
 
     public static string FormatCommentBlock(IEnumerable<string>? lines)
     {
@@ -228,7 +242,7 @@ public static class CommentedJson
         public string? CapturedId { get; set; }
     }
 
-    public static ExtractedJsonComments ExtractComments(string? rawText)
+    public static ExtractedJsonComments ExtractJsonComments(string? rawText)
     {
         var propComments = new Dictionary<string, string>(StringComparer.Ordinal);
         var itemComments = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -388,12 +402,12 @@ public static class CommentedJson
     private static IEnumerable<string> IndentMultiline(string block, string indent) =>
         block.Split('\n').Select(line => string.IsNullOrWhiteSpace(line) ? $"{indent}//" : $"{indent}{line}");
 
-    public static string Stringify(
+    public static string StringifyCommentedJson(
         object? value,
         IEnumerable<string>? defaultHeader = null,
         string? existingText = null)
     {
-        var existing = ExtractComments(existingText);
+        var existing = ExtractJsonComments(existingText);
         var header = !string.IsNullOrEmpty(existing.Header)
             ? existing.Header
             : FormatCommentBlock(defaultHeader);

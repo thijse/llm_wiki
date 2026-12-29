@@ -2424,16 +2424,28 @@ function startPluginWorker(definition) {
 					};
 				}
 			},
-			models: { generate: async (opts) => {
-				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
-				if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
-				return {
-					text: res.text,
-					role: typeof res.role === "string" ? res.role : opts.role ?? "light",
-					provider: typeof res.provider === "string" ? res.provider : "",
-					model: typeof res.model === "string" ? res.model : ""
-				};
-			} },
+			models: {
+				generate: async (opts) => {
+					const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
+					return {
+						text: res.text,
+						role: typeof res.role === "string" ? res.role : opts.role ?? "light",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				},
+				describeImage: async (opts) => {
+					const res = await peer.request("models.describeImage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.describeImage reply");
+					return {
+						text: res.text,
+						role: "vision",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				}
+			},
 			changes: { submit: async (changes, defaultMode) => {
 				const res = await peer.request("changes.submit", {
 					changes,
@@ -2453,8 +2465,33 @@ function startPluginWorker(definition) {
 			} },
 			sources: {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
-				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
+				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
+				triage: async (opts) => {
+					const res = await peer.request("sources.triage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.decisions)) throw new Error("Invalid sources.triage reply");
+					return res;
+				}
 			},
+			staging: {
+				read: async (id) => {
+					const res = await peer.request("staging.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !isRecord$1(res.item)) return null;
+					return res.item;
+				},
+				write: async (record) => {
+					await peer.request("staging.write", record, { signal: cancelController.signal });
+				},
+				list: async () => {
+					const res = await peer.request("staging.list", {}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.items)) return [];
+					return res.items;
+				}
+			},
+			attachments: { process: async (att) => {
+				const res = await peer.request("attachments.process", att, { signal: cancelController.signal });
+				if (!isRecord$1(res) || typeof res.name !== "string") throw new Error("Invalid attachments.process reply");
+				return res;
+			} },
 			files: {
 				read: async (id) => {
 					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
@@ -2476,6 +2513,7 @@ function startPluginWorker(definition) {
 					return {
 						id: typeof res.id === "string" ? res.id : id,
 						path: res.path,
+						exists: true,
 						text: res.text,
 						data: res.data
 					};
@@ -2543,7 +2581,7 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 	const confirmLargeDelete = raw.confirmLargeDelete === true;
 	const useAiTriage = raw.useAiTriage === true;
 	const roleRaw = raw.modelRole;
-	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	const modelRole = roleRaw === "medium" || roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
 	let sourceFolder = "";
 	for (const key of folderKeys) {
 		const candidate = raw[key];
@@ -2695,6 +2733,7 @@ async function syncAiChats(ctx) {
 	const minTurns = typeof ctx.config.minTurns === "number" ? Math.max(1, Math.floor(ctx.config.minTurns)) : 1;
 	const kept = conversations.filter((c) => c.turns.filter((t) => t.role === "user").length >= minTurns);
 	const records = [];
+	const triageTextById = /* @__PURE__ */ new Map();
 	for (const conv of kept) {
 		const hash = (await contentVersionHex(conv.id)).slice(0, 6);
 		const slug = slugify(conv.title);
@@ -2714,8 +2753,10 @@ async function syncAiChats(ctx) {
 			""
 		];
 		for (const turn of conv.turns) lines.push(`## ${turn.role === "user" ? "User" : "Assistant"}`, "", turn.text, "");
+		const id = `ai-chat:${conv.dateOnly}:${hash}`;
+		triageTextById.set(id, [`Title: ${conv.title}`, ...conv.turns.filter((t) => t.role === "user").map((t) => `Question: ${t.text}`)].join("\n"));
 		records.push({
-			id: `ai-chat:${conv.dateOnly}:${hash}`,
+			id,
 			title: conv.title,
 			date: conv.dateOnly,
 			relativePath: `ai-chats/ai-chat-${conv.dateOnly}-${slug}-${hash}.md`,
@@ -2724,8 +2765,35 @@ async function syncAiChats(ctx) {
 			content: `${lines.join("\n").trimEnd()}\n`
 		});
 	}
+	let kept2 = records;
+	if (records.length > 0 && !ctx.dryRun) {
+		const triage = await ctx.sources.triage({
+			useAi: common.useAiTriage,
+			candidates: records.map((r) => ({
+				id: r.id,
+				title: r.title,
+				content: r.content,
+				triageText: triageTextById.get(r.id),
+				date: r.date,
+				relativePath: r.relativePath,
+				dataClass: r.dataClass,
+				tags: r.tags,
+				messageCount: Number(/^questions: (\d+)$/m.exec(r.content)?.[1] ?? 1)
+			}))
+		});
+		const byId = new Map(triage.decisions.map((d) => [d.id, d]));
+		kept2 = records.flatMap((r) => {
+			const dec = byId.get(r.id);
+			if (!dec) return [r];
+			if (dec.action !== "high") return [];
+			return [{
+				...r,
+				content: dec.inShortBlock ? `${dec.inShortBlock}\n\n${dec.redactedContent}` : dec.redactedContent
+			}];
+		});
+	}
 	return submitConnectorBatch(ctx, {
-		records,
+		records: kept2,
 		checkpoint: `ai-chats:${records.length}`,
 		listingMode: "cursor",
 		itemLabel: "conversation",

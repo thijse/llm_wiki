@@ -11,7 +11,7 @@ import {
 import type { FileNode, WikiProject } from "@/types/wiki"
 import { withWriteAuthor } from "@/commands/write-context"
 import { isAbsolutePath, normalizePath } from "@/lib/path-utils"
-import type { ScheduledImportConfig, SourceWatchConfig } from "@/stores/wiki-store"
+import type { ScheduledImportConfig, SourceFileFilters, SourceWatchConfig } from "@/stores/wiki-store"
 import {
   loadScheduledImportConfig,
   loadSourceWatchConfig,
@@ -19,7 +19,7 @@ import {
 } from "@/lib/project-store"
 import {
   isPathAllowedBySourceWatch,
-  normalizeSourceWatchConfig,
+  normalizeSourceFileFilters,
 } from "@/lib/source-watch-config"
 import {
   deleteSourceFile,
@@ -59,6 +59,8 @@ interface ImportDbStore {
 type ScanOptions = {
   runId?: number
   allowInactive?: boolean
+  /** The folder's own filters; without them the saved ones are used. */
+  filters?: SourceFileFilters
   sourceWatchConfig?: SourceWatchConfig
   /** The user confirmed that the files missing from the folder were deleted on purpose. */
   confirmRemovals?: boolean
@@ -544,13 +546,15 @@ async function scanAndImportAsAuthor(
     }
 
     const tree = await listDirectory(importRoot)
-    const sourceWatchConfig = normalizeSourceWatchConfig(
-      options.sourceWatchConfig ??
+    const filters = normalizeSourceFileFilters(
+      options.filters ??
+        (await loadScheduledImportConfig(projectPath))?.filters ??
+        options.sourceWatchConfig ??
         (isCurrentProject(project.id)
           ? settings().sourceWatchConfig
           : await loadSourceWatchConfig(project.id)),
     )
-    const maxFileSizeBytes = sourceWatchConfig.maxFileSizeMb * 1024 * 1024
+    const maxFileSizeBytes = filters.maxFileSizeMb * 1024 * 1024
     const db = await loadImportDb(projectPath, importRoot)
     const nextDb: ImportDb = { files: {}, lastScan: Date.now() }
     const nextStatCache: Record<string, ImportStat> = {}
@@ -567,7 +571,7 @@ async function scanAndImportAsAuthor(
         if (
           shouldSkipScheduledImportFile(projectPath, sourcePath) ||
           shouldSkipScheduledImportConfigFile(sourcePath) ||
-          !isPathAllowedBySourceWatch(sourcePath, sourceWatchConfig) ||
+          !isPathAllowedBySourceWatch(sourcePath, filters) ||
           !isIngestableSourcePath(sourcePath)
         ) {
           continue
@@ -581,7 +585,7 @@ async function scanAndImportAsAuthor(
 
         const size = await getFileSize(sourcePath)
         if (size > Math.min(MAX_SCHEDULED_IMPORT_BYTES, maxFileSizeBytes)) {
-          const limitMb = Math.min(100, sourceWatchConfig.maxFileSizeMb)
+          const limitMb = Math.min(100, filters.maxFileSizeMb)
           console.warn(
             `[scheduled-import] skipping ${sourcePath}: ${(size / 1024 / 1024).toFixed(1)} MB exceeds ${limitMb} MB limit`,
           )
@@ -783,6 +787,7 @@ async function runScheduledImportSweep(
     await scanAndImport(project, config.path, {
       runId,
       allowInactive: project.id !== activeProject.id,
+      filters: config.filters,
     })
   }
 }

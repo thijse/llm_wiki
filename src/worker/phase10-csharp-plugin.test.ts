@@ -266,4 +266,94 @@ describe("Phase 10 C# Outlook Mail Connector plugin", () => {
     expect(run2.stats?.messagesRead).toBe(0)
     expect(run2.summary).toContain("No new Outlook messages")
   }, 30_000)
+
+  it("installs and runs outlook-meetings-csharp and outlook-people-csharp over JSON-RPC stdio", async () => {
+    if (!dotnetAvailable) return
+
+    const meetingsDir = path.join(REPO_ROOT, "examples/plugins/outlook-meetings-csharp")
+    const peopleDir = path.join(REPO_ROOT, "examples/plugins/outlook-people-csharp")
+    for (const dir of [meetingsDir, peopleDir]) {
+      const binDir = path.join(dir, "bin")
+      const exePath = path.join(binDir, path.basename(CSHARP_EXE))
+      const exists = await fs.access(exePath).then(() => true).catch(() => false)
+      if (!exists) {
+        await fs.mkdir(binDir, { recursive: true })
+        await fs.cp(path.join(CSHARP_PLUGIN_DIR, "bin"), binDir, { recursive: true })
+      }
+    }
+
+    const registry = new PluginRegistry(pluginRoot)
+    const hostBridge: HostBridge = {
+      assignJob: async () => {},
+      releaseJob: async () => {},
+      getCredential: async () => null,
+    }
+    const runner = new PluginRunner(registry, hostBridge)
+
+    await registry.installFromFolder(meetingsDir)
+    await registry.installFromFolder(peopleDir)
+    await registry.saveSettings({
+      pluginId: "outlook-people",
+      scope: "global",
+      values: { updatePersonPages: true },
+    })
+
+    await fs.mkdir(path.join(projectDir, "wiki/people"), { recursive: true })
+    await fs.writeFile(
+      path.join(projectDir, "wiki/people/sara-lind.md"),
+      "---\ntitle: Sara Lind\n---\n\n# Sara Lind\n",
+      "utf8",
+    )
+
+    const meetingsRun = await runner.run({
+      pluginId: "outlook-meetings",
+      projectPath: projectDir,
+      input: {
+        fixtureMeetings: [
+          {
+            entryId: "mtg-1",
+            subject: "Architecture Weekly",
+            organizerName: "Sara Lind",
+            attendees: ["Sara Lind", "Jan Jansen"],
+            startUtc: "2026-12-22T09:00:00Z",
+            endUtc: "2026-12-22T10:00:00Z",
+            location: "Room A",
+            isRecurring: true,
+            recurrenceId: "rec-arch",
+            bodyText: "Agenda: review API contracts.",
+          },
+        ],
+      },
+    })
+    expect(meetingsRun.state).toBe("done")
+    expect(meetingsRun.stats?.meetingsRead).toBe(1)
+    expect(meetingsRun.stats?.sourcesAccepted).toBe(1)
+
+    const peopleRun = await runner.run({
+      pluginId: "outlook-people",
+      projectPath: projectDir,
+      input: {
+        fixturePeople: [
+          {
+            displayName: "Sara Lind",
+            email: "sara@example.org",
+            jobTitle: "Chief Architect",
+            department: "Platform",
+            officeLocation: "Building A",
+            managerName: "Elena Rostova",
+            directReports: ["Jan Jansen"],
+          },
+        ],
+      },
+    })
+    expect(peopleRun.state).toBe("done")
+    expect(peopleRun.stats?.profiles).toBe(1)
+    expect(peopleRun.stats?.sourcesAccepted).toBe(1)
+
+    const personSrc = await fs.readFile(
+      path.join(projectDir, "raw/sources/outlook/outlook-people-directory.md"),
+      "utf8",
+    )
+    expect(personSrc).toContain("Chief Architect")
+  }, 30_000)
 })

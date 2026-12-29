@@ -13,7 +13,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 async function runSemanticLinker(ctx: PluginRunContext) {
   const maxPages = typeof ctx.config.maxPages === "number" ? ctx.config.maxPages : 15
   const publication = ctx.config.publication === "apply" ? "apply" : "propose"
-  const role = ctx.config.modelRole === "heavy" || ctx.config.modelRole === "vision"
+  const role = ctx.config.modelRole === "medium" || ctx.config.modelRole === "heavy" || ctx.config.modelRole === "vision"
     ? ctx.config.modelRole
     : "light"
 

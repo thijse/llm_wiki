@@ -1,3 +1,4 @@
+import { runHubReview } from "@/lib/hub-maintenance"
 import { runListBuilder } from "@/lib/list-builder"
 import {
   applyPeopleReviewDecision,
@@ -17,10 +18,15 @@ import {
 } from "@/lib/people-rules"
 import { stringifyCommentedJson } from "@/lib/commented-json"
 import { runSourceListLinker } from "@/lib/source-list-linker"
+import {
+  getTriageInboxItems,
+  resolveTriageInboxItem,
+  type TriageResolutionAction,
+} from "@/lib/triage-inbox-service"
 import type { RpcPeer } from "@/rpc/peer"
 import { isRecord, stringParam } from "@/rpc/params"
 
-export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
+export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "hub-review" | "all"
 
 let activeController: AbortController | null = null
 
@@ -36,6 +42,7 @@ export async function runLibrarians(
   listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
   sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
   peopleNameResolver?: Awaited<ReturnType<typeof runPeopleNameResolver>>
+  hubReview?: Awaited<ReturnType<typeof runHubReview>>
 }> {
   if (activeController) {
     throw new Error("A librarian run is already in progress")
@@ -47,6 +54,7 @@ export async function runLibrarians(
       listBuilder?: Awaited<ReturnType<typeof runListBuilder>>
       sourceListLinker?: Awaited<ReturnType<typeof runSourceListLinker>>
       peopleNameResolver?: Awaited<ReturnType<typeof runPeopleNameResolver>>
+      hubReview?: Awaited<ReturnType<typeof runHubReview>>
     } = {}
     if (id === "list-builder" || id === "all") {
       out.listBuilder = await runListBuilder(projectPath, { signal: controller.signal, trigger })
@@ -56,6 +64,10 @@ export async function runLibrarians(
     }
     if (id === "people-name-resolver" || id === "all") {
       out.peopleNameResolver = await runPeopleNameResolver(projectPath, { signal: controller.signal, trigger })
+    }
+    // Not part of "all": it calls the heavy model, so it only runs when asked for by name.
+    if (id === "hub-review") {
+      out.hubReview = await runHubReview(projectPath, { trigger })
     }
     return out
   } finally {
@@ -70,7 +82,8 @@ export function registerLibrarianService(peer: RpcPeer): void {
     const id: LibrarianId =
       rawId === "list-builder" ||
       rawId === "source-list-linker" ||
-      rawId === "people-name-resolver"
+      rawId === "people-name-resolver" ||
+      rawId === "hub-review"
         ? rawId
         : "all"
     const trigger = isRecord(params) && typeof params.trigger === "string" ? params.trigger : undefined
@@ -133,5 +146,22 @@ export function registerLibrarianService(peer: RpcPeer): void {
       return { text: saved.text }
     }
     throw new Error(`Unknown people file "${fileId}"`)
+  })
+  peer.handle("triage.listInbox", (params) => {
+    return getTriageInboxItems(stringParam(params, "projectPath"))
+  })
+  peer.handle("triage.resolve", (params) => {
+    const p = isRecord(params) ? params : {}
+    const actionRaw = p.action
+    const action: TriageResolutionAction =
+      actionRaw === "work-low" || actionRaw === "personal" || actionRaw === "skip"
+        ? actionRaw
+        : "work-high"
+    return resolveTriageInboxItem(
+      stringParam(params, "projectPath"),
+      stringParam(params, "pluginId"),
+      stringParam(params, "itemId"),
+      action,
+    )
   })
 }

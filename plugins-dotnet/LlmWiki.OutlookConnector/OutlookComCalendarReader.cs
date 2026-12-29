@@ -8,7 +8,7 @@ namespace LlmWiki.OutlookConnector;
 
 public interface ICalendarSourceReader
 {
-    HealthStatus CheckHealth();
+    PluginHealthStatus CheckHealth();
     IReadOnlyList<CalendarMeetingItem> ReadMeetingsSince(
         DateTimeOffset sinceUtc,
         CancellationToken cancellationToken);
@@ -22,21 +22,21 @@ public sealed class OutlookComCalendarReader : ICalendarSourceReader
     private const int OlFolderCalendar = 9;
     private const int AppointmentItemClass = 26; // olAppointment
 
-    public HealthStatus CheckHealth()
+    public PluginHealthStatus CheckHealth()
     {
         if (!OperatingSystem.IsWindows())
         {
-            return new HealthStatus(false, "Classic Outlook COM is only supported on Windows");
+            return new PluginHealthStatus(false, "Classic Outlook COM is only supported on Windows");
         }
 
         var app = TryGetActiveOutlookOnWindows();
         if (app is null)
         {
-            return new HealthStatus(false, "Classic Outlook is not running");
+            return new PluginHealthStatus(false, "Classic Outlook is not running");
         }
 
         ReleaseCom(app);
-        return new HealthStatus(true);
+        return new PluginHealthStatus(true);
     }
 
     public IReadOnlyList<CalendarMeetingItem> ReadMeetingsSince(

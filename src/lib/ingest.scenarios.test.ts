@@ -304,6 +304,27 @@ describe("ingest scenarios (fixture-driven)", () => {
     expect(merge?.find((m) => m.role === "system")?.content).toContain("Why the page looks the way it does")
   })
 
+  it("refuses a restricted source for a cloud provider unless the data policy allows it", async () => {
+    const scenario = ingestScenarios[0]
+    ctx = await setup(scenario)
+    const sourceFullPath = path.join(ctx.tmp.path, scenario.source.path)
+    const original = await readFileRaw(sourceFullPath)
+    await writeFileRaw(sourceFullPath, `---\ntitle: Secret\ndata_class: restricted\n---\n${original}`)
+
+    await expect(
+      autoIngest(ctx.tmp.path, sourceFullPath, useWikiStore.getState().llmConfig),
+    ).rejects.toThrow(/marked restricted/)
+    expect(streamCallCount).toBe(0)
+
+    await fs.mkdir(path.join(ctx.tmp.path, ".llm-wiki"), { recursive: true })
+    await writeFileRaw(
+      path.join(ctx.tmp.path, ".llm-wiki", "data-policy.json"),
+      JSON.stringify({ allowedRestrictedProviders: ["openai"] }),
+    )
+    const written = await autoIngest(ctx.tmp.path, sourceFullPath, useWikiStore.getState().llmConfig)
+    expect(written.length).toBeGreaterThan(0)
+  })
+
   it("serializes concurrent ingestion of the same source and reuses its cache", async () => {
     const scenario = ingestScenarios[0]
     ctx = await setup(scenario)

@@ -13,6 +13,8 @@ import { basedOn, currentWriteAuthor, withWriteAuthor } from "@/commands/write-c
 import { getRecentChanges, moveChangeRecords } from "@/commands/change-records"
 import { streamChat } from "@/lib/llm-client"
 import { streamIngestChat } from "@/lib/ingest-llm-stream"
+import { resolveModelRoleConfig } from "@/lib/llm-task-routing"
+import { readProjectInstructionFile } from "@/lib/project-instructions"
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
 import { activity as activityPort, chat, reviews, runs, settings, workspace } from "@/ports"
 import { parseWithMineruResult } from "@/lib/mineru"
@@ -32,6 +34,7 @@ import { loadCombinedSchema } from "@/lib/schema-addenda"
 import { mergePageContent, type MergeFn } from "@/lib/page-merge"
 import { withProjectLock } from "@/lib/project-mutex"
 import { parseFrontmatter } from "@/lib/frontmatter"
+import { assertContentAllowedForProvider } from "@/lib/platform-services"
 import { makeQuerySlug } from "@/lib/wiki-filename"
 import type { FileNode } from "@/types/wiki"
 import {
@@ -362,7 +365,21 @@ function resolveCaptionConfig(
   mainLlm: LlmConfig,
 ): LlmConfig | null {
   if (!mm.enabled) return null
-  if (mm.useMainLlm) return mainLlm
+  // Role configuration is the primary source for new installs. Keep the
+  // dedicated caption endpoint only as a legacy fallback while it remains in
+  // saved settings.
+  const state = settings()
+  const vision = resolveModelRoleConfig(
+    "vision",
+    mainLlm,
+    state.providerConfigs,
+    state.taskModelRouting,
+    state.customLlmPresets,
+  )
+  if (state.taskModelRouting.roleProfiles?.vision?.presetId || state.taskModelRouting.roleProfiles?.vision?.model) {
+    return vision
+  }
+  if (mm.useMainLlm) return vision
   return {
     provider: mm.provider,
     apiKey: mm.apiKey,
@@ -815,11 +832,20 @@ async function autoIngestImpl(
 
   const [sourceContent, rawSchema, purpose, index, overview] = await Promise.all([
     tryReadSourceTextFile(sp),
-    tryReadFile(`${pp}/schema.md`),
-    tryReadFile(`${pp}/purpose.md`),
+    readProjectInstructionFile(pp, "schema.md"),
+    readProjectInstructionFile(pp, "purpose.md"),
     tryReadFile(`${pp}/wiki/index.md`),
     tryReadFile(`${pp}/wiki/overview.md`),
   ])
+  try {
+    await assertContentAllowedForProvider(pp, llmConfig.provider, sourceContent, `Source "${fileName}"`)
+  } catch (err) {
+    activity.updateItem(activityId, {
+      status: "error",
+      detail: err instanceof Error ? err.message : String(err),
+    })
+    throw err
+  }
   const schema = await loadCombinedSchema(rawSchema)
   if (settings().sourceWatchConfig.persistExtractedMarkdown) {
     try {
@@ -1917,7 +1943,10 @@ async function updateWikiIndexDeterministically(
   if (candidates.length === 0) return false
 
   const indexPath = `${projectPath}/wiki/index.md`
-  const indexOnDisk = await readFile(indexPath).catch(() => null)
+  const indexOnDisk = await readFile(indexPath).catch(() => {
+    /* no index yet: start from an empty one */
+    return null
+  })
   const index = indexOnDisk ?? "# Wiki Index\n"
   const knownTargets = new Set(
     Array.from(index.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g))
@@ -1973,7 +2002,10 @@ async function updateWikiOverviewDeterministically(
   if (candidates.length === 0) return false
 
   const overviewPath = `${projectPath}/wiki/overview.md`
-  const overviewOnDisk = await readFile(overviewPath).catch(() => null)
+  const overviewOnDisk = await readFile(overviewPath).catch(() => {
+    /* no overview yet: start from the template below */
+    return null
+  })
   const overview = overviewOnDisk ?? [
     "---",
     "type: overview",
@@ -2602,7 +2634,12 @@ async function writeFileBlocks(
           sourceChanged && existing && isOwnedOnlyBySource(existing, sourceFileName),
         )
         const recentChanges = existing
-          ? (await getRecentChanges(projectPath, fullPath, "ingest").catch(() => null))?.note
+          ? (
+              await getRecentChanges(projectPath, fullPath, "ingest").catch(() => {
+                /* the change history is only a hint for the AI; merge without it */
+                return null
+              })
+            )?.note
           : undefined
         const merged = await mergePageContent(
           content,
@@ -4267,10 +4304,11 @@ export async function startIngest(
 
   const [sourceContent, rawSchema, purpose, index] = await Promise.all([
     tryReadSourceTextFile(sp),
-    tryReadFile(`${pp}/wiki/schema.md`),
-    tryReadFile(`${pp}/wiki/purpose.md`),
+    readProjectInstructionFile(pp, "schema.md"),
+    readProjectInstructionFile(pp, "purpose.md"),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
+  await assertContentAllowedForProvider(pp, llmConfig.provider, sourceContent, `Source "${getFileName(sp)}"`)
   const schema = await loadCombinedSchema(rawSchema)
 
   const systemPrompt = [
@@ -4356,7 +4394,7 @@ async function executeIngestWritesImpl(
     : null
 
   const [rawSchema, index] = await Promise.all([
-    tryReadFile(`${pp}/wiki/schema.md`),
+    readProjectInstructionFile(pp, "schema.md"),
     tryReadFile(`${pp}/wiki/index.md`),
   ])
   const schema = await loadCombinedSchema(rawSchema)

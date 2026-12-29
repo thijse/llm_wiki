@@ -8,6 +8,7 @@
 import { createDirectory, fileExists, readFile, writeFile, writeFileAtomic } from "@/commands/fs"
 import { invoke } from "@/commands/host"
 import { withWriteAuthor } from "@/commands/write-context"
+import { loadAliasCatalog, matchAliasCatalogForText } from "@/lib/alias-catalog"
 import {
   enqueueInactiveProjectBatch,
   getQueue,
@@ -16,6 +17,7 @@ import {
 import { normalizePath } from "@/lib/path-utils"
 import { contentVersionHex, type DataClass } from "@/lib/platform-services"
 import { ensureProjectId } from "@/lib/project-identity"
+import { isSourceExcluded, loadSourceExclusions } from "@/lib/source-exclusions"
 import {
   sourceIdentityForPath,
   sourceSummarySlugFromIdentity,
@@ -190,10 +192,15 @@ export async function submitSourceBatch(options: {
   const projectId = options.projectId ?? (await ensureProjectId(pp))
   const author = options.author ?? `plugin:${options.importerId}`
   const state = await loadImporterState(pp, options.importerId)
+  const [excludePatterns, aliasCatalog] = await Promise.all([
+    loadSourceExclusions(pp),
+    loadAliasCatalog(pp),
+  ])
   const receipts: SourceReceipt[] = []
   const warnings: string[] = []
   const toEnqueue: Array<{ sourcePath: string; folderContext: string }> = []
   const seenIds = new Set<string>()
+  const excludedDeleteIds: string[] = []
   const isActiveProject = getQueueProjectId() === projectId
 
   for (const rec of options.records) {
@@ -207,18 +214,48 @@ export async function submitSourceBatch(options: {
       })
       continue
     }
+
+    if (
+      isSourceExcluded(excludePatterns, {
+        id,
+        title: rec.title,
+        relativePath: rec.relativePath,
+        contentHeader: rec.content.slice(0, 600),
+      })
+    ) {
+      if (state.items[id]) excludedDeleteIds.push(id)
+      receipts.push({
+        id,
+        path: rec.relativePath ?? "",
+        status: "rejected",
+        reason: "Excluded by .llm-wiki/exclude.txt",
+      })
+      continue
+    }
+
     seenIds.add(id)
+
+    const matchedProjects = matchAliasCatalogForText(
+      aliasCatalog,
+      `${rec.title}\n${rec.content.slice(0, 3_000)}`,
+    )
+    const enrichedRecord: SourceSubmissionRecord = matchedProjects.length > 0
+      ? {
+          ...rec,
+          projects: Array.from(new Set([...(rec.projects ?? []), ...matchedProjects])),
+        }
+      : rec
 
     const known = state.items[id]
     let relPath: string
-    if (rec.relativePath) {
-      const validated = validateCustomSourceRelPath(rec.relativePath)
+    if (enrichedRecord.relativePath) {
+      const validated = validateCustomSourceRelPath(enrichedRecord.relativePath)
       if (!validated) {
         receipts.push({
           id,
-          path: rec.relativePath,
+          path: enrichedRecord.relativePath,
           status: "rejected",
-          reason: `Unsafe source path "${rec.relativePath}"`,
+          reason: `Unsafe source path "${enrichedRecord.relativePath}"`,
         })
         continue
       }
@@ -235,10 +272,10 @@ export async function submitSourceBatch(options: {
     } else if (known) {
       relPath = known.relativePath
     } else {
-      relPath = await defaultSourceRelPath(options.importerId, rec)
+      relPath = await defaultSourceRelPath(options.importerId, enrichedRecord)
     }
 
-    const markdown = formatSourceMarkdown(options.importerId, rec)
+    const markdown = formatSourceMarkdown(options.importerId, enrichedRecord)
     let sizeWarning: string | undefined
     if (markdown.length > MAX_RECOMMENDED_CHARS) {
       sizeWarning = `Source "${id}" is ${markdown.length} characters (recommended under ${MAX_RECOMMENDED_CHARS})`
@@ -285,13 +322,28 @@ export async function submitSourceBatch(options: {
     })
   }
 
-  // Handle deletions according to section 14.3 safety rules.
+  // Handle deletions according to section 14.3 safety rules + exclusions pruning.
+  if (excludePatterns.length > 0) {
+    for (const [id, entry] of Object.entries(state.items)) {
+      if (
+        !excludedDeleteIds.includes(id) &&
+        isSourceExcluded(excludePatterns, { id, relativePath: entry.relativePath })
+      ) {
+        excludedDeleteIds.push(id)
+      }
+    }
+  }
+
   const listingMode = options.listingMode ?? "cursor"
-  let candidateDeleteIds: string[] = []
+  let candidateDeleteIds: string[] = [...excludedDeleteIds]
   if (listingMode === "cursor") {
-    candidateDeleteIds = (options.deletedIds ?? []).filter((id) => Boolean(state.items[id]))
+    for (const id of options.deletedIds ?? []) {
+      if (state.items[id] && !candidateDeleteIds.includes(id)) candidateDeleteIds.push(id)
+    }
   } else if (listingMode === "full" && options.completeListing === true) {
-    candidateDeleteIds = Object.keys(state.items).filter((id) => !seenIds.has(id))
+    for (const id of Object.keys(state.items)) {
+      if (!seenIds.has(id) && !candidateDeleteIds.includes(id)) candidateDeleteIds.push(id)
+    }
   }
 
   const deletedPaths: string[] = []

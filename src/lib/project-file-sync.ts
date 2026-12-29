@@ -208,10 +208,10 @@ export async function rescanProjectFileSync(
   return paths
 }
 
-/** "Check now" on the Activity page: a rescan of the project's files, recorded as a run. */
+/** "Check now" on the Sources folder card: a rescan of the project's files, recorded as a run. */
 export async function checkSourcesNow(project: WikiProject): Promise<void> {
   const run = runs().start({
-    activity: "ingest",
+    activity: "source-folder",
     projectPath: normalizePath(project.path),
     trigger: "manual check",
     step: "Checking the project's files for new or changed sources",

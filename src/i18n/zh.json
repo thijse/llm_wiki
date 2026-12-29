@@ -496,8 +496,20 @@
     "issues": "{{count}} 个问题",
     "issues_plural": "{{count}} 个问题"
   },
+  "triageReview": {
+    "title": "待筛选收件箱",
+    "description": "经过两轮自动筛选后仍不确定的条目会暂存于此，不会写入 raw/sources/。你的决定会锁定判断并指导后续运行。",
+    "empty": "当前没有等待筛选的条目。",
+    "suggestedSummary": "建议摘要",
+    "actions": {
+      "workHigh": "工作（完整来源）",
+      "workLow": "工作（仅摘要）",
+      "personal": "个人（排除）",
+      "skip": "跳过"
+    }
+  },
   "review": {
-    "tabs": { "items": "待审阅 ({{count}})", "people": "人物 ({{count}})", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
+    "tabs": { "items": "待审阅 ({{count}})", "people": "人物 ({{count}})", "triage": "筛选收件箱", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
     "title": "待审阅",
     "clearResolved": "清除已解决",
     "refresh": "刷新",
@@ -611,7 +623,14 @@
         "title": "活动",
         "description": "配置每个导入器、整理器和维护任务，并选择它们的运行方式。",
         "builtInGroup": "内置活动",
-        "pluginsGroup": "连接器与整理器插件",
+        "pluginsGroup": "插件活动",
+        "builtInBadge": "内置",
+        "pluginBadge": "插件",
+        "groupBy": "分组方式",
+        "sortBy": "排序方式",
+        "origin": "内置或插件",
+        "activityType": "活动类型",
+        "activityName": "名称",
         "managePlugins": "安装或重新加载插件",
         "triggersHeading": "自动运行条件",
         "triggersHint": "可自由组合下方任意触发条件。上次运行时间与累计计数会在重启应用后继续保留。",
@@ -732,6 +751,12 @@
         "dedupFileEditorTitle": "非重复页面列表文件",
         "dedupFileEditorDesc": "编辑重复扫描中应保持独立的页面组合。",
         "dedupFileEditorHover": "项目文件（.llm-wiki/dedup-not-duplicates.json），记录已标记为非重复的页面组（默认 []）。",
+        "excludeFileEditorTitle": "排除来源列表",
+        "excludeFileEditorDesc": "在导入前跳过匹配的发件人、标题或路径，并清理已导入的匹配项。",
+        "excludeFileEditorHover": "纯文本列表（.llm-wiki/exclude.txt），每行一个匹配规则，# 开头为注释。默认为空。",
+        "dataPolicyEditorTitle": "受限数据模型策略",
+        "dataPolicyEditorDesc": "控制哪些 AI Provider 可以处理标记为 restricted 的来源。",
+        "dataPolicyEditorHover": "项目策略文件（.llm-wiki/data-policy.json）。默认仅允许本地 Ollama 处理受限数据；如企业网关已获批准，可将其名称加入 allowedRestrictedProviders。",
         "peopleRulesTab": "规则文件 (people-rules.json)",
         "browseFolder": "浏览",
         "addFolder": "添加文件夹",
@@ -768,18 +793,29 @@
         "title": "LLM 模型",
         "description": "配置内置 Provider，或添加多个自定义端点。启用一个会自动停用其他项，每个 Provider 都独立保存凭据与模型设置。",
         "taskRouting": {
-          "chat": "Chat 模型",
-          "ingest": "Ingest 模型",
+          "chat": "Chat 角色",
+          "ingest": "Ingest 角色",
           "activeDefault": "使用当前活跃模型",
-          "hint": "可为交互聊天和文档摄取分别选择模型；未指定时继续使用当前活跃模型。"
+          "hint": "为交互聊天和文档摄取选择角色。每个角色使用下方配置的 Provider、模型和思考深度。",
+          "rolesTitle": "模型角色",
+          "rolesHint": "为每个角色设置 Provider、模型和思考深度。Semantic Linker 等插件会选择其中一个角色。这里设置的思考深度在 Chat 和 Ingest 中优先于 Provider 自己的设置；auto 表示沿用 Provider 的设置。",
+          "roleDefault": "使用当前活跃模型",
+          "roleModelPlaceholder": "使用 Provider 默认模型",
+          "roleThinking": "思考深度",
+          "roles": {
+            "light": "Light（快速筛选与摘要）",
+            "medium": "Medium（二次复核）",
+            "heavy": "Heavy（深度分析与核查）",
+            "vision": "Vision（图片与截图识别）"
+          }
         },
       "projectOverride": {
-          "enabled": "为当前项目使用独立模型",
+          "enabled": "为当前项目使用独立角色",
           "provider": "项目 Provider",
           "selectProvider": "选择 Provider",
           "model": "项目模型",
           "modelPlaceholder": "使用 Provider 已配置的模型",
-          "hint": "启用后，当前项目的 Chat 和 Ingest 都使用这里选择的 Provider 与模型；API Key 仍保存在全局 Provider 设置中。"
+          "hint": "启用后，为当前项目的 Chat 和 Ingest 分别选择共享角色。Provider 凭据仍保存在全局模型角色设置中。"
         },
         "customProfiles": {
           "add": "添加自定义 Provider",
@@ -865,7 +901,7 @@
 
           "hint": "控制聊天时的推理强度；文档摄取使用下方的独立设置。",
           "ingestTitle": "导入时的推理",
-          "ingestHint": "通常应关闭：导入需要结构化输出，推理只会增加耗时而无助于质量。仅当模型拒绝在关闭推理的情况下运行时才调高。"
+          "ingestHint": "通常应关闭：导入需要结构化输出，推理只会增加耗时而无助于质量。仅当模型拒绝在关闭推理的情况下运行时才调高。如果 Ingest 角色有自己的思考深度（不是 auto），则使用它。"
         },
         "contextSizeM": "{{value}}M 字符",
         "contextSizeK": "{{value}}K 字符",
@@ -1036,14 +1072,14 @@
         "acceptInvalidCertsHelp": "仅用于可信的企业代理。此选项会关闭外部请求的证书校验，可能使加密流量面临被拦截的风险。"
       },
       "sourceWatch": {
-        "title": "资料文件夹自动监控",
-        "description": "监控 raw/sources 的外部变化，并选择哪些文件允许自动进入提取队列。",
-        "enable": "监控项目资料文件夹",
-        "enableDescription": "刷新原始资料列表，并为 raw/sources 下允许的新文件或修改文件建立提取任务。",
+        "title": "来源文件夹",
+        "description": "当 wiki 自己的来源文件夹（raw/sources）中的文件在应用之外被添加、修改、移动或删除时（例如在文件资源管理器中或由同步工具完成），让 wiki 保持最新。应用的导入工具和连接器添加的文件会由它们直接加入队列。",
+        "enable": "监视此项目的来源文件夹",
+        "enableDescription": "立即发现 raw/sources 下新增、修改、移动和删除的文件。对于已删除的文件，还会删除由它们生成的 wiki 页面。",
         "allProjects": "监控所有最近项目",
         "allProjectsDescription": "持续检查最近项目列表中所有已启用资料监控的项目。后台发现的变化会写入对应项目的队列，并在打开该项目后执行。",
-        "autoIngest": "自动提取允许的原始资料文件",
-        "autoIngestDescription": "关闭后，外部变化仍会刷新文件树，但不会创建提取任务。",
+        "autoIngest": "把新增和修改的文件加入处理队列",
+        "autoIngestDescription": "关闭后，变化仍会刷新来源列表，但不会加入队列。已删除的文件仍会被清理。",
         "persistExtractedMarkdown": "保留解析后的 Markdown",
         "persistExtractedMarkdownDescription": "将文档解析出的文本按 raw/sources 的目录结构保存到 raw/parsed。",
         "parsingConcurrency": "文档解析并发数",
@@ -1054,7 +1090,7 @@
         "fileTypes": "允许的文件类型",
         "fileTypesDescription": "常见文档类型默认开启。媒体、二进制、源码和配置类格式默认关闭，需要时再手动选择。",
         "exclusions": "排除规则和限制",
-        "maxSize": "自动提取的最大文件大小（MB）",
+        "maxSize": "最大文件大小（MB）",
         "excludeDirs": "排除的文件夹",
         "excludeDirsPlaceholder": ".git, node_modules, drafts, subdir/drafts",
         "excludeDirsHint": "文件夹名称会匹配任意路径段。subdir/drafts 这类路径会匹配对应的嵌套文件夹。",
@@ -1063,6 +1099,7 @@
         "excludeExtensionsHint": "不需要写点号。这些扩展名会覆盖上面的允许文件类型勾选。",
         "excludeGlobs": "排除的文件名模式",
         "excludeGlobsHint": "用逗号分隔模式，例如 *.draft.*、~$*、.~lock.*#。",
+        "filtersScope": "这些筛选条件决定来源文件夹中哪些文件会自动加入队列。你在“来源”页面上自己导入文件或文件夹时，也会使用排除规则和大小限制。监视文件夹有自己的筛选条件。",
         "groups": {
           "documents": "文档",
           "presentations": "演示文稿",
@@ -1074,14 +1111,36 @@
           "code": "源码"
         }
       },
+      "sourceProcessing": {
+        "title": "处理来源",
+        "description": "适用于队列中每个来源的设置，无论它来自来源文件夹、监视文件夹、连接器，还是你自己开始的导入。",
+        "ai": {
+          "title": "AI 模型和说明",
+          "description": "AI 模型分两步读取每个来源：先记下主要的人物、观点和发现，再编写或更新 wiki 页面。它遵循 schema.md 中的规则和 purpose.md 中的目标，两者都在下方。图片由 Vision 角色生成简短描述，新页面会用嵌入模型加入搜索。",
+          "role": "模型角色",
+          "roleFromGlobal": "在“设置 > LLM 模型”中设置",
+          "roleFromProject": "为此项目单独设置",
+          "model": "模型",
+          "noModel": "Provider 默认模型",
+          "thinking": "思考深度",
+          "openModels": "更改模型或思考深度",
+          "schemaTitle": "Wiki 结构规则",
+          "schemaDescription": "页面类型、文件夹和页头的规则。AI 在编写页面时必须遵守。",
+          "schemaHover": "项目文件夹中的 schema.md。“Page Types”下的表格还决定每种页面放入哪个文件夹。修改对之后处理的来源生效。",
+          "purposeTitle": "Wiki 用途",
+          "purposeDescription": "这个 wiki 的用途以及其中重要的内容。AI 用它来决定记录什么。",
+          "purposeHover": "项目文件夹中的 purpose.md。修改对之后处理的来源生效。"
+        }
+      },
       "scheduledImport": {
-        "title": "定时导入",
-        "description": "自动监控指定目录，按固定间隔导入新增或修改的文件。",
-        "enable": "启用定时导入",
+        "title": "监视文件夹",
+        "description": "定时把 wiki 之外一个文件夹中新增和修改的文件复制到 wiki 的来源中。",
+        "enable": "定时检查此文件夹",
         "directory": "监控目录",
-        "directoryHelp": "请选择当前 LLM Wiki 项目之外的外部文件夹。raw、raw/sources、wiki、.llm-wiki 等项目内部目录会被跳过，因为资料文件夹监控已经负责这些内容。",
-        "managedPathWarning": "该路径位于当前 LLM Wiki 项目内部，已经由资料文件夹监控负责。请选择外部文件夹，避免重复扫描。",
-        "privacyNotice": "所选目录中的文件可能会被复制到当前项目，并在提取时发送给你配置的 LLM。源目录中删除文件不会自动删除项目内已导入内容。",
+        "directoryHelp": "请选择此 wiki 之外的文件夹。wiki 内部的文件夹（例如 raw/sources）会被跳过：“来源文件夹”活动已经在监视它们。",
+        "managedPathWarning": "此文件夹位于这个 wiki 内部，“来源文件夹”活动已经在监视它。请选择 wiki 之外的文件夹，避免文件被扫描两次。",
+        "privacyNotice": "此文件夹中的文件会被复制到 wiki 中，并在处理时发送给你的 AI 模型。当文件从文件夹中消失时，应用会自行删除少量对应的来源，删除更多之前会先询问你。",
+        "filtersScope": "这些筛选条件决定从监视文件夹复制哪些文件。它们一开始是来源文件夹筛选条件的副本；在这里修改不会影响那些条件。",
         "browse": "浏览",
         "selectDirectory": "选择监控目录",
         "interval": "扫描间隔（分钟）",
@@ -1399,6 +1458,8 @@
     "paused": "已暂停",
     "timerOn": "每 {{minutes}} 分钟检查一次。",
     "timerOff": "定时已关闭；只有“立即运行”会检查文件夹。",
+    "watchOn": "正在监视变化。",
+    "watchOff": "监视已关闭；只有“立即检查”会查找变化。",
     "needsFolder": "请先在设置的“活动 > 监视文件夹”中选择一个文件夹。",
     "needsModel": "请先在设置中配置 AI 模型。",
     "preview": "预览",
@@ -1415,7 +1476,7 @@
     "otherProjects": "其他项目中的工作",
     "workerDown": {
       "title": "后台程序没有运行",
-      "explanation": "处理来源、监视文件夹和保存审阅都会等到它重新运行。不会丢失任何内容；应用会继续尝试启动它。",
+      "explanation": "处理来源、来源文件夹、监视文件夹和保存审阅都会等到它重新运行。不会丢失任何内容；应用会继续尝试启动它。",
       "nextTry": "下次尝试时间：{{time}}。",
       "restart": "立即启动"
     },
@@ -1441,9 +1502,13 @@
       "failed": "失败"
     },
     "activities": {
+      "source-folder": {
+        "name": "来源文件夹",
+        "description": "监视 wiki 自己的来源文件夹中在应用之外被添加、修改、移动或删除的文件。把新增和修改的文件加入队列，并在文件删除后进行清理。"
+      },
       "ingest": {
         "name": "处理来源",
-        "description": "读取新的和修改过的来源，并据此编写或更新 wiki 页面。"
+        "description": "接收队列中的来源（无论来自哪里），并据此编写或更新 wiki 页面。"
       },
       "scheduled-import": {
         "name": "监视文件夹",
@@ -1472,6 +1537,10 @@
       "index-entries": {
         "name": "插件注册的索引条目",
         "description": "在 index.md 和 overview.md 中列出插件注册的概览和列表。"
+      },
+      "hub-review": {
+        "name": "核心页面检查",
+        "description": "每周由最强的模型阅读有变化的项目、组织和人物页面，把过时的待办事项、相互矛盾的事实或写错的人名放到审阅页面。"
       }
     }
   },

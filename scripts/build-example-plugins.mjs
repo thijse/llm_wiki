@@ -15,6 +15,8 @@ const pluginFolders = [
   "examples/plugins/teams-chats-node",
   "examples/plugins/git-repo-importer-node",
   "examples/plugins/ai-chats-importer-node",
+  "examples/plugins/azure-devops-node",
+  "examples/plugins/documents-importer-node",
 ]
 
 for (const rel of pluginFolders) {
@@ -58,6 +60,18 @@ if (process.platform === "win32") {
   }
 }
 
+// Python plugins import the SDK from a copy next to worker.py, because the host installs a plugin folder as it is.
+const pythonSdkDir = path.join(root, "plugins-python", "llm_wiki_plugin_sdk")
+for (const child of await fs.readdir(path.join(root, "examples", "plugins"), { withFileTypes: true })) {
+  const pluginDir = path.join(root, "examples", "plugins", child.name)
+  const workerPy = await fs.readFile(path.join(pluginDir, "worker.py"), "utf8").catch(() => "")
+  if (!child.isDirectory() || !/^\s*from llm_wiki_plugin_sdk\b/m.test(workerPy)) continue
+  const dest = path.join(pluginDir, "llm_wiki_plugin_sdk")
+  await fs.rm(dest, { recursive: true, force: true })
+  await fs.cp(pythonSdkDir, dest, { recursive: true, filter: (p) => path.basename(p) !== "__pycache__" })
+  console.log(`copied Python SDK into ${dest}`)
+}
+
 // Stage bundled plugin packages into dist-plugins/ (skipping src/ folders and any C# plugin not yet compiled).
 const distPlugins = path.join(root, "dist-plugins")
 await fs.rm(distPlugins, { recursive: true, force: true })
@@ -80,7 +94,7 @@ for (const child of children) {
   const destDir = path.join(distPlugins, child.name)
   await fs.cp(srcDir, destDir, {
     recursive: true,
-    filter: (p) => path.basename(p) !== "src",
+    filter: (p) => path.basename(p) !== "src" && path.basename(p) !== "__pycache__",
   })
 }
 console.log(`staged bundled plugins in ${distPlugins}`)

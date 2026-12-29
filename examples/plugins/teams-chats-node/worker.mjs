@@ -2425,16 +2425,28 @@ function startPluginWorker(definition) {
 					};
 				}
 			},
-			models: { generate: async (opts) => {
-				const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
-				if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
-				return {
-					text: res.text,
-					role: typeof res.role === "string" ? res.role : opts.role ?? "light",
-					provider: typeof res.provider === "string" ? res.provider : "",
-					model: typeof res.model === "string" ? res.model : ""
-				};
-			} },
+			models: {
+				generate: async (opts) => {
+					const res = await peer.request("models.generate", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.generate reply");
+					return {
+						text: res.text,
+						role: typeof res.role === "string" ? res.role : opts.role ?? "light",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				},
+				describeImage: async (opts) => {
+					const res = await peer.request("models.describeImage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || typeof res.text !== "string") throw new Error("Invalid models.describeImage reply");
+					return {
+						text: res.text,
+						role: "vision",
+						provider: typeof res.provider === "string" ? res.provider : "",
+						model: typeof res.model === "string" ? res.model : ""
+					};
+				}
+			},
 			changes: { submit: async (changes, defaultMode) => {
 				const res = await peer.request("changes.submit", {
 					changes,
@@ -2454,8 +2466,33 @@ function startPluginWorker(definition) {
 			} },
 			sources: {
 				submit: (batch) => peer.request("sources.submit", batch, { signal: cancelController.signal }),
-				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal })
+				status: (pathOrId) => peer.request("sources.status", { path: pathOrId }, { signal: cancelController.signal }),
+				triage: async (opts) => {
+					const res = await peer.request("sources.triage", opts, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.decisions)) throw new Error("Invalid sources.triage reply");
+					return res;
+				}
 			},
+			staging: {
+				read: async (id) => {
+					const res = await peer.request("staging.read", { id }, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !isRecord$1(res.item)) return null;
+					return res.item;
+				},
+				write: async (record) => {
+					await peer.request("staging.write", record, { signal: cancelController.signal });
+				},
+				list: async () => {
+					const res = await peer.request("staging.list", {}, { signal: cancelController.signal });
+					if (!isRecord$1(res) || !Array.isArray(res.items)) return [];
+					return res.items;
+				}
+			},
+			attachments: { process: async (att) => {
+				const res = await peer.request("attachments.process", att, { signal: cancelController.signal });
+				if (!isRecord$1(res) || typeof res.name !== "string") throw new Error("Invalid attachments.process reply");
+				return res;
+			} },
 			files: {
 				read: async (id) => {
 					const res = await peer.request("files.read", { id }, { signal: cancelController.signal });
@@ -2477,6 +2514,7 @@ function startPluginWorker(definition) {
 					return {
 						id: typeof res.id === "string" ? res.id : id,
 						path: res.path,
+						exists: true,
 						text: res.text,
 						data: res.data
 					};
@@ -2544,7 +2582,7 @@ function readCommonConnectorConfig(ctx, folderKeys = [
 	const confirmLargeDelete = raw.confirmLargeDelete === true;
 	const useAiTriage = raw.useAiTriage === true;
 	const roleRaw = raw.modelRole;
-	const modelRole = roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
+	const modelRole = roleRaw === "medium" || roleRaw === "heavy" || roleRaw === "vision" ? roleRaw : "light";
 	let sourceFolder = "";
 	for (const key of folderKeys) {
 		const candidate = raw[key];
@@ -2678,24 +2716,14 @@ function parseTeamsChatsArray(arr) {
 		const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : "";
 		if (!id) continue;
 		const rawType = item.chatType;
-		const chatType = rawType === "group" || rawType === "meeting" ? rawType : "oneOnOne";
+		const chatType = rawType === "group" || rawType === "meeting" || rawType === "channel" ? rawType : "oneOnOne";
 		const topic = typeof item.topic === "string" && item.topic.trim() ? item.topic.trim() : void 0;
 		const participants = Array.isArray(item.participants) ? item.participants.map((p) => normalizeDisplayName(String(p))).filter(Boolean) : [];
 		const rawMsgs = Array.isArray(item.messages) ? item.messages : [];
 		const messages = [];
 		for (const m of rawMsgs) {
-			if (!isRecord(m)) continue;
-			const body = cleanTeamsMessageHtml(typeof m.body === "string" ? m.body : isRecord(m.body) && typeof m.body.content === "string" ? m.body.content : "");
-			if (!body) continue;
-			const senderName = normalizeDisplayName(typeof m.senderName === "string" ? m.senderName : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string" ? m.from.user.displayName : "Participant");
-			const createdUtc = typeof m.createdDateTime === "string" ? m.createdDateTime : typeof m.createdUtc === "string" ? m.createdUtc : "2026-01-01T00:00:00Z";
-			messages.push({
-				id: typeof m.id === "string" ? m.id : `${id}-${messages.length + 1}`,
-				senderName,
-				senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : void 0,
-				createdUtc,
-				body
-			});
+			const parsed = parseTeamsMessage(m, `${id}-${messages.length + 1}`);
+			if (parsed) messages.push(parsed);
 		}
 		if (messages.length > 0) out.push({
 			id,
@@ -2703,6 +2731,154 @@ function parseTeamsChatsArray(arr) {
 			topic,
 			participants,
 			messages
+		});
+	}
+	return out;
+}
+function parseTeamsAttachments(raw) {
+	if (!Array.isArray(raw)) return void 0;
+	const out = [];
+	for (const a of raw) {
+		if (!isRecord(a)) continue;
+		const name = typeof a.name === "string" && a.name.trim() ? a.name.trim() : "";
+		if (!name) continue;
+		out.push({
+			name,
+			contentUrl: typeof a.contentUrl === "string" ? a.contentUrl : void 0,
+			textContent: typeof a.textContent === "string" ? a.textContent : void 0,
+			base64: typeof a.base64 === "string" ? a.base64 : void 0,
+			mimeType: typeof a.mimeType === "string" ? a.mimeType : typeof a.contentType === "string" ? a.contentType : void 0
+		});
+	}
+	return out.length > 0 ? out : void 0;
+}
+function parseTeamsMessage(m, fallbackId) {
+	if (!isRecord(m)) return null;
+	const body = cleanTeamsMessageHtml(typeof m.body === "string" ? m.body : isRecord(m.body) && typeof m.body.content === "string" ? m.body.content : "");
+	const attachments = parseTeamsAttachments(m.attachments);
+	if (!body && !attachments) return null;
+	const senderName = normalizeDisplayName(typeof m.senderName === "string" ? m.senderName : isRecord(m.from) && isRecord(m.from.user) && typeof m.from.user.displayName === "string" ? m.from.user.displayName : "Participant");
+	const createdUtc = typeof m.createdDateTime === "string" ? m.createdDateTime : typeof m.createdUtc === "string" ? m.createdUtc : "2026-01-01T00:00:00Z";
+	const msgId = typeof m.id === "string" ? m.id : fallbackId;
+	const replies = [];
+	if (Array.isArray(m.replies)) for (const r of m.replies) {
+		const parsed = parseTeamsMessage(r, `${msgId}-r${replies.length + 1}`);
+		if (parsed) replies.push(parsed);
+	}
+	return {
+		id: msgId,
+		senderName,
+		senderEmail: typeof m.senderEmail === "string" ? m.senderEmail : void 0,
+		createdUtc,
+		body: body || "(shared files)",
+		...replies.length > 0 ? { replies } : {},
+		...attachments ? { attachments } : {}
+	};
+}
+async function findLocalCopy(folders, name) {
+	const base = path.basename(name);
+	for (const folder of folders) {
+		const stack = [folder];
+		let visited = 0;
+		while (stack.length > 0 && visited < 5e3) {
+			const dir = stack.pop();
+			visited += 1;
+			const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+			for (const e of entries) {
+				const full = path.join(dir, e.name);
+				if (e.isDirectory()) stack.push(full);
+				else if (e.name.toLowerCase() === base.toLowerCase()) return full;
+			}
+		}
+	}
+	return null;
+}
+/**
+* Fills `summary` on each shared file of fresh messages. Tries the text the chat tool sent,
+* then a synced local copy (company file servers often refuse direct downloads), then a download.
+*/
+async function processSharedFiles(chats, sources) {
+	const handle = async (att) => {
+		if (att.summary !== void 0) return att;
+		let input = null;
+		if (att.textContent?.trim() || att.base64) input = {
+			textContent: att.textContent,
+			base64: att.base64,
+			mimeType: att.mimeType
+		};
+		else {
+			const local = await findLocalCopy(sources.localFolders, att.name);
+			if (local) input = {
+				base64: (await fs.readFile(local)).toString("base64"),
+				mimeType: att.mimeType
+			};
+			else if (sources.download && att.contentUrl) input = await sources.download(att);
+		}
+		if (!input) return att;
+		const res = await sources.process({
+			name: att.name,
+			...input
+		});
+		return {
+			name: att.name,
+			contentUrl: att.contentUrl,
+			mimeType: att.mimeType,
+			summary: res.keep ? res.summary ?? "" : ""
+		};
+	};
+	const out = [];
+	for (const chat of chats) {
+		const messages = [];
+		for (const m of chat.messages) {
+			const attachments = m.attachments ? await Promise.all(m.attachments.map(handle)) : void 0;
+			messages.push(attachments ? {
+				...m,
+				attachments
+			} : m);
+		}
+		out.push({
+			...chat,
+			messages
+		});
+	}
+	return out;
+}
+/** Adds newly fetched messages to a cached conversation; a message seen again replaces the cached copy. */
+function mergeConversation(cached, fresh) {
+	if (!cached) return fresh;
+	const byId = /* @__PURE__ */ new Map();
+	for (const m of cached.messages) byId.set(m.id, m);
+	for (const m of fresh.messages) byId.set(m.id, m);
+	const participants = Array.from(new Set([...cached.participants, ...fresh.participants]));
+	return {
+		...cached,
+		...fresh,
+		topic: fresh.topic ?? cached.topic,
+		participants,
+		messages: Array.from(byId.values()).sort((a, b) => a.createdUtc.localeCompare(b.createdUtc))
+	};
+}
+/**
+* Keeps, per conversation, every cached message of the weeks that received a fresh message.
+* Weekly files are rewritten whole, so they must be built from all messages of that week.
+*/
+function selectTouchedWeeks(merged, fresh) {
+	const touched = /* @__PURE__ */ new Set();
+	const touchedDigestWeeks = /* @__PURE__ */ new Set();
+	for (const chat of fresh) for (const m of chat.messages) {
+		const { weekKey } = isoWeekKey(m.createdUtc);
+		touched.add(`${chat.id}::${weekKey}`);
+		touchedDigestWeeks.add(weekKey);
+	}
+	const out = [];
+	for (const chat of merged) {
+		const msgs = chat.messages.filter((m) => {
+			const { weekKey } = isoWeekKey(m.createdUtc);
+			return touched.has(`${chat.id}::${weekKey}`) || touchedDigestWeeks.has(weekKey);
+		});
+		if (msgs.length > 0) out.push({
+			...chat,
+			messages: msgs
 		});
 	}
 	return out;
@@ -2733,6 +2909,7 @@ async function buildChatSourceRecords(chats, options) {
 		const others = people.filter((p) => p.toLowerCase() !== selfNorm);
 		const label = bucket.chat.topic ? bucket.chat.topic : bucket.chat.chatType === "oneOnOne" && others.length === 1 ? `Chat with ${others[0]}` : others.length > 0 ? `Group chat with ${others.slice(0, 2).join(", ")}` : `Teams ${bucket.chat.chatType}`;
 		const firstDate = isoWeekKey(ordered[0].createdUtc).dateOnly;
+		const hasMine = Boolean(selfNorm && ordered.some((m) => m.senderName.toLowerCase() === selfNorm));
 		if (ordered.length <= options.digestMaxMessages) {
 			const list = digestByWeek.get(bucket.weekKey) ?? [];
 			list.push({
@@ -2757,8 +2934,9 @@ async function buildChatSourceRecords(chats, options) {
 			`date: ${firstDate}`,
 			`period: ${bucket.weekKey.toUpperCase()}`,
 			`data_class: ${options.dataClass}`,
+			...hasMine ? ["mine: true"] : [],
 			`people: [${peopleSlugs.map((s) => `"${s}"`).join(", ")}]`,
-			"tags: [teams]",
+			`tags: [teams, ${bucket.chat.chatType}]`,
 			"---",
 			"",
 			`# ${label} (${bucket.weekKey.toUpperCase()})`,
@@ -2768,7 +2946,20 @@ async function buildChatSourceRecords(chats, options) {
 		];
 		for (const m of ordered) {
 			const stamp = m.createdUtc.slice(0, 16).replace("T", " ");
-			lines.push(`### ${stamp} — ${m.senderName}`, "", m.body, "");
+			const mineTag = selfNorm && m.senderName.toLowerCase() === selfNorm ? " (me)" : "";
+			lines.push(`### ${stamp} — ${m.senderName}${mineTag}`, "", m.body, "");
+			if (m.attachments && m.attachments.length > 0) {
+				lines.push(`Shared files: ${m.attachments.map((a) => a.name).join(", ")}`, "");
+				for (const a of m.attachments) if (a.summary?.trim()) lines.push(`#### Shared file: ${a.name}`, "", a.summary.trim(), "");
+			}
+			if (m.replies && m.replies.length > 0) {
+				for (const r of m.replies) {
+					const rStamp = r.createdUtc.slice(0, 16).replace("T", " ");
+					const rMine = selfNorm && r.senderName.toLowerCase() === selfNorm ? " (me)" : "";
+					lines.push(`> **${r.senderName}${rMine}** (${rStamp}): ${r.body.replace(/\n+/g, " ")}`);
+				}
+				lines.push("");
+			}
 		}
 		records.push({
 			id: `teams:${bucket.weekKey}:${hash}`,
@@ -2983,6 +3174,18 @@ function extractTextContent(content) {
 	if (!Array.isArray(content)) return typeof content === "string" ? content : "";
 	return content.filter((c) => isRecord(c) && c.type === "text" && typeof c.text === "string").map((c) => String(c.text)).join("\n").trim();
 }
+function extractImageContent(content) {
+	if (!Array.isArray(content)) return null;
+	for (const item of content) if (isRecord(item) && item.type === "image" && typeof item.data === "string" && item.data.trim()) {
+		const mime = typeof item.mimeType === "string" ? item.mimeType.toLowerCase() : "image/jpeg";
+		const ext = mime.includes("png") ? ".png" : mime.includes("webp") ? ".webp" : ".jpg";
+		return {
+			base64: item.data.trim(),
+			ext
+		};
+	}
+	return null;
+}
 function tryParseJsonFromToolResult(res) {
 	if (!isRecord(res)) return null;
 	const text = extractTextContent(res.content);
@@ -3026,6 +3229,7 @@ async function readTeamsChatsViaMcp(options) {
 		for (const raw of rawChats) {
 			if (options.signal?.aborted) break;
 			if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id.trim()) continue;
+			if (raw.id.startsWith("48:")) continue;
 			if (!msgTool) continue;
 			const parsedMsgs = tryParseJsonFromToolResult(await client.callReadOnlyTool(msgTool, {
 				chatId: raw.id,
@@ -3039,13 +3243,97 @@ async function readTeamsChatsViaMcp(options) {
 			}]);
 			chats.push(...hydrated);
 		}
+		if (client.hasTool("teams_get_meetings") && msgTool && !options.signal?.aborted) {
+			const parsedMeets = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_get_meetings", { since: options.sinceIso }).catch(() => null));
+			const meetArr = Array.isArray(parsedMeets) ? parsedMeets : isRecord(parsedMeets) && Array.isArray(parsedMeets.meetings) ? parsedMeets.meetings : isRecord(parsedMeets) && Array.isArray(parsedMeets.value) ? parsedMeets.value : [];
+			const seenChatIds = new Set(chats.map((c) => c.id));
+			for (const m of meetArr) {
+				if (options.signal?.aborted) break;
+				if (!isRecord(m)) continue;
+				const chatId = typeof m.chatId === "string" ? m.chatId : typeof m.id === "string" ? m.id : "";
+				if (!chatId || chatId.startsWith("48:") || seenChatIds.has(chatId)) continue;
+				seenChatIds.add(chatId);
+				const parsedMsgs = tryParseJsonFromToolResult(await client.callReadOnlyTool(msgTool, {
+					chatId,
+					id: chatId,
+					limit: 100
+				}).catch(() => null));
+				const msgArr = Array.isArray(parsedMsgs) ? parsedMsgs : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.messages) ? parsedMsgs.messages : [];
+				const topic = typeof m.subject === "string" ? m.subject : typeof m.topic === "string" ? m.topic : "Meeting Chat";
+				chats.push(...parseTeamsChatsArray([{
+					id: chatId,
+					chatType: "meeting",
+					topic,
+					messages: msgArr
+				}]));
+			}
+		}
+		if (client.hasTool("teams_list_teams") && client.hasTool("teams_list_channels") && client.hasTool("teams_get_channel_messages") && !options.signal?.aborted) {
+			const parsedTeams = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_list_teams", {}).catch(() => null));
+			const teamArr = Array.isArray(parsedTeams) ? parsedTeams : isRecord(parsedTeams) && Array.isArray(parsedTeams.teams) ? parsedTeams.teams : isRecord(parsedTeams) && Array.isArray(parsedTeams.value) ? parsedTeams.value : [];
+			for (const team of teamArr) {
+				if (options.signal?.aborted) break;
+				if (!isRecord(team) || typeof team.id !== "string") continue;
+				const teamName = typeof team.displayName === "string" ? team.displayName : team.id;
+				const parsedCh = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_list_channels", { teamId: team.id }).catch(() => null));
+				const chArr = Array.isArray(parsedCh) ? parsedCh : isRecord(parsedCh) && Array.isArray(parsedCh.channels) ? parsedCh.channels : [];
+				for (const ch of chArr) {
+					if (options.signal?.aborted) break;
+					if (!isRecord(ch) || typeof ch.id !== "string") continue;
+					const chName = typeof ch.displayName === "string" ? ch.displayName : ch.id;
+					const parsedMsgs = tryParseJsonFromToolResult(await client.callReadOnlyTool("teams_get_channel_messages", {
+						teamId: team.id,
+						channelId: ch.id,
+						limit: 80
+					}).catch(() => null));
+					const msgArr = Array.isArray(parsedMsgs) ? parsedMsgs : isRecord(parsedMsgs) && Array.isArray(parsedMsgs.messages) ? parsedMsgs.messages : [];
+					chats.push(...parseTeamsChatsArray([{
+						id: `channel:${team.id}:${ch.id}`,
+						chatType: "channel",
+						topic: `${teamName} / ${chName}`,
+						messages: msgArr
+					}]));
+				}
+			}
+		}
+		let recent = filterChatsSince(chats, overlapSinceIso(options.sinceIso));
+		if (options.sharedFiles && !options.signal?.aborted) {
+			const fileTool = [
+				"teams_get_file",
+				"teams_get_shared_file",
+				"teams_read_file"
+			].find((t) => client.hasTool(t));
+			recent = await processSharedFiles(recent, {
+				...options.sharedFiles,
+				download: fileTool ? async (att) => {
+					const res = await client.callReadOnlyTool(fileTool, {
+						url: att.contentUrl,
+						name: att.name
+					}).catch(() => null);
+					const image = isRecord(res) ? extractImageContent(res.content) : null;
+					if (image) return { base64: image.base64 };
+					const parsed = tryParseJsonFromToolResult(res);
+					if (isRecord(parsed) && typeof parsed.base64 === "string") return {
+						base64: parsed.base64,
+						mimeType: typeof parsed.mimeType === "string" ? parsed.mimeType : void 0
+					};
+					return null;
+				} : void 0
+			});
+		}
 		return {
-			chats: filterChatsSince(chats, options.sinceIso),
+			chats: recent,
 			detectedSelfName
 		};
 	} finally {
 		await client.close();
 	}
+}
+function overlapSinceIso(sinceIso) {
+	if (!sinceIso) return void 0;
+	const ms = Date.parse(sinceIso);
+	if (!Number.isFinite(ms)) return sinceIso;
+	return (/* @__PURE__ */ new Date(ms - 864e5)).toISOString();
 }
 function filterChatsSince(chats, sinceIso) {
 	if (!sinceIso) return chats;
@@ -3067,40 +3355,86 @@ async function syncTeamsChats(ctx) {
 	const sourceMode = typeof ctx.config.sourceMode === "string" ? ctx.config.sourceMode : "auto";
 	const fixtureChats = Array.isArray(ctx.input.fixtureChats) ? ctx.input.fixtureChats : null;
 	const mcpServerScript = typeof ctx.input.mcpServerScript === "string" ? ctx.input.mcpServerScript : void 0;
+	const sharedFolders = typeof ctx.config.sharedFilesFolder === "string" && ctx.config.sharedFilesFolder.trim() ? [ctx.config.sharedFilesFolder.trim()] : [];
+	const sharedFiles = ctx.dryRun || ctx.config.processSharedFiles === false ? void 0 : {
+		localFolders: sharedFolders,
+		process: (att) => ctx.attachments.process({
+			...att,
+			dataClass: common.dataClass
+		})
+	};
 	const prevState = await ctx.state.read();
 	const sinceIso = typeof prevState.lastMessageUtc === "string" && prevState.lastMessageUtc ? prevState.lastMessageUtc : (/* @__PURE__ */ new Date(Date.now() - common.lookbackDays * 864e5)).toISOString();
 	let chats = [];
 	let detectedSelfName = "";
-	if (fixtureChats) chats = parseTeamsChatsArray(fixtureChats);
-	else if (sourceMode === "export-folder") {
+	const noFetch = ctx.command === "re-render" || ctx.input.noFetch === true;
+	if (noFetch) chats = (await ctx.staging.list()).map((s) => s.data);
+	else if (fixtureChats) {
+		chats = parseTeamsChatsArray(fixtureChats);
+		if (sharedFiles) chats = await processSharedFiles(chats, sharedFiles);
+	} else if (sourceMode === "export-folder" || sourceMode !== "msteams-mcp" && exportFolder) {
 		if (!exportFolder) throw new PluginConfigurationError("Choose a Teams export folder in Settings, Activity, Teams Chats Connector first.");
 		chats = await readTeamsChatsFromFolder(exportFolder);
-	} else if (sourceMode === "msteams-mcp") {
-		const live = await readTeamsChatsViaMcp({
-			mcpServerScript,
-			sinceIso,
-			pluginDisplayName: "Teams Chats Connector",
-			signal: ctx.signal
+		if (sharedFiles) chats = await processSharedFiles(chats, {
+			...sharedFiles,
+			localFolders: [...sharedFiles.localFolders, exportFolder]
 		});
-		chats = live.chats;
-		detectedSelfName = live.detectedSelfName;
-	} else if (exportFolder) chats = await readTeamsChatsFromFolder(exportFolder);
-	else {
+	} else {
 		const live = await readTeamsChatsViaMcp({
 			mcpServerScript,
 			sinceIso,
 			pluginDisplayName: "Teams Chats Connector",
-			signal: ctx.signal
+			signal: ctx.signal,
+			sharedFiles
 		});
 		chats = live.chats;
 		detectedSelfName = live.detectedSelfName;
 	}
 	const selfName = (typeof ctx.config.selfName === "string" ? ctx.config.selfName.trim() : "") || detectedSelfName;
 	const digestMaxMessages = typeof ctx.config.digestMaxMessages === "number" ? Math.max(0, Math.min(20, Math.floor(ctx.config.digestMaxMessages))) : 2;
-	const records = await buildChatSourceRecords(chats, {
+	let renderChats = chats;
+	if (!noFetch) {
+		const staged = await ctx.staging.list();
+		const cachedById = new Map(staged.map((s) => [s.id, s.data]));
+		const merged = chats.map((chat) => mergeConversation(cachedById.get(chat.id), chat));
+		const mergedIds = new Set(merged.map((c) => c.id));
+		renderChats = selectTouchedWeeks([...merged, ...staged.filter((s) => !mergedIds.has(s.id)).map((s) => s.data)], chats);
+		if (!ctx.dryRun) for (const chat of merged) await ctx.staging.write({
+			id: chat.id,
+			messageCount: chat.messages.length,
+			latestIso: chat.messages[chat.messages.length - 1]?.createdUtc,
+			data: chat
+		});
+	}
+	const rawRecords = await buildChatSourceRecords(renderChats, {
 		selfName,
 		digestMaxMessages,
 		dataClass: common.dataClass
+	});
+	const triageRes = await ctx.sources.triage({
+		useAi: common.useAiTriage,
+		candidates: rawRecords.map((r) => ({
+			id: r.id,
+			title: r.title,
+			content: r.content,
+			date: r.date,
+			relativePath: r.relativePath,
+			dataClass: r.dataClass,
+			tags: r.tags,
+			people: r.people,
+			projects: r.projects
+		}))
+	});
+	const decisionById = new Map(triageRes.decisions.map((d) => [d.id, d]));
+	const records = rawRecords.flatMap((rec) => {
+		const dec = decisionById.get(rec.id);
+		if (!dec) return [rec];
+		if (dec.action === "skip" || dec.action === "inbox" || dec.action === "low") return [];
+		const content = dec.inShortBlock ? `${dec.inShortBlock}\n\n${dec.redactedContent}` : dec.redactedContent;
+		return [{
+			...rec,
+			content
+		}];
 	});
 	let latestUtc = sinceIso;
 	for (const c of chats) for (const m of c.messages) if (m.createdUtc > latestUtc) latestUtc = m.createdUtc;
@@ -3123,6 +3457,7 @@ startPluginWorker(definePlugin({
 	healthCheck: () => ({ healthy: true }),
 	commands: {
 		run: syncTeamsChats,
+		"re-render": syncTeamsChats,
 		preview: syncTeamsChats
 	}
 }));

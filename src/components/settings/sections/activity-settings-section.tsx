@@ -5,8 +5,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { pickFolderDialog } from "@/commands/dialog"
-import { ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityId } from "@/lib/activities"
-import { stringifyCommentedJson } from "@/lib/commented-json"
+import { ACTIVITY_CATEGORY_TAGS, ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityCategoryTag, type ActivityId } from "@/lib/activities"
+import { ensureCommentHeaderOnRawJson, stringifyCommentedJson } from "@/lib/commented-json"
+import { createDirectory, readFile, writeFileAtomic } from "@/commands/fs"
+import { normalizePath } from "@/lib/path-utils"
+import {
+  EXCLUDE_FILE_HEADER,
+  readSourceExclusionsText,
+  saveSourceExclusionsText,
+} from "@/lib/source-exclusions"
 import {
   DEDUP_WHITELIST_FILE_HEADER,
   readNotDuplicatesFileText,
@@ -59,19 +66,48 @@ import { BackgroundWorkerCard } from "./background-worker-card"
 import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
 import { ScheduledImportSection } from "./scheduled-import-section"
-import { SourceWatchSection } from "./source-watch-section"
+import { SourceProcessingSection, SourceWatchSection } from "./source-watch-section"
+import { IngestAiSection } from "./ingest-ai-section"
 
 export type ActivitySettingsSubsection = ActivityId | `plugin:${string}` | "manage-plugins"
 
+export interface ActivityNavigationItem {
+  id: ActivitySettingsSubsection
+  name: string
+  origin: "builtin" | "plugin"
+  type: ActivityCategoryTag
+  status?: string
+}
+
+export function groupActivityNavigation(
+  items: readonly ActivityNavigationItem[],
+  grouping: "origin" | "type",
+  sorting: "type" | "name",
+  locale: string,
+): { id: string; items: ActivityNavigationItem[] }[] {
+  const compareNames = new Intl.Collator(locale, { numeric: true, sensitivity: "base" }).compare
+  const sorted = [...items].sort((left, right) => {
+    const typeOrder = sorting === "type"
+      ? ACTIVITY_CATEGORY_TAGS.indexOf(left.type) - ACTIVITY_CATEGORY_TAGS.indexOf(right.type)
+      : 0
+    return typeOrder || compareNames(left.name, right.name) || left.id.localeCompare(right.id)
+  })
+  const groupIds = grouping === "origin" ? ["builtin", "plugin"] : ACTIVITY_CATEGORY_TAGS
+  return groupIds.flatMap((id) => {
+    const members = sorted.filter((item) => item[grouping] === id)
+    return members.length > 0 ? [{ id, items: members }] : []
+  })
+}
+
 export function usesGlobalSettingsSaveBar(subsection: string): boolean {
-  return subsection === "ingest" || subsection === "scheduled-import"
+  return subsection === "source-folder" || subsection === "ingest" || subsection === "scheduled-import"
 }
 
 export function resolveInitialActivitySubsection(
   requestedSection: string | null,
   requestedTarget: string | null,
 ): ActivitySettingsSubsection {
-  if (requestedSection === "source-watch") return "ingest"
+  if (requestedSection === "source-watch") return "source-folder"
   if (requestedSection === "scheduled-import") return "scheduled-import"
   if (requestedSection === "plugins") {
     if (requestedTarget) {
@@ -855,14 +891,16 @@ export function ActivitySettingsSection({
   projectReady,
   subsection,
   onSubsectionChange,
+  onOpenModelSettings,
 }: {
   draft: SettingsDraft
   setDraft: DraftSetter
   projectReady: boolean
   subsection: ActivitySettingsSubsection
   onSubsectionChange: (next: ActivitySettingsSubsection) => void
+  onOpenModelSettings?: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
@@ -871,6 +909,34 @@ export function ActivitySettingsSection({
   const [folderInput, setFolderInput] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [grouping, setGrouping] = useState<"origin" | "type">("origin")
+  const [sorting, setSorting] = useState<"type" | "name">("type")
+
+  const navigationGroups = groupActivityNavigation([
+    ...ACTIVITY_IDS.map((id): ActivityNavigationItem => ({
+      id,
+      name: t(`activityPage.activities.${id}.name`),
+      origin: "builtin",
+      type: BUILTIN_ACTIVITY_TAGS[id][0],
+    })),
+    ...plugins.map((plugin): ActivityNavigationItem => ({
+      id: `plugin:${plugin.manifest.id}`,
+      name: plugin.manifest.name,
+      origin: "plugin",
+      type: inferPluginTags(plugin.manifest)[0] ?? "maintenance",
+      status: !plugin.enabled
+        ? t("settings.sections.plugins.disabledBadge")
+        : !isPluginEnabledForProject(plugin, project?.path)
+          ? t("settings.sections.plugins.disabledProjectBadge")
+          : undefined,
+    })),
+  ], grouping, sorting, i18n.resolvedLanguage ?? i18n.language)
+
+  const originLabel = (origin: string) => t(
+    origin === "builtin"
+      ? "settings.sections.activity.builtInBadge"
+      : "settings.sections.activity.pluginBadge",
+  )
 
   const refresh = useCallback(async () => {
     const [list, trig, states] = await Promise.all([
@@ -940,8 +1006,8 @@ export function ActivitySettingsSection({
   const neverTriggered = findNeverTriggeredActivities(
     [
       {
-        id: "ingest",
-        name: t("activityPage.activities.ingest.name"),
+        id: "source-folder",
+        name: t("activityPage.activities.source-folder.name"),
         kind: "builtin",
         hasBuiltInAutoTrigger: Boolean(draft.sourceWatchConfig?.enabled),
         enabledGlobally: true,
@@ -999,6 +1065,14 @@ export function ActivitySettingsSection({
         enabledForProject: true,
         trigger: triggers["people-name-resolver"],
       },
+      {
+        id: "hub-review",
+        name: t("activityPage.activities.hub-review.name"),
+        kind: "builtin",
+        enabledGlobally: true,
+        enabledForProject: true,
+        trigger: triggers["hub-review"] ?? { interval: { enabled: true, every: 1, unit: "weeks" } },
+      },
       ...plugins.map((p) => ({
         id: `plugin:${p.manifest.id}`,
         name: p.manifest.name,
@@ -1050,79 +1124,74 @@ export function ActivitySettingsSection({
 
       <div className="grid gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
         <nav className="space-y-4 rounded-lg border bg-muted/15 p-2.5 text-sm">
-          <div>
-            <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t("settings.sections.activity.builtInGroup")}
-            </p>
-            <div className="space-y-0.5">
-              {ACTIVITY_IDS.map((id) => {
-                const active = subsection === id
-                const firstTag = BUILTIN_ACTIVITY_TAGS[id]?.[0]
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onSubsectionChange(id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      active
-                        ? "bg-primary/10 font-medium text-foreground ring-1 ring-primary/30"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    <span className="truncate">{t(`activityPage.activities.${id}.name`)}</span>
-                    {firstTag && (
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                        {t(`activityPage.tags.${firstTag}`)}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
+          <div className="space-y-2 border-b pb-3">
+            <div className="space-y-1">
+              <Label htmlFor="activity-grouping" className="text-xs">
+                {t("settings.sections.activity.groupBy")}
+              </Label>
+              <select
+                id="activity-grouping"
+                value={grouping}
+                onChange={(event) => setGrouping(event.target.value === "type" ? "type" : "origin")}
+                className="h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs"
+              >
+                <option value="origin">{t("settings.sections.activity.origin")}</option>
+                <option value="type">{t("settings.sections.activity.activityType")}</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="activity-sorting" className="text-xs">
+                {t("settings.sections.activity.sortBy")}
+              </Label>
+              <select
+                id="activity-sorting"
+                value={sorting}
+                onChange={(event) => setSorting(event.target.value === "name" ? "name" : "type")}
+                className="h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs"
+              >
+                <option value="type">{t("settings.sections.activity.activityType")}</option>
+                <option value="name">{t("settings.sections.activity.activityName")}</option>
+              </select>
             </div>
           </div>
 
-          {plugins.length > 0 && (
-            <div>
+          {navigationGroups.map((group) => (
+            <div key={group.id}>
               <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {t("settings.sections.activity.pluginsGroup")}
+                {grouping === "type"
+                  ? t(`activityPage.tags.${group.id}`)
+                  : t(group.id === "builtin"
+                    ? "settings.sections.activity.builtInGroup"
+                    : "settings.sections.activity.pluginsGroup")}
               </p>
               <div className="space-y-0.5">
-                {plugins.map((p) => {
-                  const key: ActivitySettingsSubsection = `plugin:${p.manifest.id}`
-                  const active = subsection === key
-                  const firstTag = inferPluginTags(p.manifest)[0]
-                  const enabledHere = isPluginEnabledForProject(p, project?.path)
-                  const badgeSuffix = !p.enabled
-                    ? ` (${t("settings.sections.plugins.disabledBadge")})`
-                    : !enabledHere
-                      ? ` (${t("settings.sections.plugins.disabledProjectBadge")})`
-                      : ""
+                {group.items.map((item) => {
+                  const active = subsection === item.id
                   return (
                     <button
-                      key={key}
+                      key={item.id}
                       type="button"
-                      onClick={() => onSubsectionChange(key)}
+                      onClick={() => onSubsectionChange(item.id)}
+                      aria-current={active ? "page" : undefined}
                       className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
                         active
                           ? "bg-primary/10 font-medium text-foreground ring-1 ring-primary/30"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground"
                       }`}
                     >
-                      <span className="truncate">
-                        {p.manifest.name}
-                        {badgeSuffix}
+                      <span className="min-w-0 break-words">
+                        {item.name}
+                        {item.status && <span className="block text-[10px] font-normal">{item.status}</span>}
                       </span>
-                      {firstTag && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                          {t(`activityPage.tags.${firstTag}`)}
-                        </span>
-                      )}
+                      <span className="max-w-[45%] shrink-0 break-words rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                        {grouping === "type" ? originLabel(item.origin) : t(`activityPage.tags.${item.type}`)}
+                      </span>
                     </button>
                   )
                 })}
               </div>
             </div>
-          )}
+          ))}
 
           <div className="border-t pt-2">
             <button
@@ -1141,8 +1210,74 @@ export function ActivitySettingsSection({
         </nav>
 
         <div className="min-w-0 space-y-5">
-          {subsection === "ingest" && (
+          {subsection === "source-folder" && (
             <SourceWatchSection draft={draft} setDraft={setDraft} projectReady={projectReady} />
+          )}
+
+          {subsection === "ingest" && (
+            <div className="space-y-4">
+              <SourceProcessingSection draft={draft} setDraft={setDraft} projectReady={projectReady} />
+              <IngestAiSection onOpenModelSettings={onOpenModelSettings} />
+              {project?.path && (
+                <div className="space-y-3">
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.excludeFileEditorTitle")}
+                    filePathLabel=".llm-wiki/exclude.txt"
+                    description={t("settings.sections.plugins.excludeFileEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.excludeFileEditorHover")}
+                    rawTextMode
+                    loadFile={async () => ({
+                      text: await readSourceExclusionsText(project.path),
+                      defaultText: `${EXCLUDE_FILE_HEADER}\n`,
+                    })}
+                    saveFile={async (nextText) => {
+                      const saved = await saveSourceExclusionsText(project.path, nextText)
+                      return { text: saved.text }
+                    }}
+                  />
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.dataPolicyEditorTitle")}
+                    filePathLabel=".llm-wiki/data-policy.json"
+                    description={t("settings.sections.plugins.dataPolicyEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.dataPolicyEditorHover")}
+                    loadFile={async () => {
+                      const policyPath = `${normalizePath(project.path)}/.llm-wiki/data-policy.json`
+                      const defaultHeader = [
+                        "Restricted Data Model Policy (.llm-wiki/data-policy.json)",
+                        "By default, sources marked data_class: restricted can only be sent to local Ollama.",
+                        "Add approved provider names (such as \"azure\" or \"custom\") to allowedRestrictedProviders.",
+                      ]
+                      const defaultText = stringifyCommentedJson(
+                        { allowedRestrictedProviders: [] },
+                        { defaultHeader },
+                      )
+                      const raw = await readFile(policyPath).catch(() => null)
+                      if (raw === null) return { text: defaultText, defaultText }
+                      try {
+                        return {
+                          text: ensureCommentHeaderOnRawJson(raw, defaultHeader).formattedText,
+                          defaultText,
+                        }
+                      } catch {
+                        return { text: raw, defaultText }
+                      }
+                    }}
+                    saveFile={async (nextText) => {
+                      const pp = normalizePath(project.path)
+                      const defaultHeader = [
+                        "Restricted Data Model Policy (.llm-wiki/data-policy.json)",
+                        "By default, sources marked data_class: restricted can only be sent to local Ollama.",
+                        "Add approved provider names (such as \"azure\" or \"custom\") to allowedRestrictedProviders.",
+                      ]
+                      const { formattedText } = ensureCommentHeaderOnRawJson(nextText, defaultHeader)
+                      await createDirectory(`${pp}/.llm-wiki`)
+                      await writeFileAtomic(`${pp}/.llm-wiki/data-policy.json`, formattedText)
+                      return { text: formattedText }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           )}
 
           {subsection === "scheduled-import" && (

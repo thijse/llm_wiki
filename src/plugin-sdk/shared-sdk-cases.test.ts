@@ -5,6 +5,8 @@ import {
   extractJsonComments,
   parseCommentedJson,
   slugify,
+  stripOwnedSectionMarkers,
+  upsertHeaderOwnedSection,
   upsertOwnedSection,
 } from "./index"
 
@@ -35,6 +37,20 @@ describe("shared cross-language plugin SDK test cases (TypeScript)", () => {
       expect(parsed.url).toBe(c.expectedUrl)
       expect(parsed.items.length).toBe(c.expectedItemsCount)
       expect(extractJsonComments(c.input).header).toBe(c.expectedHeader)
+    }
+  })
+
+  it("matches upsertHeaderOwnedSection cases", () => {
+    for (const c of cases.upsertHeaderOwnedSection) {
+      expect(
+        upsertHeaderOwnedSection(c.existing, c.pluginId, c.sectionName, c.body, c.header),
+      ).toBe(c.expected)
+    }
+  })
+
+  it("matches stripOwnedSectionMarkers cases", () => {
+    for (const c of cases.stripOwnedSectionMarkers) {
+      expect(stripOwnedSectionMarkers(c.input)).toBe(c.expected)
     }
   })
 })

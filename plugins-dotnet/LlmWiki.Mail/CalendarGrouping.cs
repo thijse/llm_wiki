@@ -25,7 +25,7 @@ public sealed record CalendarFilterRules(
 
 public static class CalendarGrouping
 {
-    public static IReadOnlyList<SourceRecordDto> BuildSourceRecords(
+    public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
         IEnumerable<CalendarMeetingItem> meetings,
         CalendarFilterRules rules)
     {
@@ -46,7 +46,7 @@ public static class CalendarGrouping
             filtered.Add(item);
         }
 
-        var results = new List<SourceRecordDto>();
+        var results = new List<PluginSourceRecord>();
         var recurring = filtered.Where(m => m.IsRecurring).ToList();
         var oneOff = filtered.Where(m => !m.IsRecurring).ToList();
 
@@ -83,7 +83,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(ordered);
             var md = FormatRecurringMarkdown(subjectTitle, group.Key.quarter, firstDate, rules.DataClass, ordered, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"{subjectTitle} ({group.Key.quarter})",
                 Content: md,
@@ -121,7 +121,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(new[] { item });
             var md = FormatSingleMeetingMarkdown(title, dateStr, rules.DataClass, item, cleanedBody, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"Meeting: {title}",
                 Content: md,
@@ -140,7 +140,7 @@ public static class CalendarGrouping
             var people = CollectParticipants(items);
             var md = FormatShortMeetingsMarkdown(month, firstDate, rules.DataClass, items, people);
 
-            results.Add(new SourceRecordDto(
+            results.Add(new PluginSourceRecord(
                 Id: stableId,
                 Title: $"Meetings without agenda, {month}",
                 Content: md,
@@ -153,6 +153,45 @@ public static class CalendarGrouping
 
         return results;
     }
+
+    /// <summary>
+    /// Meeting files are rewritten whole, so they are built from every cached meeting of each group
+    /// (series quarter, or month of short meetings) that received a fresh meeting. Groups whose
+    /// newest month ended before <paramref name="closedBefore"/> are left as they are.
+    /// </summary>
+    public static IReadOnlyList<CalendarMeetingItem> SelectAffectedMeetings(
+        IEnumerable<CalendarMeetingItem> allCached,
+        IEnumerable<CalendarMeetingItem> fresh,
+        DateTimeOffset closedBefore)
+    {
+        var closedMonth = closedBefore.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        var cachedList = allCached.ToList();
+        // A closed month that was never imported is still written once.
+        var writtenGroups = new HashSet<string>(cachedList.Select(GroupKey), StringComparer.Ordinal);
+        var touched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var m in fresh)
+        {
+            var key = GroupKey(m);
+            if (string.CompareOrdinal(Month(m), closedMonth) < 0 && writtenGroups.Contains(key)) continue;
+            touched.Add(key);
+        }
+        var byId = new Dictionary<string, CalendarMeetingItem>(StringComparer.Ordinal);
+        foreach (var m in cachedList.Concat(fresh))
+        {
+            if (touched.Contains(GroupKey(m))) byId[m.EntryId] = m;
+        }
+        return byId.Values.ToList();
+    }
+
+    private static string Month(CalendarMeetingItem m) =>
+        m.StartUtc.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    // One-off meetings with an agenda have their own file, so only their own entry matters.
+    private static string GroupKey(CalendarMeetingItem m) => m.IsRecurring
+        ? $"series|{(!string.IsNullOrWhiteSpace(m.SeriesKey) ? m.SeriesKey!.Trim() : MailCleaner.NormalizeSubject(m.Subject).ToLowerInvariant())}|{QuarterKey(m.StartUtc.UtcDateTime)}"
+        : MailCleaner.CleanBody(m.BodyText).Length < 40
+            ? $"short|{Month(m)}"
+            : $"single|{m.EntryId}";
 
     private static string QuarterKey(DateTime dt)
     {

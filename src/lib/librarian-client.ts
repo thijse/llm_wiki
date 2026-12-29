@@ -7,7 +7,7 @@ import type {
   PeopleReviewDecision,
 } from "@/lib/people-name-resolver"
 
-export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "all"
+export type LibrarianId = "list-builder" | "source-list-linker" | "people-name-resolver" | "hub-review" | "all"
 export type { PeopleResolverConfig, PeopleResolverSnapshot, PeopleReviewDecision }
 
 export async function runLibrarian(

@@ -6,13 +6,13 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { useWikiStore, type LlmConfig, type ProviderOverride, type ReasoningConfig, type ReasoningMode } from "@/stores/wiki-store"
-import { availableLlmPresets, findLlmPreset, type LlmPreset } from "../llm-presets"
+import { availableLlmPresets, findLlmPreset, type LlmPreset } from "@/lib/llm-presets"
 import { ContextSizeSelector } from "../context-size-selector"
-import { disabledLlmConfig, resolveConfig } from "../preset-resolver"
+import { disabledLlmConfig, resolveConfig } from "@/lib/preset-resolver"
 import { normalizeEndpoint } from "@/lib/endpoint-normalizer"
 import { AZURE_OPENAI_API_VERSION } from "@/lib/azure-openai"
 import { testLlmConnection, testLlmFunction, type ProviderTestResult } from "@/lib/connection-tests"
-import { projectLlmProfile, resolveProjectLlmConfig } from "@/lib/llm-task-routing"
+import { resolveProjectLlmConfig } from "@/lib/llm-task-routing"
 import { saveProjectLlmOverride } from "@/lib/project-store"
 import { normalizeReasoningForProvider, resolveReasoningCapabilities } from "@/lib/reasoning-capabilities"
 
@@ -82,7 +82,13 @@ export function LlmProviderSection() {
       if (preset) {
         const resolved = resolveConfig(preset, newConfigs[newActive], globalLlmConfig)
         setGlobalLlmConfig(resolved)
-        setLlmConfig(resolveProjectLlmConfig(resolved, newConfigs, projectLlmOverride, customLlmPresets))
+        setLlmConfig(resolveProjectLlmConfig(
+          resolved,
+          newConfigs,
+          projectLlmOverride,
+          customLlmPresets,
+          useWikiStore.getState().taskModelRouting,
+        ))
         await saveLlmConfig(resolved)
       }
     } else {
@@ -94,7 +100,13 @@ export function LlmProviderSection() {
       // so the cleared values here do not affect the user's saved settings.
       const cleared = disabledLlmConfig(globalLlmConfig)
       setGlobalLlmConfig(cleared)
-      setLlmConfig(resolveProjectLlmConfig(cleared, newConfigs, projectLlmOverride, customLlmPresets))
+      setLlmConfig(resolveProjectLlmConfig(
+        cleared,
+        newConfigs,
+        projectLlmOverride,
+        customLlmPresets,
+        useWikiStore.getState().taskModelRouting,
+      ))
       await saveLlmConfig(cleared)
     }
   }
@@ -111,7 +123,13 @@ export function LlmProviderSection() {
       if (preset) {
         const resolved = resolveConfig(preset, merged, globalLlmConfig)
         setGlobalLlmConfig(resolved)
-        setLlmConfig(resolveProjectLlmConfig(resolved, next, projectLlmOverride, customLlmPresets))
+        setLlmConfig(resolveProjectLlmConfig(
+          resolved,
+          next,
+          projectLlmOverride,
+          customLlmPresets,
+          useWikiStore.getState().taskModelRouting,
+        ))
       }
     }
     setSavedId(id)
@@ -125,10 +143,50 @@ export function LlmProviderSection() {
     persist(state.providerConfigs, next).catch(() => {})
   }
 
-  async function updateTaskRouting(task: "chat" | "ingest", value: string) {
+  async function updateTaskRouting(task: "chat" | "ingest", value: "light" | "medium" | "heavy" | "vision") {
+    const current = useWikiStore.getState().taskModelRouting
     const next = {
-      ...taskModelRouting,
-      [task === "chat" ? "chatPresetId" : "ingestPresetId"]: value || null,
+      ...current,
+      [task === "chat" ? "chatRole" : "ingestRole"]: value,
+    }
+    setTaskModelRouting(next)
+    const { saveTaskModelRouting } = await import("@/lib/project-store")
+    await saveTaskModelRouting(next)
+  }
+
+  async function updateProjectRoles(patch: Partial<Pick<typeof projectLlmOverride, "enabled" | "chatRole" | "ingestRole">>) {
+    if (!project) return
+    const state = useWikiStore.getState()
+    const next = { ...state.projectLlmOverride, ...patch, presetId: null, model: "", profile: undefined }
+    setProjectLlmOverride(next)
+    setLlmConfig(resolveProjectLlmConfig(
+      state.globalLlmConfig,
+      state.providerConfigs,
+      next,
+      state.customLlmPresets,
+      state.taskModelRouting,
+    ))
+    await saveProjectLlmOverride(project.id, next)
+  }
+
+  async function updateRoleProfile(
+    role: "light" | "medium" | "heavy" | "vision",
+    patch: { presetId?: string | null; model?: string; reasoningMode?: "auto" | "off" | "low" | "medium" | "high" },
+  ) {
+    const current = useWikiStore.getState().taskModelRouting
+    const prevRole = current.roleProfiles?.[role] ?? {}
+    const nextRole = {
+      ...prevRole,
+      ...(patch.presetId !== undefined ? { presetId: patch.presetId || null } : {}),
+      ...(patch.model !== undefined ? { model: patch.model } : {}),
+      ...(patch.reasoningMode !== undefined ? { reasoning: { mode: patch.reasoningMode } } : {}),
+    }
+    const next = {
+      ...current,
+      roleProfiles: {
+        ...(current.roleProfiles ?? {}),
+        [role]: nextRole,
+      },
     }
     setTaskModelRouting(next)
     const { saveTaskModelRouting } = await import("@/lib/project-store")
@@ -167,8 +225,13 @@ export function LlmProviderSection() {
     const nextPresets = state.customLlmPresets.filter((preset) => preset.id !== id)
     const { [id]: _removed, ...nextConfigs } = state.providerConfigs
     const nextRouting = {
-      chatPresetId: state.taskModelRouting.chatPresetId === id ? null : state.taskModelRouting.chatPresetId,
-      ingestPresetId: state.taskModelRouting.ingestPresetId === id ? null : state.taskModelRouting.ingestPresetId,
+      ...state.taskModelRouting,
+      roleProfiles: Object.fromEntries(
+        Object.entries(state.taskModelRouting.roleProfiles ?? {}).map(([role, profile]) => [
+          role,
+          profile?.presetId === id ? { ...profile, presetId: null } : profile,
+        ]),
+      ),
     }
     setCustomLlmPresets(nextPresets)
     setProviderConfigs(nextConfigs)
@@ -179,29 +242,6 @@ export function LlmProviderSection() {
       saveProviderConfigs(nextConfigs),
       saveTaskModelRouting(nextRouting),
     ])
-    if (project && state.projectLlmOverride.presetId === id) {
-      await updateProjectOverride({ enabled: false, presetId: null, model: "" })
-    }
-  }
-
-  async function updateProjectOverride(patch: Partial<typeof projectLlmOverride>) {
-    if (!project) return
-    // Read the latest snapshot synchronously. Multiple input events can arrive
-    // before React re-renders this closure; using the captured value would
-    // discard fields changed by the preceding event.
-    const state = useWikiStore.getState()
-    const current = state.projectLlmOverride
-    const draft = { ...current, ...patch }
-    const resolved = resolveProjectLlmConfig(
-      state.globalLlmConfig,
-      state.providerConfigs,
-      draft,
-      state.customLlmPresets,
-    )
-    const next = { ...draft, profile: draft.enabled ? projectLlmProfile(resolved) : undefined }
-    setProjectLlmOverride(next)
-    setLlmConfig(resolved)
-    await saveProjectLlmOverride(project.id, next)
   }
 
   return (
@@ -219,35 +259,26 @@ export function LlmProviderSection() {
             <input
               type="checkbox"
               checked={projectLlmOverride.enabled}
-              onChange={(event) => void updateProjectOverride({ enabled: event.target.checked }).catch((error) => {
-                console.error("Failed to save project model override:", error)
+              onChange={(event) => void updateProjectRoles({ enabled: event.target.checked }).catch((error) => {
+                console.error("Failed to save project model roles:", error)
               })}
             />
             {t("settings.sections.llm.projectOverride.enabled")}
           </label>
           {projectLlmOverride.enabled && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <TaskModelSelect
-                id="project-llm-preset"
-                label={t("settings.sections.llm.projectOverride.provider")}
-                value={projectLlmOverride.presetId ?? ""}
-                onChange={(value) => void updateProjectOverride({ presetId: value || null }).catch((error) => {
-                  console.error("Failed to save project provider:", error)
-                })}
-                fallbackLabel={t("settings.sections.llm.projectOverride.selectProvider")}
-                presets={presets}
+              <RoleSelect
+                id="project-chat-role"
+                label={t("settings.sections.llm.taskRouting.chat")}
+                value={projectLlmOverride.chatRole ?? "heavy"}
+                onChange={(value) => void updateProjectRoles({ chatRole: value }).catch(() => {})}
               />
-              <div className="space-y-1.5">
-                <Label htmlFor="project-llm-model">{t("settings.sections.llm.projectOverride.model")}</Label>
-                <Input
-                  id="project-llm-model"
-                  value={projectLlmOverride.model}
-                  placeholder={t("settings.sections.llm.projectOverride.modelPlaceholder")}
-                  onChange={(event) => void updateProjectOverride({ model: event.target.value }).catch((error) => {
-                    console.error("Failed to save project model:", error)
-                  })}
-                />
-              </div>
+              <RoleSelect
+                id="project-ingest-role"
+                label={t("settings.sections.llm.taskRouting.ingest")}
+                value={projectLlmOverride.ingestRole ?? "light"}
+                onChange={(value) => void updateProjectRoles({ ingestRole: value }).catch(() => {})}
+              />
             </div>
           )}
           <p className="text-xs text-muted-foreground">
@@ -257,29 +288,89 @@ export function LlmProviderSection() {
       )}
 
       <div className="grid gap-3 rounded-md border bg-muted/20 p-3 sm:grid-cols-2">
-        <TaskModelSelect
+        <RoleSelect
           id="chat-task-model"
           label={t("settings.sections.llm.taskRouting.chat")}
-          value={taskModelRouting.chatPresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("chat", value).catch((error) => {
-            console.error("Failed to save chat model routing:", error)
-          })}
-          fallbackLabel={t("settings.sections.llm.taskRouting.activeDefault")}
-          presets={presets}
+          value={taskModelRouting.chatRole ?? "heavy"}
+          onChange={(value) => void updateTaskRouting("chat", value).catch(() => {})}
         />
-        <TaskModelSelect
+        <RoleSelect
           id="ingest-task-model"
           label={t("settings.sections.llm.taskRouting.ingest")}
-          value={taskModelRouting.ingestPresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("ingest", value).catch((error) => {
-            console.error("Failed to save ingest model routing:", error)
-          })}
-          fallbackLabel={t("settings.sections.llm.taskRouting.activeDefault")}
-          presets={presets}
+          value={taskModelRouting.ingestRole ?? "light"}
+          onChange={(value) => void updateTaskRouting("ingest", value).catch(() => {})}
         />
         <p className="text-xs text-muted-foreground sm:col-span-2">
           {t("settings.sections.llm.taskRouting.hint")}
         </p>
+
+        <div className="space-y-2 border-t pt-3 sm:col-span-2">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {t("settings.sections.llm.taskRouting.rolesTitle")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t("settings.sections.llm.taskRouting.rolesHint")}
+            </p>
+          </div>
+          <div className="grid gap-2">
+            {(["light", "medium", "heavy", "vision"] as const).map((role) => {
+              const prof = taskModelRouting.roleProfiles?.[role]
+              const thinkingMode = prof?.reasoning?.mode ?? "auto"
+              return (
+                <div
+                  key={role}
+                  className="grid gap-2 rounded border bg-background p-2 sm:grid-cols-[1.2fr_1fr_1fr_0.8fr] sm:items-center"
+                >
+                  <span className="text-xs font-medium">
+                    {t(`settings.sections.llm.taskRouting.roles.${role}`)}
+                  </span>
+                  <select
+                    aria-label={`${role} preset`}
+                    value={prof?.presetId ?? ""}
+                    onChange={(e) =>
+                      void updateRoleProfile(role, { presetId: e.target.value || null }).catch(
+                        () => {},
+                      )
+                    }
+                    className="h-8 rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="">{t("settings.sections.llm.taskRouting.roleDefault")}</option>
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={prof?.model ?? ""}
+                    placeholder={t("settings.sections.llm.taskRouting.roleModelPlaceholder")}
+                    onChange={(e) =>
+                      void updateRoleProfile(role, { model: e.target.value }).catch(() => {})
+                    }
+                    className="h-8 text-xs"
+                  />
+                  <select
+                    aria-label={`${role} thinking`}
+                    value={thinkingMode}
+                    onChange={(e) =>
+                      void updateRoleProfile(role, {
+                        reasoningMode: e.target.value as "auto" | "off" | "low" | "medium" | "high",
+                      }).catch(() => {})
+                    }
+                    className="h-8 rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="auto">auto</option>
+                    <option value="off">off</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                  </select>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -315,33 +406,29 @@ export function LlmProviderSection() {
   )
 }
 
-function TaskModelSelect({
+function RoleSelect({
   id,
   label,
   value,
   onChange,
-  fallbackLabel,
-  presets,
 }: {
   id: string
   label: string
-  value: string
-  onChange: (value: string) => void
-  fallbackLabel: string
-  presets: LlmPreset[]
+  value: "light" | "medium" | "heavy" | "vision"
+  onChange: (value: "light" | "medium" | "heavy" | "vision") => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <select
         id={id}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => onChange(event.target.value as "light" | "medium" | "heavy" | "vision")}
         className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
       >
-        <option value="">{fallbackLabel}</option>
-        {presets.map((preset) => (
-          <option key={preset.id} value={preset.id}>{preset.label}</option>
+        {(["light", "medium", "heavy", "vision"] as const).map((role) => (
+          <option key={role} value={role}>{t(`settings.sections.llm.taskRouting.roles.${role}`)}</option>
         ))}
       </select>
     </div>

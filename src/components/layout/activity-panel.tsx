@@ -39,6 +39,7 @@ import {
   type FileChangeTask,
 } from "@/commands/file-sync"
 import { inferWikiTypeFromPath, wikiTypeLabel } from "@/lib/wiki-page-types"
+import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 
 const FILE_TYPE_ICONS: Record<string, typeof FileText> = {
   sources: BookOpen,
@@ -238,7 +239,7 @@ export function ActivityPanel() {
 
   const handleFileSyncRescan = useCallback(() => {
     if (!project) return
-    rescanProjectFiles(project.id, normalizePath(project.path), useWikiStore.getState().sourceWatchConfig)
+    rescanProjectFiles(project.id, normalizePath(project.path), normalizeSourceWatchConfig(useWikiStore.getState().sourceWatchConfig))
       .then((result) => {
         setFileSyncTasks(result.queue.tasks)
         useFileSyncStore.getState().setLastError(null)

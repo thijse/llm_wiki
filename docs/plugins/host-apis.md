@@ -42,9 +42,10 @@ Every host service request requires the matching permission string in `capabilit
 ### Calling AI models
 
 - `models.generate` (capability: `"models.generate"`): Takes `{ role, systemPrompt, userPrompt, dataClass, maxTokens }`.
-  - `role`: `"light"`, `"heavy"`, or `"vision"`.
+  - `role`: `"light"`, `"medium"`, `"heavy"`, or `"vision"`.
   - `dataClass`: `"public"`, `"internal"`, or `"restricted"` (controls which configured models are allowed to see the data).
   - Returns `{ text, role, provider, model }`.
+- `models.describeImage` (capability: `"models.generate"`): Takes `{ imageBase64, mimeType, prompt, dataClass, maxTokens }` and routes the image to the configured `"vision"` role profile. Returns `{ text, role, provider, model }`.
 
 ### Submitting wiki page changes
 
@@ -69,6 +70,18 @@ Every host service request requires the matching permission string in `capabilit
   - `listingMode` is `"cursor"` (incremental sync of new items since a checkpoint) or `"full"` (complete snapshot of all current items).
   - Returns `{ receipts, checkpoint, deletedPaths, heldDeletions, warnings }`.
 - `sources.status` (capability: `"sources.status"`): Takes `{ pathOrId }` and returns `{ path, accepted, queueStatus, processed, searchable }`.
+- `sources.triage` (capability: `"sources.triage"` or `"sources.submit"`): Takes `{ candidates, useAi }`. Runs deterministic sensitive-text redaction, bulk/noise pre-filtering, growth-aware triage caching (`.llm-wiki/triage-cache.json`), user-precedent lookup, and optional Stage 1/2 AI classification, escalating uncertain items to `.llm-wiki/triage-inbox.json`. Returns `{ decisions }` where each decision includes `id`, `action` (`"high"`, `"low"`, `"skip"`, or `"inbox"`), `redactedContent`, `inShortBlock`, and `verdict`.
+  - Only `"high"` items should become sources of their own. The app already adds each `"low"` item as one line to a weekly digest (`raw/sources/digests/<plugin-id>/`), so the plugin should not submit it again.
+  - To help the rules and the model, send what you know: `headers` (for example `List-Unsubscribe`), `recipientCount`, `messageCount`, `attachmentCount`, `attachmentNames`, and `triageText` when only part of the item says what it is about (for an AI chat, the questions you asked).
+
+### Staging cache and attachment preprocessing
+
+- `staging.read` (capability: `"staging.read"` or `"state.read"`): Takes `{ id }` and returns `{ item }` from `.llm-wiki/staging/<plugin-id>/` (or `null` when not cached yet).
+- `staging.write` (capability: `"staging.write"` or `"state.write"`): Takes `{ id, messageCount, attachmentCount, latestIso, data }` and caches the raw item for re-rendering without re-fetching from external apps.
+- `staging.list` (capability: `"staging.read"` or `"state.read"`): Returns `{ items }` listing all cached staging records for this plugin and project.
+- `attachments.process` (capability: `"attachments.process"` or `"sources.submit"`): Takes `{ name, mimeType, base64, textContent, sizeBytes, dataClass }`. Blocks sensitive HR/salary filenames, turns Word, Excel, PowerPoint and PDF files into text with the app's own document reader, cleans CSV `NaN` cells, strips HTML markup, and describes non-decorative images using the `"vision"` role (cached under `.llm-wiki/staging/attachments/`). Returns `{ name, keep, kind, summary, reason }`.
+
+A connector that fetches only new items since its last run must not rebuild a file from those new items alone. A source file is replaced as a whole, so the earlier part of a thread or week would disappear. Keep every fetched item in the staging cache, and when a file needs rewriting, build it from all cached items that belong in it. The Outlook mail, Outlook meetings, Teams chats and Azure DevOps examples show how. They also offer a `re-render` command that rebuilds all files from the cache without contacting the outside service.
 
 ### Managed JSON files (comment-persistent)
 

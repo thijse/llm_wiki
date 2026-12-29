@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "documents-importer",
+  "name": "Documents & Versioned Files Connector",
+  "version": "0.1.0",
+  "description": "Scans document folders, classifies authorship tiers, and groups draft versions (v1, v2, final) into one source per document family.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs"
+  },
+  "capabilities": [
+    "sources.submit",
+    "models.generate",
+    "state.read",
+    "state.write"
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Sync document folders",
+      "description": "Scan configured document folders, group version families, and import latest versions.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview document families",
+      "description": "Count grouped document families without writing files.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "periodic-docs-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 3600,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "presets": ["connector-common", "full-sync-safety"],
+    "schema": "schemas/config.json",
+    "defaults": {
+      "sourceFolders": [],
+      "extensions": ".md, .txt, .csv, .docx, .pptx, .xlsx, .pdf",
+      "selfName": "",
+      "dataClass": "internal",
+      "confirmLargeDelete": false
+    }
+  }
+}

@@ -475,7 +475,7 @@ describe("project file sync", () => {
 
     expect(useRunStore.getState().runs).toEqual([
       expect.objectContaining({
-        activity: "ingest",
+        activity: "source-folder",
         trigger: "manual check",
         state: "done",
         step: "No new or changed files",

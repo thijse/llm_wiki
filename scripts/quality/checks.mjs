@@ -3,10 +3,14 @@
 
 /**
  * @typedef {{ under: string, style: "rust-module" | "path" }} ChangedArgs
- * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, lane?: string, description?: string }} Step
+ * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, lane?: string, description?: string, requires?: string[], okExitCodes?: number[], report?: boolean }} Step
  * @typedef {{ path: string, why: string }} FullTrigger
- * @typedef {{ levels: string[], steps: Step[], fullLevel?: string, fullWhen?: FullTrigger[], fullSince?: string, cargoJobs?: "auto" | number }} Checks
- * @typedef {{ level: string, plan: boolean, keepGoing: boolean, since: string | null, help: boolean, verifyFull: boolean }} CheckOptions
+ * @typedef {{ commits?: number, files?: number, lines?: number, days?: number }} WorkLimits
+ * @typedef {{ advise?: WorkLimits, skipBelow?: WorkLimits, why?: string }} LevelSchedule
+ * @typedef {{ levels: string[], steps: Step[], fullLevel?: string, fullWhen?: FullTrigger[], fullSince?: string, cargoJobs?: "auto" | number, schedule?: Record<string, LevelSchedule> }} Checks
+ * @typedef {{ commits: number, files: number, lines: number, days: number }} WorkDone
+ * @typedef {{ level: string, since: string, reasons: string[] }} LevelAdvice
+ * @typedef {{ level: string, plan: boolean, keepGoing: boolean, since: string | null, help: boolean, verifyFull: boolean, force: boolean }} CheckOptions
  * @typedef {{ step: Step, run: boolean, why: string, args: string[] }} PlannedStep
  * @typedef {{ name: string, status: "ok" | "fail" | "skip" | "not-run", minutes?: number, detail?: string }} StepResult
  */
@@ -20,7 +24,7 @@ export const CHECK_EXIT = { pass: 0, failed: 1, usage: 2 }
  */
 export function parseCheckArgs(argv, checks) {
   /** @type {CheckOptions} */
-  const options = { level: checks.levels[0], plan: false, keepGoing: false, since: null, help: false, verifyFull: false }
+  const options = { level: checks.levels[0], plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false }
   for (const arg of argv) {
     const [name, value] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, null]
     if (name === "--level" && value) options.level = value
@@ -28,6 +32,7 @@ export function parseCheckArgs(argv, checks) {
     else if (arg === "--plan") options.plan = true
     else if (arg === "--keep-going") options.keepGoing = true
     else if (arg === "--verify-full") options.verifyFull = true
+    else if (arg === "--force") options.force = true
     else if (arg === "--help") options.help = true
     else return { error: `unknown argument "${arg}" (see --help)` }
   }
@@ -68,9 +73,21 @@ export function validateChecks(checks) {
     const ca = step?.changedArgs
     if (ca && (typeof ca.under !== "string" || !["rust-module", "path"].includes(ca.style))) problems.push(`${label}: "changedArgs" needs "under" and a style (rust-module, path)`)
     if (step?.lane !== undefined && (typeof step.lane !== "string" || !step.lane)) problems.push(`${label}: "lane" must be a name`)
+    if (step?.requires !== undefined && (!Array.isArray(step.requires) || step.requires.some((/** @type {unknown} */ r) => typeof r !== "string"))) problems.push(`${label}: "requires" must be a list of program names`)
+    if (step?.okExitCodes !== undefined && (!Array.isArray(step.okExitCodes) || step.okExitCodes.some((/** @type {unknown} */ c) => !Number.isInteger(c)))) problems.push(`${label}: "okExitCodes" must be a list of whole numbers`)
+    if (step?.report !== undefined && typeof step.report !== "boolean") problems.push(`${label}: "report" must be true or false`)
   }
   const jobs = checks.cargoJobs
   if (jobs !== undefined && jobs !== "auto" && !(Number.isInteger(jobs) && jobs > 0)) problems.push('cargoJobs: use "auto" or a whole number above 0')
+  for (const [level, schedule] of Object.entries(checks.schedule ?? {})) {
+    if (!checks.levels.includes(level)) problems.push(`schedule: unknown level "${level}"`)
+    for (const key of ["advise", "skipBelow"]) {
+      const limits = schedule?.[key]
+      if (limits === undefined) continue
+      const bad = Object.entries(limits).filter(([k, v]) => !["commits", "files", "lines", "days"].includes(k) || !(Number.isInteger(v) && v > 0))
+      if (bad.length > 0 || Object.keys(limits).length === 0) problems.push(`schedule.${level}.${key}: use whole numbers above 0 for commits, files, lines or days`)
+    }
+  }
   if (checks.fullLevel && !checks.levels.includes(checks.fullLevel)) problems.push(`fullLevel: unknown level "${checks.fullLevel}"`)
   return problems
 }
@@ -138,13 +155,16 @@ export function changedArgs(spec, changed) {
  * @param {Checks} checks
  * @param {string} level
  * @param {Set<string> | null} changed files changed since the base (null: unknown, run everything)
+ * @param {(program: string) => boolean} [installed] whether a program in a step's "requires" can be started
  * @returns {PlannedStep[]}
  */
-export function planSteps(checks, level, changed) {
+export function planSteps(checks, level, changed, installed = () => true) {
   const full = level === checks.fullLevel
   return checks.steps
     .filter((step) => step.levels.includes(level))
     .map((step) => {
+      const missing = (step.requires ?? []).filter((program) => !installed(program))
+      if (missing.length > 0) return { step, run: false, why: `${missing.join(", ")} not installed`, args: [] }
       const args = step.changedArgs && !full ? (changedArgs(step.changedArgs, changed) ?? []) : []
       const scope = args.length ? ` (${args.length > 3 ? `${args.slice(0, 3).join(", ")} +${args.length - 3}` : args.join(", ")})` : ""
       if (!step.when || full || changed === null) return { step, run: true, why: `always${scope}`, args }
@@ -168,10 +188,68 @@ export function fullAdvice(checks, changedSinceFull) {
   return advice
 }
 
+const WORK_WORDS = /** @type {const} */ ({ commits: "commits", files: "code files changed", lines: "lines changed", days: "days" })
+
 /**
- * @param {{ level: string, results: StepResult[], advice: FullTrigger[], base: string, checks: Checks, cli: string, plan: boolean, wallMinutes?: number }} input
+ * Limits the work since the last pass reached or crossed, in words. Empty: no limit reached.
+ * @param {WorkDone} work
+ * @param {WorkLimits | undefined} limits
  */
-export function formatCheckReport({ level, results, advice, base, checks, cli, plan, wallMinutes }) {
+export function limitsReached(work, limits) {
+  return Object.entries(limits ?? {})
+    .filter(([key, limit]) => work[/** @type {keyof WorkDone} */ (key)] >= limit)
+    .map(([key, limit]) => `${work[/** @type {keyof WorkDone} */ (key)]} ${WORK_WORDS[/** @type {keyof WorkDone} */ (key)]} (advice from ${limit})`)
+}
+
+/**
+ * Heavier levels worth running because much work piled up since their last pass. Only levels after
+ * `level` in the list can be advised; a level that never passed is advised once there is any code change.
+ * @param {Checks} checks
+ * @param {string} level the level that just ran
+ * @param {Record<string, { since: string, work: WorkDone | null }>} workByLevel work since each scheduled level last passed
+ * @returns {LevelAdvice[]}
+ */
+export function scheduleAdvice(checks, level, workByLevel) {
+  const after = checks.levels.slice(checks.levels.indexOf(level) + 1)
+  /** @type {LevelAdvice[]} */
+  const advice = []
+  for (const heavier of after) {
+    const schedule = checks.schedule?.[heavier]
+    const state = workByLevel[heavier]
+    if (!schedule?.advise || !state) continue
+    if (state.work === null) {
+      advice.push({ level: heavier, since: state.since, reasons: ["it never passed here"] })
+      continue
+    }
+    const reasons = limitsReached(state.work, schedule.advise)
+    if (reasons.length > 0) advice.push({ level: heavier, since: state.since, reasons })
+  }
+  return advice
+}
+
+/**
+ * Whether a heavy level can be skipped because hardly anything changed since it last passed. It is skipped
+ * only when the work stays below every `skipBelow` limit; `--force` always runs it.
+ * @param {Checks} checks
+ * @param {string} level
+ * @param {{ since: string, work: WorkDone | null }} state
+ * @param {boolean} force
+ * @returns {{ skip: false } | { skip: true, message: string }}
+ */
+export function skipDecision(checks, level, state, force) {
+  const limits = checks.schedule?.[level]?.skipBelow
+  if (force || !limits || state.work === null) return { skip: false }
+  if (limitsReached(state.work, limits).length > 0) return { skip: false }
+  const w = state.work
+  const what = `${w.commits} commits, ${w.files} code files and ${w.lines} lines changed in ${w.days} days`
+  const below = Object.entries(limits).map(([k, v]) => `${v} ${WORK_WORDS[/** @type {keyof WorkDone} */ (k)]}`).join(", ")
+  return { skip: true, message: `${level} last passed on ${state.since}; since then only ${what}. That is below every limit (${below}), so this run would mostly repeat the last one` }
+}
+
+/**
+ * @param {{ level: string, results: StepResult[], advice: FullTrigger[], base: string, checks: Checks, cli: string, plan: boolean, wallMinutes?: number, levelAdvice?: LevelAdvice[] }} input
+ */
+export function formatCheckReport({ level, results, advice, base, checks, cli, plan, wallMinutes, levelAdvice = [] }) {
   const ran = results.filter((r) => r.status === "ok" || r.status === "fail")
   const failed = results.filter((r) => r.status === "fail")
   const skipped = results.filter((r) => r.status === "skip")
@@ -185,9 +263,15 @@ export function formatCheckReport({ level, results, advice, base, checks, cli, p
   const full = checks.fullLevel
   const adviseFull = full && level !== full && advice.length > 0
   if (adviseFull) for (const a of advice) lines.push(`full advised: ${a.path} changed (${a.why})`)
+  for (const a of levelAdvice) {
+    const why = checks.schedule?.[a.level]?.why
+    lines.push(`${a.level} advised: since its last pass (${a.since}): ${a.reasons.join(", ")}${why ? `. ${why}` : ""}`)
+  }
+  const firstLevelAdvice = levelAdvice[0]
   let next = "none"
   if (failed.length > 0) next = `fix ${failed[0].name} (log above), then rerun: ${cli} --level=${level}`
   else if (adviseFull) next = `run the full level before pushing or deploying: ${cli} --level=${full}`
+  else if (firstLevelAdvice) next = `when there is time, run: ${cli} --level=${firstLevelAdvice.level}`
   else if (plan) next = `${cli} --level=${level}`
   lines.push(`next: ${next}`)
   return lines.join("\n")
@@ -203,7 +287,7 @@ export function checkHelpText(checks, cli) {
     .join("\n")
   return `Runs the check steps of a level from quality/config.json ("checks"), stopping at the first failure.
 
-Usage: ${cli} [--level=${checks.levels.join("|")}] [--plan] [--keep-going] [--since=REF]
+Usage: ${cli} [--level=${checks.levels.join("|")}] [--plan] [--keep-going] [--since=REF] [--force]
 
 Levels (* = only when files under its "when" paths changed):
 ${levels}
@@ -213,7 +297,10 @@ ${levels}
   --since=REF   base for changed files (default: last full pass, else ${checks.fullSince ?? "HEAD"})
   --verify-full exit 0 only if the full level passed on this exact commit with no uncommitted changes
                 (a gate for deploy and release scripts); runs nothing
+  --force       run a heavy level even when hardly anything changed since it last passed
 
 Each step's output goes to a log file; a failure prints its last lines. The full level advice compares
-against the last passing full run. Exit codes: 0 pass, 1 a step failed, 2 usage or config error.`
+against the last passing full run. A lighter level also advises a heavier one when much work piled up
+since that one last passed ("schedule" in the settings), and a heavy level is skipped when almost
+nothing changed. Exit codes: 0 pass or skipped, 1 a step failed, 2 usage or config error.`
 }

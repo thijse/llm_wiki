@@ -28,6 +28,12 @@
       "supportsCancel": true
     },
     {
+      "id": "re-render",
+      "title": "Re-render from cache",
+      "description": "Rebuild the meeting files from the local cache without contacting Outlook.",
+      "supportsCancel": true
+    },
+    {
       "id": "preview",
       "title": "Preview new meetings",
       "description": "Count new meetings and grouped source files without importing.",

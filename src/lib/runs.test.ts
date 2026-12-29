@@ -103,6 +103,30 @@ describe("createRunLedger", () => {
     return { ledger, files, changes }
   }
 
+  it("logs a failed save and saves again on the next change", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const saves: string[][] = []
+    let fail = true
+    const ledger = createRunLedger({
+      load: async () => null,
+      save: async (_projectPath, runs) => {
+        if (fail) throw new Error("disk full")
+        saves.push(runs.map((r) => r.id))
+      },
+      onChange: () => undefined,
+      now: () => 100,
+    })
+    ledger.apply(start("a", 1))
+    await ledger.flush()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Failed to save the runs"), expect.objectContaining({ message: "disk full" }))
+
+    fail = false
+    ledger.apply({ kind: "finish", id: "a", finish: { state: "done", at: 2 } })
+    await ledger.flush()
+    expect(saves).toEqual([["a"]])
+    warn.mockRestore()
+  })
+
   it("reports start and finish at once, and other changes at most every 300 ms", async () => {
     vi.useFakeTimers()
     const { ledger, changes } = setup()

@@ -9,13 +9,14 @@ namespace LlmWiki.PluginSdk;
 /// </summary>
 public sealed class FakePluginHost
 {
-    private readonly List<SourceBatchRequestDto> _submittedBatches = new();
+    private readonly List<PluginSourceBatchRequest> _submittedBatches = new();
     private readonly Dictionary<string, string> _mediaBase64 = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _wikiPages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _managedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, JsonElement> _staging = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, JsonElement> _state = new();
 
-    public IReadOnlyList<SourceBatchRequestDto> SubmittedBatches => _submittedBatches;
+    public IReadOnlyList<PluginSourceBatchRequest> SubmittedBatches => _submittedBatches;
     public IReadOnlyDictionary<string, string> WrittenMediaBase64 => _mediaBase64;
     public IDictionary<string, string> WikiPages => _wikiPages;
     public IDictionary<string, string> ManagedFiles => _managedFiles;
@@ -95,12 +96,12 @@ public sealed class FakePluginHost
                 }
                 else if (method == "sources.submit" && hasId)
                 {
-                    var batch = reqParams.Deserialize<SourceBatchRequestDto>();
+                    var batch = reqParams.Deserialize<PluginSourceBatchRequest>();
                     if (batch is not null) _submittedBatches.Add(batch);
-                    var receipts = (batch?.Records ?? Array.Empty<SourceRecordDto>())
-                        .Select(r => new SourceReceiptDto(r.Id, r.RelativePath ?? r.Id, "accepted"))
+                    var receipts = (batch?.Records ?? Array.Empty<PluginSourceRecord>())
+                        .Select(r => new PluginSourceReceipt(r.Id, r.RelativePath ?? r.Id, "accepted"))
                         .ToList();
-                    await ReplyAsync(hostWriter, reqId, new SourceBatchResultDto(receipts, batch?.Checkpoint)).ConfigureAwait(false);
+                    await ReplyAsync(hostWriter, reqId, new PluginSourceBatchResult(receipts, batch?.Checkpoint)).ConfigureAwait(false);
                 }
                 else if (method == "wiki.writeMedia" && hasId)
                 {
@@ -113,11 +114,78 @@ public sealed class FakePluginHost
                 {
                     await ReplyAsync(hostWriter, reqId, new { paths = _wikiPages.Keys.ToList() }).ConfigureAwait(false);
                 }
+                else if (method == "models.generate" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { text = "Generated text", role = "light", provider = "fake", model = "fake-model" }).ConfigureAwait(false);
+                }
+                else if (method == "models.describeImage" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { text = "Image description", role = "vision", provider = "fake", model = "fake-vision" }).ConfigureAwait(false);
+                }
+                else if (method == "staging.read" && hasId)
+                {
+                    var id = reqParams.GetProperty("id").GetString() ?? string.Empty;
+                    await ReplyAsync(hostWriter, reqId, new { item = _staging.TryGetValue(id, out var st) ? (object)st : null }).ConfigureAwait(false);
+                }
+                else if (method == "staging.write" && hasId)
+                {
+                    var id = reqParams.GetProperty("id").GetString() ?? string.Empty;
+                    _staging[id] = reqParams.Clone();
+                    await ReplyAsync(hostWriter, reqId, new { item = reqParams.Clone() }).ConfigureAwait(false);
+                }
+                else if (method == "staging.list" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { items = _staging.Values.ToList() }).ConfigureAwait(false);
+                }
+                else if (method == "sources.triage" && hasId)
+                {
+                    var decisions = new List<object>();
+                    if (reqParams.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var c in cands.EnumerateArray())
+                        {
+                            var id = c.TryGetProperty("id", out var idp) ? idp.GetString() ?? string.Empty : string.Empty;
+                            var content = c.TryGetProperty("content", out var cp) ? cp.GetString() ?? string.Empty : string.Empty;
+                            decisions.Add(new
+                            {
+                                id,
+                                action = "high",
+                                redactedContent = content,
+                                inShortBlock = "",
+                                verdict = new { scope = "work", value = "high", by = "deterministic" },
+                            });
+                        }
+                    }
+                    await ReplyAsync(hostWriter, reqId, new { decisions }).ConfigureAwait(false);
+                }
+                else if (method == "attachments.process" && hasId)
+                {
+                    var name = reqParams.GetProperty("name").GetString() ?? string.Empty;
+                    await ReplyAsync(hostWriter, reqId, new { name, keep = true, kind = "text", summary = "Processed attachment" }).ConfigureAwait(false);
+                }
                 else if (method == "wiki.read" && hasId)
                 {
                     var rel = reqParams.GetProperty("path").GetString() ?? string.Empty;
                     var content = _wikiPages.TryGetValue(rel, out var c) ? c : string.Empty;
-                    await ReplyAsync(hostWriter, reqId, new WikiPageReadDto(rel, content, WikiTextHelpers.ContentVersionHex(content))).ConfigureAwait(false);
+                    await ReplyAsync(hostWriter, reqId, new PluginPageRead(rel, content, WikiTextHelpers.ContentVersionHex(content))).ConfigureAwait(false);
+                }
+                else if (method == "wiki.search" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { results = Array.Empty<object>() }).ConfigureAwait(false);
+                }
+                else if (method == "wiki.graph" && hasId)
+                {
+                    var rel = reqParams.GetProperty("path").GetString() ?? string.Empty;
+                    await ReplyAsync(hostWriter, reqId, new { path = rel, neighbors = Array.Empty<string>() }).ConfigureAwait(false);
+                }
+                else if (method == "wiki.readiness" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { pages = Array.Empty<object>() }).ConfigureAwait(false);
+                }
+                else if (method == "sources.status" && hasId)
+                {
+                    var pathOrId = reqParams.GetProperty("path").GetString() ?? string.Empty;
+                    await ReplyAsync(hostWriter, reqId, new { path = pathOrId, accepted = false, processed = false, searchable = false }).ConfigureAwait(false);
                 }
                 else if (method == "files.read" && hasId)
                 {
@@ -131,20 +199,24 @@ public sealed class FakePluginHost
                     var id = reqParams.GetProperty("id").GetString() ?? string.Empty;
                     _managedFiles.TryGetValue(id, out var prevText);
                     var nextData = reqParams.TryGetProperty("data", out var d) ? (object)d : new { };
-                    var formatted = CommentedJson.Stringify(nextData, existingText: prevText);
+                    var formatted = CommentedJson.StringifyCommentedJson(nextData, existingText: prevText);
                     _managedFiles[id] = formatted;
                     using var doc = CommentedJson.ParseDocument(formatted);
                     await ReplyAsync(hostWriter, reqId, new { id, path = id, text = formatted, data = doc.RootElement.Clone() }).ConfigureAwait(false);
                 }
                 else if (method == "changes.submit" && hasId)
                 {
-                    var changes = reqParams.GetProperty("changes").Deserialize<List<ChangeSubmissionDto>>() ?? new();
+                    var changes = reqParams.GetProperty("changes").Deserialize<List<PluginChange>>() ?? new();
                     foreach (var ch in changes)
                     {
                         if (ch.Content is not null) _wikiPages[ch.Path] = ch.Content;
                     }
                     var res = changes.Select(c => new { path = c.Path, outcome = "written" }).ToList();
                     await ReplyAsync(hostWriter, reqId, new { results = res }).ConfigureAwait(false);
+                }
+                else if (method == "index.register" && hasId)
+                {
+                    await ReplyAsync(hostWriter, reqId, new { pagesWritten = 0 }).ConfigureAwait(false);
                 }
                 else if (method == "run.finish" && hasId)
                 {

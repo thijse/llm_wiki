@@ -1,11 +1,10 @@
 import { invoke } from "./host"
 import { currentWriteAuthor } from "./write-context"
-import type { FileNode, WikiProject } from "@/types/wiki"
-import { ensureProjectId, upsertProjectInfo } from "@/lib/project-identity"
+import type { FileNode } from "@/types/wiki"
 import { isAbsolutePath } from "@/lib/path-utils"
 
-/** Raw shape returned by the Rust commands — id is attached client-side. */
-interface RawProject {
+/** Raw shape returned by the Rust commands; `lib/project-open.ts` adds the id. */
+export interface RawProject {
   name: string
   path: string
 }
@@ -265,21 +264,12 @@ export async function readFileAsBase64(path: string): Promise<FileBase64> {
   return invoke<FileBase64>("read_file_as_base64", { path })
 }
 
-export async function createProject(
-  name: string,
-  path: string,
-): Promise<WikiProject> {
-  const raw = await invoke<RawProject>("create_project", { name, path })
-  const id = await ensureProjectId(raw.path)
-  await upsertProjectInfo(id, raw.path, raw.name)
-  return { id, name: raw.name, path: raw.path }
+export async function createProject(name: string, path: string): Promise<RawProject> {
+  return invoke<RawProject>("create_project", { name, path })
 }
 
-export async function openProject(path: string): Promise<WikiProject> {
-  const raw = await invoke<RawProject>("open_project", { path })
-  const id = await ensureProjectId(raw.path)
-  await upsertProjectInfo(id, raw.path, raw.name)
-  return { id, name: raw.name, path: raw.path }
+export async function openProject(path: string): Promise<RawProject> {
+  return invoke<RawProject>("open_project", { path })
 }
 
 export async function openProjectFolder(path: string): Promise<void> {

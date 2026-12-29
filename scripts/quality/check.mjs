@@ -2,11 +2,11 @@
 // @ts-check
 // Check-level CLI: runs the steps of a level from quality/config.json ("checks"). See scripts/quality/README.md.
 import { spawn, spawnSync } from "node:child_process"
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { CHECK_EXIT, cargoJobs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, parseCheckArgs, planSteps, validateChecks, verifyFullPass } from "./checks.mjs"
+import { CHECK_EXIT, cargoJobs, checkHelpText, formatCheckReport, fullAdvice, laneGroups, parseCheckArgs, planSteps, scheduleAdvice, skipDecision, validateChecks, verifyFullPass } from "./checks.mjs"
 import { recordRun } from "./report.mjs"
 
 /** @typedef {import("./checks.mjs").StepResult} StepResult */
@@ -66,8 +66,59 @@ if (diff === null) usageError(`git diff against ${base} failed`)
 const changed = new Set(`${diff}\n${untracked ?? ""}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))
 const baseLabel = base === lastFull ? `last full pass ${base.slice(0, 8)}` : base.length === 40 ? base.slice(0, 8) : base
 
-const planned = planSteps(checks, options.level, changed)
+/** Marker file with the commit on which a level last passed (the full level keeps its older name). */
+const passMarker = (/** @type {string} */ level) => (gitDir ? join(gitDir, level === checks.fullLevel ? "quality-last-full" : `quality-last-${level}`) : null)
+
+/**
+ * Work since a commit: commits, changed code files and lines (tests, lockfiles, docs and the report left out), and days.
+ * @param {string | null} since
+ * @returns {import("./checks.mjs").WorkDone | null}
+ */
+function workSince(since) {
+  if (!since || git(["cat-file", "-e", `${since}^{commit}`]) === null) return null
+  const code = ["--", "src", "src-tauri/src", "mcp-server/src", "scripts", ":(exclude)*.test.ts", ":(exclude)*.test.tsx"]
+  const commits = Number(git(["rev-list", "--count", `${since}..HEAD`]) ?? "0")
+  const numstat = git(["diff", "--numstat", since, ...code]) ?? ""
+  let files = 0
+  let lines = 0
+  for (const row of numstat.split(/\r?\n/).filter(Boolean)) {
+    const [added, removed] = row.split("\t")
+    files += 1
+    lines += (Number(added) || 0) + (Number(removed) || 0)
+  }
+  const then = Number(git(["log", "-1", "--format=%ct", since]) ?? "0")
+  const days = then ? Math.floor((Date.now() / 1000 - then) / 86400) : 0
+  return { commits, files, lines, days }
+}
+
+/** @param {string} level */
+function levelState(level) {
+  const marker = passMarker(level)
+  const sha = marker && existsSync(marker) ? readFileSync(marker, "utf8").trim() : null
+  return { since: sha ? sha.slice(0, 8) : "never", work: workSince(sha) }
+}
+
+if (!options.plan && !options.verifyFull) {
+  const decision = skipDecision(checks, options.level, levelState(options.level), options.force)
+  if (decision.skip) {
+    console.log(`check ${options.level}: SKIPPED ${decision.message}.`)
+    console.log(`next: this level was not run. To run it anyway: ${CLI} --level=${options.level} --force`)
+    process.exit(CHECK_EXIT.pass)
+  }
+}
+
+/** @param {string} program */
+function installed(program) {
+  const finder = process.platform === "win32" ? "where" : "which"
+  return spawnSync(finder, [program], { stdio: "ignore" }).status === 0
+}
+
+const planned = planSteps(checks, options.level, changed, installed)
 const advice = fullAdvice(checks, changed)
+/** @type {Record<string, { since: string, work: import("./checks.mjs").WorkDone | null }>} */
+const workByLevel = {}
+for (const level of Object.keys(checks.schedule ?? {})) workByLevel[level] = levelState(level)
+const levelAdvice = scheduleAdvice(checks, options.level, workByLevel)
 const jobs = process.env.CARGO_BUILD_JOBS ? null : cargoJobs(checks.cargoJobs, availableParallelism())
 const childEnv = jobs === null ? process.env : { ...process.env, CARGO_BUILD_JOBS: String(jobs) }
 
@@ -127,7 +178,17 @@ async function runLane(indexes) {
     const started = Date.now()
     const code = await runLogged(command, logPath)
     const minutes = (Date.now() - started) / 60000
-    if (code === 0) results[i] = { name: p.step.name, status: "ok", minutes }
+    if ((p.step.okExitCodes ?? [0]).includes(code)) {
+      let detail
+      if (p.step.report) {
+        const reportDir = join(root, "quality", "reports")
+        mkdirSync(reportDir, { recursive: true })
+        const saved = join(reportDir, `${p.step.name}.txt`)
+        copyFileSync(logPath, saved)
+        detail = `report: ${saved}`
+      }
+      results[i] = { name: p.step.name, status: "ok", minutes, detail }
+    }
     else {
       failed = true
       results[i] = { name: p.step.name, status: "fail", minutes, detail: `exit ${code}, log ${logPath}\n${tail(logPath)}` }
@@ -138,13 +199,14 @@ async function runLane(indexes) {
 await Promise.all(lanes.map((l) => runLane(l.indexes)))
 const wallMinutes = (Date.now() - levelStarted) / 60000
 
-if (!options.plan && !failed && options.level === checks.fullLevel && markerPath) {
+const levelMarker = passMarker(options.level)
+if (!options.plan && !failed && levelMarker && (options.level === checks.fullLevel || checks.schedule?.[options.level])) {
   const head = git(["rev-parse", "HEAD"])
   // Only a clean tree proves the commit passed.
-  if (head && !isDirty()) writeFileSync(markerPath, `${head}\n`)
+  if (head && !isDirty()) writeFileSync(levelMarker, `${head}\n`)
 }
 
-console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan, wallMinutes: options.plan ? undefined : wallMinutes }))
+console.log(formatCheckReport({ level: options.level, results, advice, base: baseLabel, checks, cli: CLI, plan: options.plan, wallMinutes: options.plan ? undefined : wallMinutes, levelAdvice }))
 if (!options.plan) {
   const reportPath = recordRun({
     kind: "check",

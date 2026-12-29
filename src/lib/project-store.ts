@@ -1,6 +1,6 @@
 import { loadStore } from "@/commands/host"
 import type { WikiProject } from "@/types/wiki"
-import type { ApiConfig, CustomLlmPreset, GeneralConfig, LlmConfig, SearchApiConfig, EmbeddingConfig, MineruConfig, MultimodalConfig, OutputLanguage, ProjectLlmOverride, ProviderConfigs, ProxyConfig, ScheduledImportConfig, SourceWatchConfig, TaskModelRoutingConfig } from "@/stores/wiki-store"
+import type { ApiConfig, CustomLlmPreset, GeneralConfig, LlmConfig, ModelRole, SearchApiConfig, EmbeddingConfig, MineruConfig, MultimodalConfig, OutputLanguage, ProjectLlmOverride, ProviderConfigs, ProxyConfig, ScheduledImportConfig, SourceWatchConfig, TaskModelRoutingConfig } from "@/stores/wiki-store"
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
 import { normalizePath } from "@/lib/path-utils"
 import { readRegistry, removeProjectInfo } from "@/lib/project-identity"
@@ -79,7 +79,7 @@ export async function saveCustomLlmPresets(presets: CustomLlmPreset[]): Promise<
     const store = await getStore()
     await store.set(CUSTOM_LLM_PRESETS_KEY, normalized)
   })
-  customLlmPresetWrite = write.catch(() => {})
+  customLlmPresetWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
   await write
 }
 
@@ -115,19 +115,61 @@ export async function loadActivePresetId(): Promise<string | null> {
   return (await store.get<string | null>(ACTIVE_PRESET_KEY)) ?? null
 }
 
+export function normalizeModelRole(value: unknown, fallback: ModelRole): ModelRole {
+  return value === "light" || value === "medium" || value === "heavy" || value === "vision"
+    ? value
+    : fallback
+}
+
+export function normalizeTaskModelRouting(value: unknown): TaskModelRoutingConfig | null {
+  if (!value || typeof value !== "object") return null
+  const saved = value as Partial<TaskModelRoutingConfig>
+  const legacyChatPresetId = typeof saved.chatPresetId === "string" && saved.chatPresetId.trim()
+    ? saved.chatPresetId.trim()
+    : null
+  const legacyIngestPresetId = typeof saved.ingestPresetId === "string" && saved.ingestPresetId.trim()
+    ? saved.ingestPresetId.trim()
+    : null
+  const roleProfiles: TaskModelRoutingConfig["roleProfiles"] = {}
+  if (saved.roleProfiles && typeof saved.roleProfiles === "object") {
+    for (const role of ["light", "medium", "heavy", "vision"] as const) {
+      const prof = saved.roleProfiles[role]
+      if (!prof || typeof prof !== "object") continue
+      roleProfiles[role] = {
+        presetId: typeof prof.presetId === "string" && prof.presetId.trim() ? prof.presetId.trim() : null,
+        ...(typeof prof.model === "string" && prof.model.trim() ? { model: prof.model.trim() } : {}),
+        ...(prof.reasoning && typeof prof.reasoning === "object" && typeof prof.reasoning.mode === "string"
+          ? { reasoning: prof.reasoning }
+          : {}),
+      }
+    }
+  }
+  // Saved provider routes become roles without changing the provider/model they use.
+  if (legacyIngestPresetId && !roleProfiles.light?.presetId) {
+    roleProfiles.light = { ...roleProfiles.light, presetId: legacyIngestPresetId }
+  }
+  if (legacyChatPresetId && !roleProfiles.heavy?.presetId) {
+    roleProfiles.heavy = { ...roleProfiles.heavy, presetId: legacyChatPresetId }
+  }
+  return {
+    chatPresetId: legacyChatPresetId,
+    ingestPresetId: legacyIngestPresetId,
+    chatRole: normalizeModelRole(saved.chatRole, "heavy"),
+    ingestRole: normalizeModelRole(saved.ingestRole, "light"),
+    ...(Object.keys(roleProfiles).length > 0 ? { roleProfiles } : {}),
+  }
+}
+
 export async function saveTaskModelRouting(config: TaskModelRoutingConfig): Promise<void> {
+  const normalized = normalizeTaskModelRouting(config)
+  if (!normalized) return
   const store = await getStore()
-  await store.set(TASK_MODEL_ROUTING_KEY, config)
+  await store.set(TASK_MODEL_ROUTING_KEY, normalized)
 }
 
 export async function loadTaskModelRouting(): Promise<TaskModelRoutingConfig | null> {
   const store = await getStore()
-  const saved = await store.get<Partial<TaskModelRoutingConfig>>(TASK_MODEL_ROUTING_KEY)
-  if (!saved) return null
-  return {
-    chatPresetId: typeof saved.chatPresetId === "string" ? saved.chatPresetId : null,
-    ingestPresetId: typeof saved.ingestPresetId === "string" ? saved.ingestPresetId : null,
-  }
+  return normalizeTaskModelRouting(await store.get<unknown>(TASK_MODEL_ROUTING_KEY))
 }
 
 export async function saveProjectLlmOverride(
@@ -142,7 +184,7 @@ export async function saveProjectLlmOverride(
     const existing = (await store.get<Record<string, ProjectLlmOverride>>(PROJECT_LLM_OVERRIDES_KEY)) ?? {}
     await store.set(PROJECT_LLM_OVERRIDES_KEY, { ...existing, [projectId]: config })
   })
-  projectLlmOverrideWrite = write.catch(() => {})
+  projectLlmOverrideWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
   await write
 }
 
@@ -154,6 +196,8 @@ export async function loadProjectLlmOverride(projectId: string): Promise<Project
     enabled: saved?.enabled === true,
     presetId: typeof saved?.presetId === "string" ? saved.presetId : null,
     model: typeof saved?.model === "string" ? saved.model : "",
+    ...(saved?.chatRole ? { chatRole: normalizeModelRole(saved.chatRole, "heavy") } : {}),
+    ...(saved?.ingestRole ? { ingestRole: normalizeModelRole(saved.ingestRole, "light") } : {}),
     profile: saved?.profile,
   }
 }
@@ -245,6 +289,7 @@ export const __projectStoreTest = {
   normalizeMineruConfig,
   normalizeZoomLevel,
   normalizeCustomLlmPresets,
+  normalizeTaskModelRouting,
 }
 
 export async function saveMineruConfig(config: MineruConfig): Promise<void> {
@@ -444,7 +489,7 @@ export async function forgetProject(project: WikiProject): Promise<void> {
     const write = projectLlmOverrideWrite.then(() =>
       deleteProjectEntry(PROJECT_LLM_OVERRIDES_KEY, project.id),
     )
-    projectLlmOverrideWrite = write.catch(() => {})
+    projectLlmOverrideWrite = write.catch(() => { /* the caller gets this error from `await write`; the queue only waits */ })
     await write
   }
   await removeFromRecentProjects(project.path)

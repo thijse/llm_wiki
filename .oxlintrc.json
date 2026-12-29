@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "react", "oxc", "eslint"],
+  "plugins": ["typescript", "react", "oxc", "eslint", "vitest"],
   "options": {
     "typeAware": true,
     "reportUnusedDisableDirectives": "error"
@@ -45,7 +45,17 @@
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-return": "off",
         "typescript/no-unsafe-type-assertion": "off",
-        "typescript/no-non-null-assertion": "off"
+        "typescript/no-non-null-assertion": "off",
+        "vitest/no-focused-tests": "error",
+        "vitest/no-identical-title": "error",
+        "vitest/no-standalone-expect": "error",
+        "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+        "vitest/expect-expect": ["warn", { "assertFunctionNames": ["expect", "expect*", "assert*"] }],
+        "vitest/no-disabled-tests": "warn",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/require-to-throw-message": "off",
+        "vitest/valid-title": "off"
       }
     }
   ]

@@ -17,6 +17,12 @@ const REPO_ROOT = path.resolve(__dirname, "../..")
 const EXAMPLES_DIR = path.join(REPO_ROOT, "examples/plugins")
 
 const mockEnqueueInactive = vi.hoisted(() => vi.fn(async () => ["t1"]))
+const mockGenerate = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/platform-services", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/platform-services")>("@/lib/platform-services")
+  return { ...actual, generateWithModelRole: mockGenerate }
+})
 
 vi.mock("@/commands/host", () => ({
   invoke: vi.fn(),
@@ -689,5 +695,113 @@ rl.on("line", (line) => {
 
     await reloaded.setEnabled("tag-index", false, { scope: "global" })
     expect(reloaded.isEnabledForProject("tag-index", otherProject)).toBe(false)
+  })
+
+  it("triages AI chats by the questions only and moves low-value chats into a weekly digest", async () => {
+    mockGenerate.mockReset()
+    mockGenerate.mockResolvedValue({
+      text: JSON.stringify({ scope: "work", value: "low", knowledge: "Asked about waveform libraries." }),
+      role: "light",
+      provider: "openai",
+      model: "gpt-test",
+    })
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    await registry.saveSettings({
+      pluginId: "ai-chats-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: { exportFolder: aiExportDir, minTurns: 1, useAiTriage: true, dataClass: "internal" },
+    })
+    const runner = new PluginRunner(registry, noopBridge)
+    const res = await runner.run({ pluginId: "ai-chats-importer", projectPath: projectDir, trigger: "manual" })
+    expect(res.state).toBe("done")
+
+    const prompt = String(mockGenerate.mock.calls[0]?.[0]?.userPrompt ?? "")
+    expect(prompt).toContain("Question: Which lightweight libraries")
+    expect(prompt).not.toContain("lumped-parameter state machine")
+
+    const ownFile = await fs.readdir(path.join(projectDir, "raw/sources/ai-chats")).catch(() => [])
+    expect(ownFile).toEqual([])
+    const digest = await fs.readFile(
+      path.join(projectDir, "raw/sources/digests/ai-chats-importer/ai-chats-importer-digest-2026-w41.md"),
+      "utf8",
+    )
+    expect(digest).toContain("Streaming Signal Generator: Asked about waveform libraries.")
+  })
+
+  it("runs azure-devops and documents-importer connectors with version-family grouping", async () => {
+    const portBundle = createWorkerPorts(() => {}, createReviewService(() => {}), () => {}, createRunStops())
+    installWorkflowPorts(portBundle.ports)
+
+    const docsDir = path.join(tempRoot, "docs-src")
+    await fs.mkdir(docsDir, { recursive: true })
+    await fs.writeFile(path.join(docsDir, "Roadmap v1.md"), "Draft 1", "utf8")
+    await new Promise((r) => setTimeout(r, 25))
+    await fs.writeFile(path.join(docsDir, "Roadmap v2.md"), "Author: Jan Jansen\nDraft 2 final", "utf8")
+    // An Office file is passed to the host's document reader (mocked here as plain text).
+    await fs.writeFile(path.join(docsDir, "Budget.csv.docx"), "Budget table from Word", "utf8")
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+
+    await registry.saveSettings({
+      pluginId: "documents-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceFolders: [{ path: docsDir, includeSubdirs: false }], selfName: "Jan Jansen" },
+    })
+
+    const docsRes = await runner.run({
+      pluginId: "documents-importer",
+      projectPath: projectDir,
+      trigger: "manual",
+    })
+    expect(docsRes.state).toBe("done")
+    expect(docsRes.stats?.families).toBe(2)
+    const wordOut = await fs.readFile(path.join(projectDir, "raw/sources/documents/doc-budget-csv.md"), "utf8")
+    expect(wordOut).toContain("Budget table from Word")
+    const docOut = await fs.readFile(path.join(projectDir, "raw/sources/documents/doc-roadmap.md"), "utf8")
+    expect(docOut).toContain("authorship: mine")
+    expect(docOut).toContain("Draft 2 final")
+
+    const adoRes = await runner.run({
+      pluginId: "azure-devops",
+      projectPath: projectDir,
+      input: {
+        fixtureWorkItems: [
+          { id: 101, type: "Feature", title: "Search V2", state: "Active", assignedTo: "Sara Lind", changedDate: "2026-11-05" },
+          { id: 102, type: "User Story", title: "Add reranker", state: "New", parentId: 101, assignedTo: "Jan Jansen", changedDate: "2026-11-06" },
+        ],
+      },
+      trigger: "manual",
+    })
+    expect(adoRes.state).toBe("done")
+    expect(adoRes.stats?.workItems).toBe(2)
+    const snap = await fs.readFile(path.join(projectDir, "raw/sources/work-items/open-work-snapshot.md"), "utf8")
+    expect(snap).toContain("Search V2")
+    expect(snap).toContain("Add reranker")
+
+    // A later run that only sees the changed story keeps the feature and records the state change.
+    const adoRes2 = await runner.run({
+      pluginId: "azure-devops",
+      projectPath: projectDir,
+      input: {
+        fixtureWorkItems: [
+          { id: 102, type: "User Story", title: "Add reranker", state: "Closed", parentId: 101, assignedTo: "Jan Jansen", changedDate: "2026-11-20" },
+        ],
+      },
+      trigger: "manual",
+    })
+    expect(adoRes2.state).toBe("done")
+    expect(adoRes2.stats?.workItems).toBe(2)
+    const workDir = path.join(projectDir, "raw/sources/work-items")
+    const storyFile = (await fs.readdir(workDir)).find((f) => f.startsWith("wi-102-"))
+    const story = await fs.readFile(path.join(workDir, storyFile ?? ""), "utf8")
+    expect(story).toContain("## State changes")
+    expect(story).toContain("- 2026-11-06: New")
+    expect(story).toContain("- 2026-11-20: Closed")
+    expect((await fs.readdir(workDir)).some((f) => f.startsWith("wi-101-"))).toBe(true)
   })
 })

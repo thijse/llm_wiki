@@ -100,7 +100,8 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
                   (view === "review" &&
                     (activeView === "lint" ||
                       activeView === "duplicates" ||
-                      activeView === "people-review"))
+                      activeView === "people-review" ||
+                      activeView === "triage-review"))
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
                 }`}

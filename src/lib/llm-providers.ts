@@ -66,6 +66,8 @@ export interface RequestOverrides {
   max_tokens?: number
   stop?: string | string[]
   reasoning?: ReasoningConfig
+  /** When true, role-profile thinking levels are forwarded as `reasoning_effort` on custom OpenAI-compatible gateways. */
+  forceReasoningEffort?: boolean
 }
 
 interface ProviderConfig {
@@ -340,8 +342,10 @@ function buildOpenAiBody(
   return { messages: translated, stream: streaming, ...stripWireAgnosticOverrides(overrides) }
 }
 
-function stripWireAgnosticOverrides(overrides?: RequestOverrides): Omit<RequestOverrides, "reasoning"> {
-  const { reasoning: _reasoning, ...rest } = overrides ?? {}
+function stripWireAgnosticOverrides(
+  overrides?: RequestOverrides,
+): Omit<RequestOverrides, "reasoning" | "forceReasoningEffort"> {
+  const { reasoning: _reasoning, forceReasoningEffort: _force, ...rest } = overrides ?? {}
   return rest
 }
 
@@ -569,6 +573,16 @@ function buildOpenAiCompatibleBody(
       body.reasoning_effort = reasoning.mode
     } else if (reasoning.mode === "max") {
       body.reasoning_effort = "xhigh"
+    }
+  } else if (config.provider === "custom" && (overrides?.forceReasoningEffort || config.roleReasoningExplicit)) {
+    // A thinking level set on a model role is sent to custom OpenAI-compatible gateways (e.g. LiteLLM).
+    const requested = (overrides?.reasoning ?? config.reasoning ?? { mode: "auto" }).mode
+    if (requested === "off") {
+      body.reasoning_effort = "none"
+    } else if (requested === "low" || requested === "medium" || requested === "high") {
+      body.reasoning_effort = requested
+    } else if (requested === "max") {
+      body.reasoning_effort = "high"
     }
   }
 

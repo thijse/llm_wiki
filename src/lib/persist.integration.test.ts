@@ -81,6 +81,17 @@ describe("review persistence — round-trip", () => {
     expect(await fileExists(`${tmp.path}/.llm-wiki/review.json`)).toBe(true)
   })
 
+  it("fails when .llm-wiki is a file instead of a folder", async () => {
+    await writeFileRaw(`${tmp.path}/.llm-wiki`, "a file where the folder should be")
+    await expect(saveReviewItems(tmp.path, [makeReview()])).rejects.toThrow(/ENOTDIR|EEXIST/)
+  })
+
+  it("saves again when the folders already exist", async () => {
+    await saveReviewItems(tmp.path, [makeReview({ title: "First" })])
+    await saveReviewItems(tmp.path, [makeReview({ title: "Second" })])
+    expect((await loadReviewItems(tmp.path))[0]?.title).toBe("Second")
+  })
+
   it("returns empty array when the file is absent", async () => {
     const loaded = await loadReviewItems(tmp.path)
     expect(loaded).toEqual([])

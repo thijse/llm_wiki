@@ -2,11 +2,26 @@ import { describe, expect, it } from "vitest"
 import {
   DEFAULT_SOURCE_WATCH_CONFIG,
   isPathAllowedBySourceWatch,
+  normalizeSourceFileFilters,
   normalizeSourceWatchConfig,
 } from "@/lib/source-watch-config"
 import sourceWatchDefaults from "@/lib/source-watch-defaults.json"
 
 describe("source watch config", () => {
+  it("keeps only the file filter fields, fills in defaults and limits the size", () => {
+    const filters = normalizeSourceFileFilters({
+      ...DEFAULT_SOURCE_WATCH_CONFIG,
+      excludeExtensions: [".TMP", "bak"],
+      maxFileSizeMb: 99_999,
+    })
+    expect(Object.keys(filters).sort()).toEqual(
+      ["excludeDirs", "excludeExtensions", "excludeGlobs", "includeExtensions", "maxFileSizeMb"],
+    )
+    expect(filters.excludeExtensions).toEqual(["tmp", "bak"])
+    expect(filters.maxFileSizeMb).toBe(4096)
+    expect(normalizeSourceFileFilters(null).includeExtensions).toEqual(DEFAULT_SOURCE_WATCH_CONFIG.includeExtensions)
+  })
+
   it("includes AnyDoc Office and RTF variants in the default watch set", () => {
     for (const extension of ["docm", "ppt", "ppsm", "xlsb", "rtf"]) {
       expect(DEFAULT_SOURCE_WATCH_CONFIG.includeExtensions).toContain(extension)
