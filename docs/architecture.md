@@ -130,6 +130,7 @@ Important files in `.llm-wiki/`:
 | File history | `history/` |
 | Ingest | `ingest-queue.json`, `ingest-cache.json`, `ingest-progress/` |
 | Review, lint, runs, chat | `review.json`, `lint.json`, `runs.json`, `chats/` |
+| Repeat-safe keys of outside requests (kept a day) | `repeat-keys.json` |
 | Vectors | `lancedb/` |
 | Plugin index entries and overviews | `index-entries.json`, `overviews.json` |
 | Project identity | `project.json` |
@@ -155,8 +156,8 @@ Every write to project content (`wiki/`, `raw/`, `purpose.md`, `schema.md`) goes
 2. Compare the version the writer based its edit on (a hash of the content it read) with the current file. If they differ, nothing is written and the writer gets a conflict.
 3. Refuse automated writes to pages marked `<!-- llm-wiki:no-agents -->` or with a matching `protected_from` field in the frontmatter.
 4. Protect owned sections, marked with `<!-- owner:section:start -->` and `<!-- owner:section:end -->`. Only the owner may change a section. If a person edited inside a section since the owner last wrote it, the person's version wins.
-5. Hold automated writes that would undo another author's latest change, or that keep flipping a page between two versions. These become discussion items on the Review page.
-6. Write the file safely (temporary file, then rename), save the old version in the file history, and add a change record with time, author, reason, run, activity and version.
+5. Hold automated writes that would undo another author's latest change, or that keep flipping a page between two versions within a week. These become discussion items on the Review page. The gate checks the whole page, and also each owned section and each frontmatter field on its own, so an undo of one section is caught even when other text on the page changed too. Free text is not checked per part, and ingest merges are never held per part: ingest gets the recent changes as a note instead.
+6. Write the file safely (temporary file, then rename), save the old version in the file history, and add a change record with time, author, reason, run, activity, version, and a short fingerprint (hash) of each owned section and frontmatter field for step 5.
 
 **AI writers read first.** Code that lets an AI write must give it the recent changes by other authors (from `get_recent_changes`) before it edits, and must pass the version it based its edit on. In TypeScript this is done with `withWriteAuthor` and `basedOn` in `src/commands/write-context.ts`. Ingest, the chat agent, plugin `wiki.read`, the HTTP API and the MCP server all return recent changes for this reason.
 
@@ -195,7 +196,11 @@ Search runs in Rust (`src-tauri/src/commands/search.rs`). It combines word match
 
 ### Runs, Activity and Review
 
-Each piece of background work is recorded as a run and shown on the Activity page, where it can be started by hand, stopped, paused or retried. Findings that need a person (lint problems, possible duplicates, held writes, proposals from plugins, problems found by the weekly hub page review) all go to the Review page. A proposal stores the change it suggests; applying it goes through the worker and the write gate.
+Each piece of background work is recorded as a run and shown on the Activity page, where it can be started by hand, stopped, paused or retried.
+
+- **After a crash.** Runs that were active when the app or the worker stopped are shown as interrupted, never as done. The ingest queue picks up its unfinished tasks again. A plugin command marked `resumable` in its manifest is started once more when the project opens (`src/worker/resume-runs.ts`); a resumed run that is interrupted again is not started a third time.
+- **Retries from outside.** Outside programs can send a repeat-safe key when they start a plugin or librarian run or submit sources (the `Idempotency-Key` header in the HTTP API, `idempotency_key` in MCP). The same key while the work runs joins it; the same key within a day after it finished returns the saved result. Keys are kept in `.llm-wiki/repeat-keys.json` (`src/lib/repeat-keys.ts`), so they also work after the worker restarts. Failed or stopped work is not kept, so a retry tries again.
+- **Updates.** The update banner says how many runs are still working and offers to remind the user when they finish, because installing an update closes the app. Findings that need a person (lint problems, possible duplicates, held writes, proposals from plugins, problems found by the weekly hub page review) all go to the Review page. A proposal stores the change it suggests; applying it goes through the worker and the write gate.
 
 ### Restricted data
 

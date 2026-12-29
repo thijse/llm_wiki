@@ -12,6 +12,7 @@ Rules that always apply:
 - Plugins never write project files. They go through host services (`changes.*`, `sources.submit`, `wiki.writeMedia`, `index.register`), each behind a capability that the host checks.
 - Standard output carries the protocol. Never print to it; log through the SDK.
 - Respect dry runs and cancellation.
+- Mark a command `"resumable": true` only when starting it again after a crash is safe (it continues from `ctx.state`, or rebuilds its output from scratch). Such a run is started again once with `ctx.trigger` set to `"resume"`.
 - The TypeScript, Python and C# SDKs change together, with a case in `src/plugin-sdk/shared-sdk-cases.json`.
 - Don't edit generated output: `dist-plugins/`, `examples/plugins/*-csharp/bin/`, and the SDK copies next to Python plugins. Rebuild instead; the Node `worker.mjs` bundles are rebuilt and committed.
 - Only synthetic data in examples, fixtures and screenshots.
