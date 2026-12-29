@@ -89,6 +89,7 @@ jobs:
           npm --prefix mcp-server ci
           npm run mcp:build
           npm run build:worker
+          npm run build:plugins
           npm run fetch:node
 
       - name: Check Rust build
