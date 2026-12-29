@@ -68,6 +68,7 @@ export interface DroppedSourceImportResult<R> {
   errors: string[]
 }
 
+/** The message of an error, or the value as text when it is not an Error. */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

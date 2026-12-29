@@ -39,6 +39,7 @@
 const REASONING_FIELD_RE =
   /"reasoning(?:_content)?"\s*:\s*"((?:[^"\\]|\\.)*)"/g
 
+/** Adds up the length of all `reasoning` and `reasoning_content` text in one raw streamed line. */
 export function countReasoningCharsInLine(rawLine: string): number {
   let total = 0
   for (const match of rawLine.matchAll(REASONING_FIELD_RE)) {
@@ -47,6 +48,10 @@ export function countReasoningCharsInLine(rawLine: string): number {
   return total
 }
 
+/**
+ * The thinking text in one streamed line, for OpenAI-style, Anthropic and Gemini answers. Returns an
+ * empty list for lines that are not data or cannot be read.
+ */
 export function extractReasoningTextFromLine(rawLine: string): string[] {
   const line = rawLine.trim()
   if (!line.startsWith("data: ")) return []

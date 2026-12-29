@@ -1,3 +1,11 @@
+/**
+ * Imports web pages as source files. It downloads each address, saves the page
+ * under `raw/sources/` with its address recorded in the file, and queues the
+ * files for ingest.
+ *
+ * Redirects are followed one by one so that a public address cannot send the
+ * app on to a private or local network address.
+ */
 import { writeFile } from "@/commands/fs"
 import { withWriteAuthor } from "@/commands/write-context"
 import type { LlmConfig, SourceWatchConfig } from "@/stores/wiki-store"
@@ -16,6 +24,7 @@ export interface UrlImportResult {
   error?: string
 }
 
+/** Reads one address per line, drops the `#` part and duplicates, and throws for invalid, non-HTTP or password-carrying addresses, or more than 50. */
 export function parseImportUrls(input: string): string[] {
   const unique = new Set<string>()
   for (const line of input.split(/\r?\n/)) {
@@ -42,6 +51,7 @@ export function parseImportUrls(input: string): string[] {
   return [...unique]
 }
 
+/** True for local names and for private, loopback, link-local and other reserved IPv4 and IPv6 addresses. */
 function isPrivateNetworkHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
@@ -72,6 +82,7 @@ function isPrivateNetworkHost(hostname: string): boolean {
     || a >= 224
 }
 
+/** Parses the address and throws unless it is http or https without a user name or password. */
 function validateHttpUrl(value: string): URL {
   const parsed = new URL(value)
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -115,6 +126,7 @@ export async function fetchImportUrl(
   throw new Error(`Too many redirects (maximum ${MAX_REDIRECTS})`)
 }
 
+/** Makes text safe as a file name of at most 100 characters, and adds "-web" to names that Windows reserves, such as CON. */
 function safeSlug(value: string): string {
   const slug = value
     .normalize("NFKC")
@@ -125,6 +137,7 @@ function safeSlug(value: string): string {
   return /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `${slug}-web` : slug
 }
 
+/** Names the file after the HTML page title, else the last path part or the host; it ends in `.html` for HTML and `.txt` otherwise. */
 export function urlSourceFileName(url: string, contentType: string, body: string): string {
   const parsed = new URL(url)
   const html = /(?:text\/html|application\/xhtml\+xml)/i.test(contentType)
@@ -142,6 +155,7 @@ export function urlSourceFileName(url: string, contentType: string, body: string
   return `${base}.${html ? "html" : "txt"}`
 }
 
+/** Records the address in the saved file: as a meta tag in HTML, or as a first line in plain text. */
 function attachSourceUrl(url: string, contentType: string, body: string): string {
   if (/(?:text\/html|application\/xhtml\+xml)/i.test(contentType)) {
     const escaped = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
@@ -153,6 +167,10 @@ function attachSourceUrl(url: string, contentType: string, body: string): string
   return `Source URL: ${url}\n\n${body}`
 }
 
+/**
+ * Downloads each address (60 seconds each, within the size limit, text types only), saves it and queues all saved files.
+ * Returns a result per address with the saved path or the error.
+ */
 export async function importSourceUrls(
   project: WikiProject,
   urls: string[],

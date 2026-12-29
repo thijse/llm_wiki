@@ -10,14 +10,17 @@ const SCAN_TIMEOUT_MS = 30 * 60_000
 
 const projectRef = (project: WikiProject) => ({ id: project.id, name: project.name, path: project.path })
 
+/** Asks the background worker to start the watched-folder timer with these settings. */
 export async function startScheduledImport(project: WikiProject, config: ScheduledImportConfig): Promise<void> {
   await workerCall("scheduledImport.start", { project: projectRef(project), config })
 }
 
+/** Asks the background worker to stop the watched-folder timer. */
 export async function stopScheduledImport(): Promise<void> {
   await workerCall("scheduledImport.stop")
 }
 
+/** Asks the worker to scan the folder now and copy new or changed files into the project. Removals only happen when they are confirmed. */
 export async function scanAndImport(
   project: WikiProject,
   importPath: string,

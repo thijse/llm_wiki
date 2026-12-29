@@ -51,6 +51,7 @@ export const BUILTIN_ACTIVITY_TAGS: Record<ActivityId, ActivityCategoryTag[]> = 
   "hub-review": ["librarian", "maintenance"],
 }
 
+/** True when an activity's tags include the chosen filter tag, or when the filter is "all". */
 export function matchesActivityTagFilter(
   tags: readonly ActivityCategoryTag[] | undefined,
   filter: ActivityCategoryTag | "all",
@@ -78,6 +79,7 @@ export interface QueueControls {
   canRetry: boolean
 }
 
+/** Works out the ingest card's queue line and which of the pause, resume and retry buttons apply. */
 export function queueControls(q: QueueCounts): QueueControls {
   const active = q.pending + q.processing
   const stopped = q.failed + q.cancelled
@@ -126,6 +128,10 @@ export interface ActivitySummary {
   attention?: "failed" | "interrupted" | "needs-you"
 }
 
+/**
+ * Picks out one activity's runs in this project, newest first, and flags the newest finished run when it
+ * failed, was interrupted or needs the user. Nothing is flagged while a run is still going.
+ */
 export function summarizeActivity(runs: RunRecord[], activity: string, projectPath: string): ActivitySummary {
   const own = runs
     .filter((run) => run.activity === activity && sameProject(run.projectPath, projectPath))
@@ -166,6 +172,7 @@ export function progressShare(progress?: RunProgress): number | null {
   return Math.min(1, Math.max(0, progress.done / progress.total))
 }
 
+/** How long a run took, or has taken so far when it has not ended. Never below zero. */
 export function durationMs(run: RunRecord, now = Date.now()): number {
   return Math.max(0, (run.endedAt ?? now) - run.startedAt)
 }

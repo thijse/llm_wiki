@@ -1,3 +1,8 @@
+/**
+ * The review items the user decides on, and the rules for changing the list: adding items without
+ * duplicates, resolving, dismissing, scoring, and removing pages that were deleted.
+ * Each item gets an id from its type and title, so the same review keeps its id after it is created again.
+ */
 import { normalizeReviewTitle } from "@/lib/review-utils"
 import { normalizePath } from "@/lib/path-utils"
 
@@ -89,6 +94,7 @@ export function isPeopleReviewItem(
   return item.options.some((o) => o.action.startsWith("link:people/"))
 }
 
+/** Returns the people details of a review item. For older items without them, it rebuilds them from the title, description and options, or returns null. */
 export function extractPeopleReviewMeta(item: ReviewItem): PeopleReviewMeta | null {
   if (item.peopleMeta) return item.peopleMeta
 
@@ -158,6 +164,7 @@ export function unionField(a?: string[], b?: string[]): string[] | undefined {
   return merged.length > 0 ? merged : undefined
 }
 
+/** Combines two option lists with one option per action; a later option replaces an earlier one with the same action. */
 function mergeOptions(a: ReviewOption[], b: ReviewOption[]): ReviewOption[] {
   const byAction = new Map<string, ReviewOption>()
   for (const option of [...a, ...b]) {
@@ -196,6 +203,7 @@ function mergeReviewItems(a: ReviewItem, b: ReviewItem): ReviewItem {
   }
 }
 
+/** Gives every item its content-based id and merges items that end up with the same id. */
 export function normalizeReviewItems(items: ReviewItem[]): ReviewItem[] {
   const byId = new Map<string, ReviewItem>()
   for (const raw of items) {
@@ -230,6 +238,7 @@ export interface ReviewOpResult {
   changed: boolean
 }
 
+/** Adds new items, merging each into an existing item with the same id instead of adding it twice. */
 function addReviewItems(current: ReviewItem[], incoming: NewReviewItem[], now: number): ReviewItem[] {
   // Dedup on the content-stable id against ALL existing items, resolved ones included, so a
   // review that comes back during ingest keeps its resolved state; array fields are merged.
@@ -258,11 +267,13 @@ function addReviewItems(current: ReviewItem[], incoming: NewReviewItem[], now: n
   return result
 }
 
+/** Puts a path in one form for comparing; Windows and network paths are lowercased. */
 function pathKey(path: string): string {
   const normalized = normalizePath(path)
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//") ? normalized.toLowerCase() : normalized
 }
 
+/** Removes deleted pages from the items' page lists, and drops items whose pages were all deleted. */
 function prunePages(items: ReviewItem[], projectPath: string, deletedPaths: string[]): ReviewItem[] {
   const projectKey = pathKey(projectPath)
   const deleted = new Set(deletedPaths.map(pathKey))
@@ -279,6 +290,7 @@ function prunePages(items: ReviewItem[], projectPath: string, deletedPaths: stri
   })
 }
 
+/** Changes the items with the given ids; returning null from `update` removes the item. Also reports ids that were not found. */
 function updateByIds(
   items: ReviewItem[],
   ids: string[],
@@ -295,6 +307,7 @@ function updateByIds(
   return { items: next, notFound: ids.filter((id) => !found.has(id)) }
 }
 
+/** Applies one change to the review list. Returns the same list object when nothing changed, and the ids that were not found. */
 export function applyReviewOp(items: ReviewItem[], op: ReviewOp, now = Date.now()): ReviewOpResult {
   let next: ReviewItem[]
   let notFound: string[] = []

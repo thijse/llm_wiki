@@ -1,7 +1,12 @@
+/**
+ * Finds groups of closely linked pages (communities) in the wiki graph with the
+ * Louvain method, and measures how tightly the pages in each group link to each other.
+ */
 import Graph from "graphology"
 import louvain from "graphology-communities-louvain"
 import type { CommunityInfo, GraphEdge } from "./wiki-graph"
 
+/** Cohesion is the share of all possible page pairs that are linked; also returns the average number of links per page inside the group. */
 export function computeCommunityConnectivity(nodeCount: number, intraEdges: number): {
   cohesion: number
   meanIntraDegree: number

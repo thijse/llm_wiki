@@ -1,3 +1,9 @@
+/**
+ * Settings for watching and importing source files: which file types to take,
+ * which folders and name patterns to leave out, the size limit and how many
+ * files to handle at once. It fills in defaults for saved settings and decides
+ * whether a given path is allowed.
+ */
 import type { SourceFileFilters, SourceWatchConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
@@ -37,6 +43,7 @@ const LEGACY_DEFAULT_INCLUDE_EXTENSIONS = sourceWatchDefaults.includeExtensions.
   (extension) => !SOURCE_IMAGE_EXTENSIONS.includes(extension as typeof SOURCE_IMAGE_EXTENSIONS[number]),
 )
 
+/** Splits entries on commas and new lines, drops a leading dot, lowercases them and removes duplicates. */
 function normalizeExtensions(values: readonly string[] | undefined): string[] {
   return [...new Set((values ?? [])
     .flatMap((value) => value.split(/[,，\n]/))
@@ -44,6 +51,7 @@ function normalizeExtensions(values: readonly string[] | undefined): string[] {
     .filter(Boolean))]
 }
 
+/** Splits entries on commas and new lines, trims them and removes empty ones and duplicates. */
 function normalizeList(values: readonly string[] | undefined): string[] {
   return [...new Set((values ?? [])
     .flatMap((value) => value.split(/[,，\n]/))
@@ -51,6 +59,10 @@ function normalizeList(values: readonly string[] | undefined): string[] {
     .filter(Boolean))]
 }
 
+/**
+ * Fills in defaults and cleans up a saved config. A config that still has the old default file types
+ * gets the image types added, since those became supported later.
+ */
 export function normalizeSourceWatchConfig(config?: Partial<SourceWatchConfig> | null): SourceWatchConfig {
   const rawParsingConcurrency = config?.parsingConcurrency
     ?? DEFAULT_SOURCE_WATCH_CONFIG.parsingConcurrency
@@ -96,12 +108,14 @@ export function normalizeSourceFileFilters(filters?: Partial<SourceFileFilters> 
   }
 }
 
+/** Returns the lowercase file extension, or an empty string when the name has none. */
 export function getSourceWatchExtension(path: string): string {
   const name = normalizePath(path).split("/").pop() ?? ""
   if (!name || !name.includes(".")) return ""
   return name.split(".").pop()?.toLowerCase() ?? ""
 }
 
+/** Turns a `*` and `?` wildcard pattern into a case-insensitive regular expression for the whole text. */
 function wildcardToRegExp(pattern: string): RegExp {
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
@@ -110,6 +124,7 @@ function wildcardToRegExp(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`, "i")
 }
 
+/** True when the wildcard pattern matches the file name or the whole path. */
 function matchesGlob(path: string, pattern: string): boolean {
   const normalized = normalizePath(path)
   const name = normalized.split("/").pop() ?? normalized
@@ -117,6 +132,7 @@ function matchesGlob(path: string, pattern: string): boolean {
   return re.test(name) || re.test(normalized)
 }
 
+/** True when the path goes through the excluded folder: any folder with that name, or that exact folder path when it contains a slash. */
 function pathMatchesExcludedDir(path: string, excludedDir: string): boolean {
   const normalized = normalizePath(path).toLowerCase()
   const dir = normalizePath(excludedDir).toLowerCase()
@@ -127,6 +143,7 @@ function pathMatchesExcludedDir(path: string, excludedDir: string): boolean {
   return normalized.split("/").some((part) => part === dir)
 }
 
+/** False for excluded folders, patterns and extensions and for hidden files; with an include list, only those extensions pass. */
 export function isPathAllowedBySourceWatch(path: string, config: Partial<SourceWatchConfig>): boolean {
   const cfg = normalizeSourceWatchConfig(config)
   const normalized = normalizePath(path)

@@ -1,3 +1,9 @@
+/**
+ * A built-in librarian that adds a "Sources by date" list to wiki pages. For
+ * each topic page it finds the source summaries that the page names as its
+ * sources or that link to it, and writes them, newest first, between marker
+ * comments at the end of the page. Pages that are protected from it are skipped.
+ */
 import { listDirectory, readFile, writeFile } from "@/commands/fs"
 import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
@@ -26,6 +32,7 @@ interface SourceInfo {
   sourceNames: string[]
 }
 
+/** Returns the sorted paths of all Markdown files in the tree. */
 function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   const walk = (items: readonly FileNode[]) => {
@@ -41,6 +48,7 @@ function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   return out.sort()
 }
 
+/** Takes the date from the first of date, created, clipped or updated, else from a YYYY-MM-DD in the name; empty when there is none. */
 function extractDate(fm: Record<string, unknown> | null, name: string): string {
   for (const key of ["date", "created", "clipped", "updated"]) {
     const val = fm?.[key]
@@ -53,6 +61,7 @@ function extractDate(fm: Record<string, unknown> | null, name: string): string {
   return ""
 }
 
+/** Collects every wikilink target in lowercase, both as the full path and as the bare page name. */
 function extractWikilinkTargets(content: string): Set<string> {
   const targets = new Set<string>()
   for (const match of content.matchAll(WIKILINK_RE)) {
@@ -64,6 +73,7 @@ function extractWikilinkTargets(content: string): Set<string> {
   return targets
 }
 
+/** True for topic pages under `wiki/`; source summaries, lists, the index, overview and log are left alone. */
 function isEligibleTargetPage(relPath: string): boolean {
   const lower = relPath.toLowerCase()
   if (!lower.startsWith("wiki/")) return false
@@ -72,6 +82,7 @@ function isEligibleTargetPage(relPath: string): boolean {
   return !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(lower)
 }
 
+/** True when the page is protected from ingest, or its `protected_from` names this librarian or all librarians. */
 function isProtectedFromLinker(content: string): boolean {
   if (isProtectedFromIngest(content)) return true
   const { frontmatter } = parseFrontmatter(content)
@@ -83,6 +94,7 @@ function isProtectedFromLinker(content: string): boolean {
   })
 }
 
+/** Replaces the text between the linker's marker comments, or adds the marked section at the end of the page. */
 export function upsertSourceListSection(content: string, sectionBody: string): string {
   const block = `${SECTION_START}\n${sectionBody.trim()}\n${SECTION_END}`
   const startIdx = content.indexOf(SECTION_START)
@@ -96,6 +108,7 @@ export function upsertSourceListSection(content: string, sectionBody: string): s
   return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`
 }
 
+/** Updates the sources list on every eligible page and reports the run in the activity list; can be stopped with the signal. */
 export async function runSourceListLinker(
   projectPath: string,
   options: { signal?: AbortSignal; trigger?: string } = {},

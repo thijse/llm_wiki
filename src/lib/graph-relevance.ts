@@ -1,3 +1,8 @@
+/**
+ * Builds a graph of the wiki pages from their links and frontmatter, and scores how related two pages are.
+ * The score adds up direct links, shared sources, shared neighbours and how well the page types fit together.
+ * Search uses it to add related pages to its results.
+ */
 import { readFile, listDirectory } from "@/commands/fs"
 import type { FileNode } from "@/types/wiki"
 import { normalizePath } from "@/lib/path-utils"
@@ -68,6 +73,7 @@ function flattenMdFiles(nodes: readonly FileNode[]): FileNode[] {
   return files
 }
 
+/** Runs `mapper` on every value with at most `limit` calls at the same time, and keeps the results in input order. */
 async function mapWithConcurrency<T, R>(
   values: readonly T[],
   limit: number,
@@ -85,10 +91,12 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+/** Turns a file name into a page id by removing the .md extension. */
 function fileNameToId(fileName: string): string {
   return fileName.replace(/\.md$/, "")
 }
 
+/** Reads the title, type, sources and related pages from a page. The title falls back to the first heading and the type to "other". */
 function extractFrontmatter(content: string): { title: string; type: string; sources: string[]; related: string[] } {
   const fmMatch = content.match(/^---\n([\s\S]*?)\n---/)
   const fm = fmMatch ? fmMatch[1] : ""
@@ -144,6 +152,7 @@ function extractFrontmatter(content: string): { title: string; type: string; sou
   }
 }
 
+/** Returns the targets of all [[wikilinks]] in the text, without their display labels. */
 function extractWikilinks(content: string): string[] {
   const links: string[] = []
   const regex = new RegExp(WIKILINK_REGEX.source, "g")
@@ -159,10 +168,12 @@ interface TargetResolver {
   readonly aliases: ReadonlyMap<string, string>
 }
 
+/** Lowercases a link target and replaces spaces with dashes, so "My Page" matches my-page. */
 function normalizeLinkKey(value: string): string {
   return value.toLowerCase().replace(/\s+/g, "-")
 }
 
+/** Prepares a lookup from loosely written link targets to page ids. */
 function buildTargetResolver(nodeIds: ReadonlySet<string>): TargetResolver {
   const aliases = new Map<string, string>()
   for (const id of nodeIds) {
@@ -173,11 +184,13 @@ function buildTargetResolver(nodeIds: ReadonlySet<string>): TargetResolver {
   return { nodeIds, aliases }
 }
 
+/** Finds the page id a link points to, first exactly and then by the loose form. Returns null if no page matches. */
 function resolveTarget(raw: string, resolver: TargetResolver): string | null {
   if (resolver.nodeIds.has(raw)) return raw
   return resolver.aliases.get(normalizeLinkKey(raw)) ?? null
 }
 
+/** Returns the ids of all pages this page links to or is linked from. */
 function getNeighbors(node: RetrievalNode): ReadonlySet<string> {
   const neighbors = new Set<string>()
   for (const id of node.outLinks) neighbors.add(id)
@@ -185,6 +198,7 @@ function getNeighbors(node: RetrievalNode): ReadonlySet<string> {
   return neighbors
 }
 
+/** Returns the number of links to and from the page. */
 function getNodeDegree(node: RetrievalNode): number {
   return node.outLinks.size + node.inLinks.size
 }
@@ -290,6 +304,7 @@ export async function buildRetrievalGraph(
   return graph
 }
 
+/** Stores the graph for the project and keeps only the two most recently used graphs in memory. */
 function cacheRetrievalGraph(projectPath: string, graph: RetrievalGraph): void {
   cachedGraphs.delete(projectPath)
   if (cachedGraphs.size >= MAX_CACHED_RETRIEVAL_GRAPHS) {
@@ -299,6 +314,7 @@ function cacheRetrievalGraph(projectPath: string, graph: RetrievalGraph): void {
   cachedGraphs.set(projectPath, graph)
 }
 
+/** Scores how related two pages are from their direct links, shared sources, shared neighbours and page types. A page compared with itself scores 0. */
 export function calculateRelevance(
   nodeA: RetrievalNode,
   nodeB: RetrievalNode,
@@ -341,6 +357,7 @@ export function calculateRelevance(
   return directLinkScore + sourceOverlapScore + commonNeighborScore + typeAffinityScore
 }
 
+/** Returns the pages most related to the given page, best first. Returns an empty list if the page is not in the graph. */
 export function getRelatedNodes(
   nodeId: string,
   graph: RetrievalGraph,
@@ -362,6 +379,7 @@ export function getRelatedNodes(
   return scored.slice(0, limit)
 }
 
+/** Forgets all cached graphs, so the next request reads the pages again. */
 export function clearGraphCache(): void {
   cachedGraphs.clear()
 }

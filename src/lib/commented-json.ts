@@ -27,6 +27,7 @@ export interface CommentedJsonFormatOptions {
   propertyComments?: Record<string, string | readonly string[]>
 }
 
+/** Removes the invisible byte-order mark that some editors put at the start of a file. */
 function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 }
@@ -171,6 +172,7 @@ export function formatCommentBlock(linesOrText?: string | readonly string[] | nu
     .join("\n")
 }
 
+/** Joins comment lines after removing trailing spaces and the indent that all non-empty lines share. */
 function dedentCommentBlock(lines: readonly string[]): string {
   const cleaned = lines.map((l) => l.replace(/\s+$/, ""))
   let minIndent = Number.POSITIVE_INFINITY
@@ -188,6 +190,7 @@ function dedentCommentBlock(lines: readonly string[]): string {
     .join("\n")
 }
 
+/** Tells whether only spaces or tabs come before this position on its line, so a comment there stands on its own line. */
 function isStandaloneAt(text: string, pos: number): boolean {
   let k = pos - 1
   while (k >= 0 && (text[k] === " " || text[k] === "\t")) {
@@ -196,11 +199,13 @@ function isStandaloneAt(text: string, pos: number): boolean {
   return k < 0 || text[k] === "\n"
 }
 
+/** Decodes a quoted JSON string, including its escape codes. Throws if the text is not valid JSON. */
 function parseStringLiteral(rawLiteral: string): string {
   const parsed: unknown = JSON.parse(rawLiteral)
   return typeof parsed === "string" ? parsed : rawLiteral.slice(1, -1)
 }
 
+/** Reads the JSON string that starts at the given quote and returns its value and the position after the closing quote. Bad escapes fall back to the raw text. */
 function readJsonStringToken(text: string, startQuoteIdx: number): { value: string; endIdx: number } {
   let i = startQuoteIdx + 1
   const len = text.length
@@ -397,6 +402,7 @@ export function extractJsonComments(rawText?: string | null): ExtractedJsonComme
   }
 }
 
+/** Indents each line of a comment block; empty lines become a bare `//` so the block stays one comment. */
 function indentMultiline(block: string, indent: string): string[] {
   return block
     .split("\n")

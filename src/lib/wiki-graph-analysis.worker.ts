@@ -1,3 +1,7 @@
+/**
+ * Finds groups of closely linked pages (communities) in a separate browser thread, so the window stays
+ * responsive on a large graph. It receives the pages and links and sends back each page's group.
+ */
 import type { GraphEdge } from "./wiki-graph"
 import { detectCommunities } from "./wiki-graph-analysis"
 

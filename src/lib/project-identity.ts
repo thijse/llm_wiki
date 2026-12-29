@@ -88,6 +88,7 @@ export async function readRegistry(): Promise<ProjectRegistry> {
   return (await store.get<ProjectRegistry>(REGISTRY_KEY)) ?? {}
 }
 
+/** Writes the whole project registry back to the app's settings store. */
 async function saveRegistry(registry: ProjectRegistry): Promise<void> {
   const store = await getStore()
   await store.set(REGISTRY_KEY, registry)
@@ -112,6 +113,7 @@ export async function upsertProjectInfo(
   await saveRegistry(registry)
 }
 
+/** Removes a project from the registry; throws when the registry cannot be read. */
 export async function removeProjectInfo(id: string): Promise<void> {
   // A failed read must not be written back as an empty registry.
   const registry = await readRegistry()

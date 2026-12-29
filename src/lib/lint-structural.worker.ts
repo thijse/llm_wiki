@@ -1,3 +1,7 @@
+/**
+ * Runs the structural wiki check in a separate browser thread, so a large wiki does not freeze the window.
+ * It receives the pages, sends progress messages while it works, and sends the findings when it is done.
+ */
 import {
   computeStructuralLint,
   type StructuralLintConfig,

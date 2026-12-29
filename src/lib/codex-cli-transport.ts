@@ -12,6 +12,7 @@ import { settings } from "@/ports"
 import type { ChatMessage, ContentBlock, RequestOverrides } from "./llm-providers"
 import type { StreamCallbacks } from "./llm-client"
 
+/** Returns the text of a finished agent message from one JSON output line of the Codex program, or null for any other line. */
 export function parseCodexCliLine(rawLine: string): string | null {
   const line = rawLine.trim()
   if (!line) return null
@@ -32,6 +33,7 @@ export function parseCodexCliLine(rawLine: string): string | null {
   return typeof item.text === "string" && item.text.length > 0 ? item.text : null
 }
 
+/** Turns message content into plain text. Images are replaced by a short note, because the prompt is sent as text only. */
 function contentToText(content: string | ContentBlock[]): string {
   if (typeof content === "string") return content
   return content
@@ -42,12 +44,14 @@ function contentToText(content: string | ContentBlock[]): string {
     .join("\n")
 }
 
+/** Escapes tags such as <USER> inside message text, so the text cannot fake the role markers of the prompt. */
 function escapePromptContent(text: string): string {
   return text.replace(/<\/?[A-Z_][A-Z0-9_]*>/gi, (tag) =>
     tag.replace(/</g, "&lt;").replace(/>/g, "&gt;"),
   )
 }
 
+/** Joins the chat messages into one text prompt, wrapping each message in a tag named after its role. */
 export function buildPrompt(messages: ChatMessage[]): string {
   return messages
     .map((message) => {
@@ -66,6 +70,7 @@ type SpawnPayload = Record<string, unknown> & {
   workingDirectory?: string
 }
 
+/** Runs the Codex program through the Rust core and passes its answer to the callbacks as it arrives. Aborting the signal stops the program. */
 export async function streamCodexCli(
   config: LlmConfig,
   messages: ChatMessage[],

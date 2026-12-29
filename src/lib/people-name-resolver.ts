@@ -108,6 +108,7 @@ const PERSON_POST_CONTEXT_RE =
 const NAME_WITH_EMAIL_RE =
   /(?:["']?([A-Z][a-zA-ZÀ-ÿ.'’-]+(?:\s*,\s*[A-Z][a-zA-ZÀ-ÿ.'’-]+|\s+[A-Za-zÀ-ÿ.'’-]+){1,4})(?:\s*\([^)]*\))?["']?)\s*<([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})>/g
 
+/** Tidies an alias written as an initial and a name, such as "j. smith" into "J. Smith"; other aliases are only trimmed. */
 function normalizeAliasDisplay(alias: string): string {
   const m = /^([a-zA-Z])\.\s+(\S.*)$/.exec(alias.trim())
   if (m) {
@@ -159,6 +160,7 @@ interface CachedAiChoice {
   reason: string
 }
 
+/** Returns the sorted paths of all markdown files in a file tree, including those in subfolders. */
 function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   const walk = (items: readonly FileNode[]) => {
@@ -174,6 +176,7 @@ function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   return out.sort()
 }
 
+/** Builds a rough sound-alike key for a name, so spellings such as "Philip" and "Filip" give the same key. */
 function phoneticKey(word: string): string {
   const cleaned = word
     .toLowerCase()
@@ -200,6 +203,7 @@ function phoneticKey(word: string): string {
   return out
 }
 
+/** Counts the single-letter changes between two words. Words whose lengths differ by more than 2 get 3 at once, as "too different". */
 function editDistance(a: string, b: string): number {
   if (a === b) return 0
   if (Math.abs(a.length - b.length) > 2) return 3
@@ -216,6 +220,7 @@ function editDistance(a: string, b: string): number {
   return prev[b.length]
 }
 
+/** Collects the names listed on "Also known as:" lines of a person page. */
 function extractOwnedAliases(content: string): string[] {
   const out: string[] = []
   for (const line of content.split(/\r?\n/)) {
@@ -231,6 +236,7 @@ function extractOwnedAliases(content: string): string[] {
   return out
 }
 
+/** Builds the profile of a person from their page: names, aliases, emails and short bio. Returns null if the page is not a person page. */
 function buildPersonProfile(fullPath: string, projectPath: string, content: string): PersonProfile | null {
   const relPath = getRelativePath(fullPath, projectPath)
   const { frontmatter, body } = parseFrontmatter(content)
@@ -311,6 +317,7 @@ function buildPersonProfile(fullPath: string, projectPath: string, content: stri
   }
 }
 
+/** Collects topic words from a text: the names of linked wiki pages that are not people or lists, and longer words that are not common or part of a person's name. */
 function extractDomainTerms(
   text: string,
   personNameTokens: ReadonlySet<string>,
@@ -334,6 +341,7 @@ function extractDomainTerms(
   return out
 }
 
+/** Fills in each person's main topics and the colleagues they appear with most, from the pages that mention them. Words that many people share count for less. */
 function buildKnowledgeAndCollaborationFingerprints(
   people: PersonProfile[],
   docs: ReadonlyArray<{ relPath: string; content: string }>,
@@ -431,6 +439,7 @@ interface HarvestedIdentity {
   groundedCount: number
 }
 
+/** Tells whether a text looks like a full person name: two to four capitalised words that are not a known title or common word. */
 function isPlausiblePersonFullName(
   name: string,
   nonPersonTitles: ReadonlySet<string>,
@@ -448,6 +457,7 @@ function isPlausiblePersonFullName(
   return true
 }
 
+/** Collects people named in the frontmatter people lists and in "Name <email>" text, merged by email or name, with the pages where each was found. */
 function harvestIdentitiesFromSources(
   docs: ReadonlyArray<{ relPath: string; content: string }>,
   nonPersonTitles: ReadonlySet<string>,
@@ -495,6 +505,7 @@ function harvestIdentitiesFromSources(
   return byKey
 }
 
+/** Finds the one known person with the same surname and a matching nickname, such as Bob for Robert. Returns null if none or several match. */
 function findNicknameSurnameMatch(
   candidateFullName: string,
   people: readonly PersonProfile[],
@@ -510,6 +521,7 @@ function findNicknameSurnameMatch(
   return matches.length === 1 ? matches[0] : null
 }
 
+/** Reads the saved model choices for earlier name questions, skipping bad entries. A missing or damaged file gives an empty cache. */
 async function loadAiCache(projectPath: string): Promise<Record<string, CachedAiChoice>> {
   try {
     const rawText = await readFile(`${projectPath}/.llm-wiki/people-resolver-cache.json`)
@@ -537,16 +549,19 @@ async function loadAiCache(projectPath: string): Promise<Record<string, CachedAi
   }
 }
 
+/** Saves the model choices so the same name question is not asked again. */
 async function saveAiCache(projectPath: string, cache: Record<string, CachedAiChoice>): Promise<void> {
   const dir = `${projectPath}/.llm-wiki`
   await createDirectory(dir)
   await writeFileAtomic(`${dir}/people-resolver-cache.json`, `${JSON.stringify(cache, null, 2)}\n`)
 }
 
+/** Escapes the characters that have a special meaning in a regular expression, so the text is matched as written. */
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/** Tells whether names on this page should be linked: wiki pages only, not people pages, lists, the index, the overview or the log. */
 function isEligibleContentPage(relPath: string): boolean {
   const lower = relPath.toLowerCase()
   if (!lower.startsWith("wiki/")) return false
@@ -555,6 +570,7 @@ function isEligibleContentPage(relPath: string): boolean {
   return !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(lower)
 }
 
+/** Finds two-word capitalised names in a page that match no known person, skipping code blocks, headings and owned sections. Notes whether nearby words suggest a person. */
 function scanUnknownPeopleInBody(
   bodyText: string,
   nonPersonTitles: ReadonlySet<string>,
@@ -610,6 +626,7 @@ function scanUnknownPeopleInBody(
   return Array.from(results.entries()).map(([name, hasPersonContext]) => ({ name, hasPersonContext }))
 }
 
+/** Describes why a known person may be the one meant on a page, from shared topics and colleagues, and gives a score for that. */
 function buildCandidateClueSummary(
   candidate: PersonProfile,
   pageTerms: ReadonlySet<string>,
@@ -653,6 +670,7 @@ function buildCandidateClueSummary(
   }
 }
 
+/** Runs the people name librarian over the project: links names on pages to person pages, creates person pages where the evidence is clear, and sends unclear cases to review. */
 export async function runPeopleNameResolver(
   projectPath: string,
   options: { signal?: AbortSignal; trigger?: string } = {},
@@ -1528,6 +1546,7 @@ export async function runPeopleNameResolver(
   }
 }
 
+/** Returns the resolver settings, the saved rules and a summary of every known person, for the People settings page. */
 export async function getPeopleResolverSnapshot(projectPath: string): Promise<PeopleResolverSnapshot> {
   const pp = normalizePath(projectPath)
   const [config, rules, wikiNodes] = await Promise.all([
@@ -1606,6 +1625,7 @@ export type PeopleReviewDecision =
       ruleId: string
     }
 
+/** Carries out the user's decision on a people review item, such as linking a name, creating a person or ignoring a name, and returns the updated state. */
 export async function applyPeopleReviewDecision(
   projectPath: string,
   decision: PeopleReviewDecision,

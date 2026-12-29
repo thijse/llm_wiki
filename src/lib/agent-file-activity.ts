@@ -1,8 +1,13 @@
+/**
+ * Builds the short summaries of file changes that the chat agent made, for display in the chat.
+ * The diffs are kept small so the saved chat history does not hold full copies of every file.
+ */
 import type { ChatAgentFileChange } from "@/lib/chat-agent-types"
 
 const MAX_DIFF_LINES = 240
 const MAX_DIFF_CHARS = 48_000
 
+/** Splits text into lines with Windows line endings removed; empty text gives no lines. */
 function splitLines(value: string): string[] {
   if (value.length === 0) return []
   return value.replace(/\r\n/g, "\n").split("\n")
@@ -64,6 +69,7 @@ export function summarizeAgentFileChange(input: {
   }
 }
 
+/** Combines two changes to the same file into one: it keeps the first change's id and original content and takes the newest content. */
 export function mergeAgentFileChange(
   previous: ChatAgentFileChange | undefined,
   next: ChatAgentFileChange,

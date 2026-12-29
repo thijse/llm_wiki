@@ -9,6 +9,7 @@ import { useResearchStore } from "@/stores/research-store"
 
 export type { ResearchBatchInput } from "@/lib/deep-research"
 
+/** Sends the given research tasks to the background worker. If that fails, the tasks are marked as failed with the error. */
 function start(projectPath: string, taskIds: string[]): void {
   const ids = new Set(taskIds)
   const tasks = useResearchStore.getState().tasks.filter((task) => ids.has(task.id))
@@ -36,6 +37,7 @@ export function queueResearch(
   return taskId
 }
 
+/** Queues several research tasks at once, skipping empty topics, and returns the new task ids. */
 export function queueResearchBatch(projectPath: string, inputs: ResearchBatchInput[]): string[] {
   const normalized = inputs
     .map((input) => ({ ...input, topic: input.topic.trim() }))

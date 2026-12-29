@@ -12,6 +12,10 @@ export interface AliasCatalogEntry {
   domains: string[]
 }
 
+/**
+ * Reads project names, their aliases and their web domains from the bullet lines of `purpose.md`.
+ * Bullets that name the same project twice are merged into one entry.
+ */
 export function parseAliasCatalogFromPurpose(purposeText: string): AliasCatalogEntry[] {
   const entries: AliasCatalogEntry[] = []
   if (!purposeText.trim()) return entries
@@ -71,6 +75,7 @@ export function parseAliasCatalogFromPurpose(purposeText: string): AliasCatalogE
   return entries
 }
 
+/** Loads the alias catalog from the project's `purpose.md`; returns an empty list when the file is missing or unreadable. */
 export async function loadAliasCatalog(projectPath: string): Promise<AliasCatalogEntry[]> {
   const full = `${normalizePath(projectPath)}/purpose.md`
   if (!(await fileExists(full).catch(() => false))) return []
@@ -81,6 +86,10 @@ export async function loadAliasCatalog(projectPath: string): Promise<AliasCatalo
   }
 }
 
+/**
+ * Returns the projects whose alias (three letters or longer) or domain appears in the text.
+ * The match ignores upper and lower case.
+ */
 export function matchAliasCatalogForText(
   catalog: readonly AliasCatalogEntry[],
   text: string,

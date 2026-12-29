@@ -1,3 +1,8 @@
+/**
+ * Lint checks the wiki for problems. The structural check looks at links: pages nobody links to, pages
+ * that link nowhere and links to pages that do not exist. The semantic check asks the model to find
+ * content problems, such as pages that contradict each other or seem out of date.
+ */
 import { readFile, listDirectory } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import type { LlmConfig } from "@/stores/wiki-store"
@@ -40,6 +45,7 @@ function flattenMdFiles(nodes: FileNode[]): FileNode[] {
   return files
 }
 
+/** The targets of all `[[...]]` links on a page, without their display names. */
 function extractWikilinks(content: string): string[] {
   const links: string[] = []
   const regex = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g
@@ -50,6 +56,7 @@ function extractWikilinks(content: string): string[] {
   return links
 }
 
+/** A page's path inside `wiki/` without the `.md` ending. */
 function relativeToSlug(relativePath: string): string {
   // relativePath relative to wiki/ dir, e.g. "entities/foo-bar" or "queries/my-page-2024-01-01"
   return relativePath.replace(/\.md$/, "")
@@ -79,6 +86,7 @@ function missingPageAlreadyExists(
   return existingPageNames.has(norm)
 }
 
+/** The page title from its front matter, else its first heading, else its file name with spaces. */
 function extractTitle(content: string, fallbackPath: string): string {
   const frontmatter = content.match(/^---\s*\n([\s\S]*?)\n---/)
   if (frontmatter) {
@@ -92,6 +100,10 @@ function extractTitle(content: string, fallbackPath: string): string {
     .replace(/[-_]+/g, " ")
 }
 
+/**
+ * Splits text into lower-case words of two or more characters, used to suggest a page for a broken link.
+ * Chinese characters are also added one by one, because Chinese has no spaces between words.
+ */
 function tokenizeForSuggestion(text: string): Set<string> {
   const tokens = new Set<string>()
   const normalized = text.normalize("NFKC").toLowerCase()
@@ -113,6 +125,10 @@ export interface StructuralLintOptions {
   config?: LintConfig
 }
 
+/**
+ * Runs the structural check in a web worker so the window stays responsive, or directly when web
+ * workers are not available. Stopping the signal ends the worker.
+ */
 function runStructuralWorker(
   pages: StructuralLintPage[],
   options: StructuralLintOptions,
@@ -154,6 +170,10 @@ function runStructuralWorker(
   })
 }
 
+/**
+ * Reads every wiki page except `index.md` and `log.md`, collects its links and words, and runs the
+ * structural check on them. Returns no findings when the wiki folder cannot be read.
+ */
 export async function runStructuralLint(
   projectPath: string,
   options: StructuralLintOptions = {},
@@ -202,6 +222,10 @@ export async function runStructuralLint(
 const LINT_BLOCK_REGEX =
   /---LINT:\s*([^\n|]+?)\s*\|\s*([^\n|]+?)\s*\|\s*([^\n-]+?)\s*---\n([\s\S]*?)---END LINT---/g
 
+/**
+ * Sends the start of every page to the model and turns its answer into findings. Findings about a
+ * "missing page" that already exists are dropped. Progress is shown in the activity list.
+ */
 export async function runSemanticLint(
   projectPath: string,
   llmConfig: LlmConfig,

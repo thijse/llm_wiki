@@ -133,21 +133,25 @@ export function extractEntitySummary(
   }
 }
 
+/** Returns the file name of the path without the `.md` ending. */
 function slugFromPath(path: string): string {
   const base = path.split("/").pop() ?? path
   return base.replace(/\.md$/, "")
 }
 
+/** Returns the trimmed text of a frontmatter value, or undefined when it is not text or is blank. */
 function stringField(v: unknown): string | undefined {
   if (typeof v === "string" && v.trim() !== "") return v.trim()
   return undefined
 }
 
+/** Returns the non-blank text items of a frontmatter list, or an empty list when the value is not a list. */
 function arrayField(v: unknown): string[] {
   if (!Array.isArray(v)) return []
   return v.filter((x): x is string => typeof x === "string" && x.trim() !== "")
 }
 
+/** Returns the first non-empty line of the page body that is not a heading or a table row. */
 function firstBodyParagraph(body: string): string | undefined {
   const lines = body.split("\n").map((l) => l.trim()).filter(Boolean)
   // Skip leading h1/h2 lines so the description isn't just the title again.
@@ -159,6 +163,7 @@ function firstBodyParagraph(body: string): string | undefined {
   return undefined
 }
 
+/** Cuts the text to at most `max` characters, ending with an ellipsis when it was shortened. */
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s
   return s.slice(0, max - 1) + "…"
@@ -230,6 +235,7 @@ export async function detectDuplicateGroups(
     .filter((g) => !notDupSet.has(normalizeGroupKey(g.slugs)))
 }
 
+/** Lists every page as one line with its type, slug, title, tags and description for the duplicate detector prompt. */
 function buildDetectorUserMessage(summaries: EntitySummary[]): string {
   const lines = summaries.map((s) => {
     const tagPart = s.tags.length > 0 ? ` [${s.tags.join(", ")}]` : ""
@@ -419,6 +425,7 @@ export async function mergeDuplicateGroup(
   }
 }
 
+/** Builds the merge prompt: the full text of each page in the group, separated by `---` lines. */
 function buildMergerUserMessage(
   group: { slug: string; content: string }[],
 ): string {
@@ -490,10 +497,15 @@ export function rewriteCrossReferences(
   return out
 }
 
+/** Escapes characters that have a special meaning in a regular expression, so the text matches literally. */
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/**
+ * Sets a single-value frontmatter field, replacing its line or adding it at the end.
+ * Content without frontmatter is returned unchanged, and a list-valued field is not replaced.
+ */
 function setFrontmatterScalar(
   content: string,
   field: string,
@@ -512,6 +524,7 @@ function setFrontmatterScalar(
   return `${open}${body}\n${newLine}${close}${content.slice(m[0].length)}`
 }
 
+/** Returns today's date as YYYY-MM-DD in UTC. */
 function defaultToday(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -545,6 +558,7 @@ export function rewriteIndexMd(
   return out.join("\n")
 }
 
+/** True when the line links to one of the slugs as a wikilink, a markdown link to `slug.md`, or a bare `slug.md`. */
 function lineRefersToSlug(line: string, slugs: Set<string>): boolean {
   for (const slug of slugs) {
     const escaped = escapeRegex(slug)

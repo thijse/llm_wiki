@@ -19,6 +19,7 @@ const HUB_END = "<!-- hub-maintenance:top-hubs:end -->"
 const ROLLUP_START = "<!-- hub-maintenance:rollups:start -->"
 const ROLLUP_END = "<!-- hub-maintenance:rollups:end -->"
 
+/** Returns the paths of all markdown files in a file tree, including those in subfolders. */
 function flattenMarkdown(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   const walk = (items: readonly FileNode[]) => {
@@ -34,6 +35,7 @@ function flattenMarkdown(nodes: readonly FileNode[]): string[] {
   return out.sort()
 }
 
+/** Turns a date such as 2026-01-05 into its ISO week, such as 2026-W02. Returns "unknown" for a date it cannot read. */
 function isoWeekKey(dateStr: string): string {
   const d = new Date(`${dateStr}T12:00:00Z`)
   if (Number.isNaN(d.getTime())) return "unknown"
@@ -265,6 +267,7 @@ export async function runHubReview(
   }
 }
 
+/** Asks the heavy model to check up to five project, organization and person pages changed since their last check, and adds a review item for each problem it finds. */
 export async function reviewChangedHubPages(projectPath: string): Promise<{
   checked: number
   flagged: number

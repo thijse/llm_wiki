@@ -1,3 +1,7 @@
+/**
+ * Shows failed background saves to the user, so a save that nobody waits for
+ * does not fail without notice.
+ */
 import { activity } from "@/ports"
 
 /**

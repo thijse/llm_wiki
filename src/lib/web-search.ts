@@ -1,3 +1,8 @@
+/**
+ * Web search settings and the search call itself. It works out the settings of
+ * the chosen search provider, tells the settings screen what is still missing,
+ * and asks the Rust core to run the search.
+ */
 import { invoke } from "@/commands/host"
 import type {
   SearchApiConfig,
@@ -66,6 +71,10 @@ export const SEARXNG_CATEGORY_OPTIONS: { value: SearXngCategory; label: string; 
   { value: "social media", label: "Social", hint: "Social media engines" },
 ]
 
+/**
+ * Fills the top-level fields from the chosen provider's own saved settings and adds defaults.
+ * Settings saved before per-provider settings existed are turned into the per-provider form.
+ */
 export function resolveSearchConfig(config: SearchApiConfig): SearchApiConfig {
   const providerConfigs: SearchProviderConfigs = config.providerConfigs ?? {
     ...(config.provider !== "none" && config.provider !== "ollama" && config.provider !== "firecrawl" && config.apiKey
@@ -164,6 +173,7 @@ export function selectSearchProvider(
   })
 }
 
+/** Returns what keeps web search from working (no provider, missing key or missing SearXNG address), or null when it is ready. */
 export function getSearchProviderConfigurationIssue(
   config: SearchApiConfig,
 ): SearchProviderConfigurationIssue | null {
@@ -195,10 +205,12 @@ export function toggleSearchProvider(
   return issue ? { ok: false, issue } : { ok: true, config: candidate }
 }
 
+/** True when a search provider is chosen and has what it needs. */
 export function hasConfiguredSearchProvider(config: SearchApiConfig): boolean {
   return getSearchProviderConfigurationIssue(config) === null
 }
 
+/** Returns what keeps deep research from working for the chosen source (web, AnyTXt or both), or null when it is ready. */
 export function getDeepResearchConfigurationIssue(
   config: SearchApiConfig,
 ): DeepResearchConfigurationIssue | null {
@@ -215,10 +227,12 @@ export function getDeepResearchConfigurationIssue(
   return webIssue.kind === "no-provider" ? { kind: "no-sources-configured" } : webIssue
 }
 
+/** True when deep research has at least the sources its setting needs. */
 export function hasConfiguredDeepResearchSources(config: SearchApiConfig): boolean {
   return getDeepResearchConfigurationIssue(config) === null
 }
 
+/** Runs a web search through the Rust core with the chosen provider; throws a readable error when the provider is not set up. */
 export async function webSearch(
   query: string,
   config: SearchApiConfig,

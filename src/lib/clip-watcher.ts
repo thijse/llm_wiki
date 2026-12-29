@@ -38,6 +38,7 @@ export async function pickUpClips(): Promise<void> {
   }
 }
 
+/** Starts checking for new web clips every few seconds. Calling it again while it runs does nothing. */
 export function startClipWatcher(): void {
   if (intervalId) return
   intervalId = setInterval(() => {
@@ -45,6 +46,7 @@ export function startClipWatcher(): void {
   }, POLL_INTERVAL)
 }
 
+/** Stops the regular check for web clips. */
 export function stopClipWatcher(): void {
   if (intervalId) {
     clearInterval(intervalId)

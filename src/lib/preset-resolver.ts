@@ -1,3 +1,7 @@
+/**
+ * Turns a language model preset and the user's saved changes to it into the full settings the app uses.
+ * It also builds the deliberately unusable settings saved when every preset is turned off.
+ */
 import type { LlmConfig } from "@/stores/wiki-store"
 import type { ProviderOverride } from "@/stores/wiki-store"
 import { AZURE_OPENAI_API_VERSION } from "@/lib/azure-openai"

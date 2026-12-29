@@ -50,6 +50,7 @@ export function transformImageEmbeds(body: string): string {
 
 const IMAGE_EMBED_RE = /!\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g
 
+/** Rewrites image embeds in text outside fenced code, leaving inline code spans as they are. */
 function transformImageEmbedsOutsideCode(text: string): string {
   if (!text.includes("![[")) return text
   const parts = text.split(/(`[^`\n]+`)/g)
@@ -58,6 +59,7 @@ function transformImageEmbedsOutsideCode(text: string): string {
     .join("")
 }
 
+/** Replaces each `![[target|alias]]` with a Markdown image that uses the alias as alt text. */
 function replaceImageEmbeds(text: string): string {
   return text.replace(
     IMAGE_EMBED_RE,
@@ -76,6 +78,7 @@ function replaceImageEmbeds(text: string): string {
   )
 }
 
+/** Turns `[[target]]` and `[[target|alias]]` into `[label](#target)` links everywhere except in code. */
 export function transformWikilinks(body: string): string {
   if (!body.includes("[[")) return body
 
@@ -90,6 +93,7 @@ export function transformWikilinks(body: string): string {
 
 const WIKILINK_RE = /\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g
 
+/** Rewrites wikilinks in text outside fenced code, leaving inline code spans as they are. */
 function transformOutsideCode(text: string): string {
   if (!text.includes("[[")) return text
 
@@ -100,6 +104,7 @@ function transformOutsideCode(text: string): string {
     .join("")
 }
 
+/** Replaces each wikilink with a Markdown link to `#<encoded target>`, showing the alias when there is one. */
 function replaceWikilinks(text: string): string {
   return text.replace(WIKILINK_RE, (_match, rawTarget: string, rawAlias?: string) => {
     const target = rawTarget.trim()

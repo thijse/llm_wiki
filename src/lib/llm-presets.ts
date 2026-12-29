@@ -1,3 +1,7 @@
+/**
+ * The list of ready-made model provider choices shown in the settings, and
+ * helpers to find a preset by id or by the current settings.
+ */
 import type { AzureModelFamily, CustomLlmPreset } from "@/stores/wiki-store"
 
 /**
@@ -545,6 +549,7 @@ export const LLM_PRESETS: LlmPreset[] = [
   },
 ]
 
+/** Returns the built-in presets followed by the user's own presets, which all use the custom provider. */
 export function availableLlmPresets(customPresets: CustomLlmPreset[] = []): LlmPreset[] {
   return [
     ...LLM_PRESETS,
@@ -559,6 +564,7 @@ export function availableLlmPresets(customPresets: CustomLlmPreset[] = []): LlmP
   ]
 }
 
+/** Finds a built-in or user preset by id; undefined when there is none. */
 export function findLlmPreset(id: string, customPresets: CustomLlmPreset[] = []): LlmPreset | undefined {
   return availableLlmPresets(customPresets).find((preset) => preset.id === id)
 }

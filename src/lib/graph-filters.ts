@@ -1,3 +1,8 @@
+/**
+ * Filters for the wiki graph view. They decide which pages to hide, for example
+ * by type, by number of links, or because they are structural pages such as
+ * the index and log, and they drop the links that touch hidden pages.
+ */
 import type { GraphEdge, GraphNode } from "@/lib/wiki-graph"
 import { shouldHideNodeType } from "@/lib/graph-visibility"
 
@@ -27,6 +32,7 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilterState = {
 
 const STRUCTURAL_IDS = new Set(["index", "overview", "log", "schema", "purpose"])
 
+/** True for the app's bookkeeping pages (index, overview, log, schema, purpose), matched by id, type or file path. */
 export function isStructuralGraphNode(node: Pick<GraphNode, "id" | "path" | "type">): boolean {
   const id = node.id.toLowerCase()
   if (STRUCTURAL_IDS.has(id)) return true
@@ -42,6 +48,7 @@ export function isStructuralGraphNode(node: Pick<GraphNode, "id" | "path" | "typ
   )
 }
 
+/** Returns the visible nodes, the links between visible nodes only, and the ids of the hidden nodes. */
 export function applyGraphFilters(
   nodes: readonly GraphNode[],
   edges: readonly GraphEdge[],
@@ -84,6 +91,7 @@ export function applyGraphFilters(
   return { nodes: visibleNodes, edges: visibleEdges, hiddenNodeIds }
 }
 
+/** True when any filter could hide a node; hiding structural pages counts, and it is on by default. */
 export function hasActiveGraphFilters(filters: GraphFilterState): boolean {
   return (
     filters.hideStructural ||

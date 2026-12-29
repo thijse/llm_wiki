@@ -1,3 +1,12 @@
+/**
+ * Names for source files and their summary pages. A source is identified by
+ * its path below `raw/sources/`, and its summary page name (slug) is built from
+ * that path with a short hash, so two files with the same name in different
+ * folders get different pages.
+ *
+ * Older versions of the app built these names in other ways. The helpers for
+ * those older forms let the app find and move summary pages made before.
+ */
 import { getFileName, normalizePath } from "@/lib/path-utils"
 
 const RAW_SOURCES_PREFIX = "raw/sources/"
@@ -8,6 +17,7 @@ const MAX_SOURCE_SUMMARY_SLUG_LENGTH = 120
 const MAX_SOURCE_SUMMARY_SLUG_BYTES = 252
 const FALLBACK_SOURCE_PART = "source"
 
+/** Returns the source's path below `raw/sources/`, or only its file name when the path is not inside that folder. */
 export function sourceIdentityForPath(projectPath: string, sourcePath: string): string {
   const pp = normalizePath(projectPath).replace(/\/+$/, "")
   const sp = normalizePath(sourcePath)
@@ -26,6 +36,7 @@ export function sourceIdentityForPath(projectPath: string, sourcePath: string): 
   return getFileName(sp)
 }
 
+/** Returns the part of a source reference after `raw/sources/`, or the whole reference when that folder is not in it. */
 export function sourceReferenceIdentity(sourceReference: string): string {
   const ref = normalizePath(sourceReference)
   const refKey = ref.toLowerCase()
@@ -39,6 +50,10 @@ export function sourceReferenceIdentity(sourceReference: string): string {
   return ref
 }
 
+/**
+ * Returns the summary page name for a source. It is the previous form when that fits in 252 bytes;
+ * otherwise it is shortened and ends with a hash so the name stays unique.
+ */
 export function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
   const previous = previousSourceSummarySlugFromIdentity(sourceIdentity)
   const encoder = new TextEncoder()
@@ -63,6 +78,7 @@ export function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
   return `${prefix.replace(/-+$/, "") || FALLBACK_SOURCE_PART}${suffix}`
 }
 
+/** Older page name form: the file name alone for a top-level source, otherwise each folder part with its length, joined and ending with a hash. */
 function previousSourceSummarySlugFromIdentity(sourceIdentity: string): string {
   const withoutExt = sourceIdentity.replace(/\.[^/.]+$/, "")
   const parts = withoutExt
@@ -89,6 +105,7 @@ function previousSourceSummarySlugFromIdentity(sourceIdentity: string): string {
   return `${readablePrefix || "source"}--${hash}`
 }
 
+/** Oldest page name form, which used URL-escaped path parts; kept so pages made by early versions can still be found. */
 export function legacySourceSummarySlugFromIdentity(sourceIdentity: string): string {
   const withoutExt = sourceIdentity.replace(/\.[^/.]+$/, "")
   const parts = withoutExt
@@ -108,6 +125,7 @@ export function legacySourceSummarySlugFromIdentity(sourceIdentity: string): str
   return `${slug}--${hash}`
 }
 
+/** Returns every page name a source's summary may have had, current form first, without duplicates. */
 export function sourceSummarySlugCandidatesFromIdentity(sourceIdentity: string): string[] {
   const canonical = sourceSummarySlugFromIdentity(sourceIdentity)
   const previous = previousSourceSummarySlugFromIdentity(sourceIdentity)
@@ -116,6 +134,7 @@ export function sourceSummarySlugCandidatesFromIdentity(sourceIdentity: string):
   return Array.from(new Set([canonical, previous, previousReadable, legacy]))
 }
 
+/** Another older page name form that put the length of the readable part, not of the original part, before each folder part. */
 function previousReadableSourceSummarySlugFromIdentity(sourceIdentity: string): string {
   const withoutExt = sourceIdentity.replace(/\.[^/.]+$/, "")
   const parts = withoutExt
@@ -142,6 +161,7 @@ function previousReadableSourceSummarySlugFromIdentity(sourceIdentity: string): 
   return `${readablePrefix || "source"}--${hash}`
 }
 
+/** Lowercases one path part, turns spaces into dashes and keeps only letters, digits and dashes; also returns its length before repeated dashes are merged. */
 function readableSlugPart(part: string): { readable: string; structuralLength: number } {
   const structural = part
     .normalize("NFKC")
@@ -157,6 +177,7 @@ function readableSlugPart(part: string): { readable: string; structuralLength: n
   }
 }
 
+/** Returns a short hash of the text (32-bit FNV-1a, written in base 36) that is the same on every run. */
 function stableSlugHash(value: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < value.length; i += 1) {

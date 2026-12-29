@@ -1,3 +1,11 @@
+/**
+ * Turns PDF files into Markdown with MinerU, a document parsing service. It can
+ * use the MinerU cloud service or a MinerU server that the user runs locally.
+ *
+ * The result comes back as a ZIP file. This code takes the Markdown out of it,
+ * turns HTML tables into Markdown tables, saves the images under the wiki's
+ * media folder, and points the image links in the Markdown to those copies.
+ */
 import JSZip from "jszip"
 import type { MineruConfig } from "@/stores/wiki-store"
 import { createDirectory, getFileSize, readFileAsBase64, writeFileBase64 } from "@/commands/fs"
@@ -78,6 +86,7 @@ interface MineruExtractedMarkdown {
   savedImages: SavedImage[]
 }
 
+/** Checks the local server address (default 127.0.0.1:8000) and returns it without a trailing slash; throws for non-HTTP addresses or ones with a user name or password. */
 function localMineruApiBase(endpoint: string | undefined): string {
   const candidate = endpoint?.trim() || DEFAULT_LOCAL_MINERU_ENDPOINT
   let parsed: URL
@@ -92,6 +101,7 @@ function localMineruApiBase(endpoint: string | undefined): string {
   return candidate.replace(/\/+$/, "")
 }
 
+/** Returns the local server address ending in `/v1`, adding it when missing. */
 function localMineruV1Base(endpoint: string | undefined): string {
   const base = localMineruApiBase(endpoint)
   return /\/v1$/i.test(base) ? base : `${base}/v1`
@@ -108,6 +118,7 @@ async function mineruHeaders(token: string): Promise<HeadersInit> {
   }
 }
 
+/** Returns a Bearer authorization header for the local server, or undefined when no token is set. */
 function localMineruHeaders(token: string | undefined): HeadersInit | undefined {
   const value = token?.trim()
   return value ? { Authorization: `Bearer ${value}` } : undefined
@@ -115,6 +126,7 @@ function localMineruHeaders(token: string | undefined): HeadersInit | undefined 
 
 type TauriRequestInit = RequestInit & { maxRedirections?: number }
 
+/** Request options for the local server: adds the token and turns off automatic redirects so the token is not sent elsewhere. */
 function localMineruRequestInit(
   token: string | undefined,
   init: RequestInit = {},
@@ -130,6 +142,7 @@ function localMineruRequestInit(
 }
 
 
+/** True when both URLs have the same scheme, host and port; false when either is not a valid URL. */
 function sameOrigin(left: string, right: string): boolean {
   try {
     return new URL(left).origin === new URL(right).origin
@@ -138,6 +151,7 @@ function sameOrigin(left: string, right: string): boolean {
   }
 }
 
+/** Builds a readable error message, with a plain explanation for known MinerU error codes such as an expired token or a full daily quota. */
 function mineruApiErrorMessage(code: number | string | undefined, msg?: string): string {
   const key = String(code ?? "")
   const known: Record<string, string> = {
@@ -152,18 +166,21 @@ function mineruApiErrorMessage(code: number | string | undefined, msg?: string):
   return msg ? `MinerU API error ${key || "unknown"}: ${msg}` : `MinerU API error ${key || "unknown"}`
 }
 
+/** Throws a readable error when a MinerU cloud reply has a code other than 0. */
 function assertMineruSuccess(json: { code: number | string; msg?: string }): void {
   if (json.code !== 0 && json.code !== "0") {
     throw new Error(mineruApiErrorMessage(json.code, json.msg))
   }
 }
 
+/** Throws "MinerU parsing cancelled" once the signal is aborted. */
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new Error("MinerU parsing cancelled")
   }
 }
 
+/** Decodes base64 text into raw bytes. */
 function decodeBase64ToBytes(base64: string): Uint8Array {
   if (typeof atob !== "function") {
     throw new Error("Base64 decoding is not available in this runtime")
@@ -176,6 +193,7 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
   return bytes
 }
 
+/** Returns a buffer holding exactly these bytes, copying only when the array is a slice of a larger buffer. */
 function bytesToUploadBody(bytes: Uint8Array): ArrayBuffer {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
     return bytes.buffer as ArrayBuffer
@@ -186,6 +204,7 @@ function bytesToUploadBody(bytes: Uint8Array): ArrayBuffer {
   ) as ArrayBuffer
 }
 
+/** Encodes bytes as base64, in blocks so large images do not overflow the call stack. */
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ""
   const chunkSize = 0x8000
@@ -196,6 +215,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/** Returns the SHA-256 fingerprint of the bytes as lowercase hex text. */
 async function sha256OfBytes(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytesToUploadBody(bytes))
   return Array.from(new Uint8Array(digest))
@@ -203,6 +223,7 @@ async function sha256OfBytes(bytes: Uint8Array): Promise<string> {
     .join("")
 }
 
+/** Guesses the image MIME type from the file extension; unknown extensions give `application/octet-stream`. */
 function mineruImageMimeType(path: string): string {
   const ext = getFileName(path).split(".").pop()?.toLowerCase() ?? ""
   switch (ext) {
@@ -227,6 +248,7 @@ function mineruImageMimeType(path: string): string {
   }
 }
 
+/** Returns the file extension for an image MIME type, or null for types that are not images we know. */
 function mineruExtensionForMimeType(mimeType: string): string | null {
   switch (mimeType.trim().toLowerCase()) {
     case "image/jpeg": return "jpg"
@@ -240,6 +262,7 @@ function mineruExtensionForMimeType(mimeType: string): string | null {
   }
 }
 
+/** Makes one path part safe as a Windows file name and at most 80 characters long, keeping the extension. */
 function safeMineruAssetSegment(segment: string): string {
   const decoded = (() => {
     try {
@@ -264,6 +287,7 @@ function safeMineruAssetSegment(segment: string): string {
   return cleaned.slice(0, 80)
 }
 
+/** Cleans a path from the ZIP file and drops `.` and `..` parts, so it cannot point outside the target folder. */
 function normalizeMineruZipPath(path: string): string {
   return normalizePath(path)
     .replace(/^\.\/+/, "")
@@ -272,6 +296,7 @@ function normalizeMineruZipPath(path: string): string {
     .join("/")
 }
 
+/** Decodes `%xx` escapes in a path; returns the path unchanged when it is not valid escaped text. */
 function decodeMineruPath(path: string): string {
   try {
     return decodeURIComponent(path)
@@ -280,11 +305,13 @@ function decodeMineruPath(path: string): string {
   }
 }
 
+/** True when the file extension is one of the image types MinerU can return. */
 function isMineruImagePath(path: string): boolean {
   const ext = getFileName(path).split(".").pop()?.toLowerCase() ?? ""
   return MINERU_IMAGE_EXTS.has(ext)
 }
 
+/** Path inside the wiki folder where an image from the ZIP is saved: `media/<slug>/mineru/<safe path>`. */
 function mineruAssetRelPath(sourceSummarySlug: string, zipPath: string): string {
   const safeParts = normalizeMineruZipPath(zipPath)
     .split("/")
@@ -294,10 +321,12 @@ function mineruAssetRelPath(sourceSummarySlug: string, zipPath: string): string 
   return `media/${sourceSummarySlug}/mineru/${safePath}`
 }
 
+/** True for web, data and other absolute URLs, which point to something outside the ZIP. */
 function isExternalOrDataUrl(url: string): boolean {
   return /^(https?:|data:|blob:|file:|tauri:|asset:)/i.test(url)
 }
 
+/** Replaces common HTML entities such as `&amp;` and numeric `&#...;` codes with their characters; invalid codes are left as they are. */
 function decodeHtmlEntities(text: string): string {
   const safeCodePoint = (raw: string, radix: 10 | 16): string => {
     const n = Number.parseInt(raw, radix)
@@ -320,6 +349,7 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&#x([0-9a-f]+);/gi, (_m, code: string) => safeCodePoint(code, 16))
 }
 
+/** Replaces each HTML `<img>` tag with a Markdown image that keeps its source and alt text. */
 function htmlImgTagsToMarkdown(html: string): string {
   return html.replace(/<img\b[^>]*\bsrc=(["'])([^"']+)\1[^>]*>/gi, (full, _quote: string, src: string) => {
     const alt = full.match(/\balt=(["'])([^"']*)\1/i)?.[2] ?? ""
@@ -327,6 +357,7 @@ function htmlImgTagsToMarkdown(html: string): string {
   })
 }
 
+/** Turns the HTML of one table cell into single-line Markdown text, keeping line breaks as `<br>` and escaping `|`. */
 function htmlCellToMarkdown(cell: string): string {
   return decodeHtmlEntities(
     htmlImgTagsToMarkdown(cell)
@@ -339,6 +370,7 @@ function htmlCellToMarkdown(cell: string): string {
   ).replace(/\|/g, "\\|")
 }
 
+/** Replaces each HTML table with a Markdown table, using the first row as the header and padding short rows. */
 function convertHtmlTablesInSegment(segment: string): string {
   return segment.replace(/<table\b[\s\S]*?<\/table>/gi, (tableHtml) => {
     const rows: string[][] = []
@@ -371,6 +403,7 @@ function convertHtmlTablesInSegment(segment: string): string {
   })
 }
 
+/** Converts HTML tables to Markdown everywhere except inside fenced code blocks. */
 function convertHtmlTablesToMarkdown(markdown: string): string {
   return markdown
     .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g)
@@ -382,6 +415,7 @@ function convertHtmlTablesToMarkdown(markdown: string): string {
     .join("")
 }
 
+/** Escapes each path part so the path is safe to use as a Markdown image link, including spaces and brackets. */
 function encodeMarkdownImageUrl(relPath: string): string {
   return relPath
     .split("/")
@@ -393,6 +427,10 @@ function encodeMarkdownImageUrl(relPath: string): string {
     .join("/")
 }
 
+/**
+ * Points Markdown images and HTML `<img>` tags at the saved copies of the images.
+ * Links that are not found in the path map, and external URLs, stay as they are.
+ */
 function rewriteMineruMarkdownImages(markdown: string, pathMap: Map<string, string>): string {
   const lookup = (rawUrl: string): string | null => {
     if (!rawUrl || isExternalOrDataUrl(rawUrl)) return null
@@ -439,6 +477,7 @@ function rewriteMineruMarkdownImages(markdown: string, pathMap: Map<string, stri
   )
 }
 
+/** Asks the MinerU cloud service to parse a document from a web address and returns the task id. */
 async function submitUrlTask(
   token: string,
   url: string,
@@ -459,6 +498,7 @@ async function submitUrlTask(
   return json.data.task_id
 }
 
+/** Gets an upload address from the MinerU cloud service and uploads the file there; returns the batch id used to follow the job. */
 async function uploadFileForTask(
   token: string,
   fileName: string,
@@ -506,6 +546,7 @@ async function uploadFileForTask(
   return { batchId, uploadUrl }
 }
 
+/** Waits three seconds between status checks; rejects at once when the signal is aborted. */
 function waitForPollInterval(signal?: AbortSignal): Promise<void> {
   throwIfAborted(signal)
   return new Promise((resolve, reject) => {
@@ -522,6 +563,7 @@ function waitForPollInterval(signal?: AbortSignal): Promise<void> {
   })
 }
 
+/** Checks a URL task until it is done and returns the result ZIP address; gives up after five minutes. */
 async function pollTask(token: string, taskId: string, signal?: AbortSignal): Promise<string> {
   const httpFetch = await getHttpFetch()
   const headers = await mineruHeaders(token)
@@ -550,6 +592,7 @@ async function pollTask(token: string, taskId: string, signal?: AbortSignal): Pr
   throw new Error("MinerU parsing timed out after 5 minutes")
 }
 
+/** Checks an uploaded-file batch until its first file is done and returns the result ZIP address; gives up after five minutes. */
 async function pollBatchTask(
   token: string,
   batchId: string,
@@ -583,6 +626,10 @@ async function pollBatchTask(
   throw new Error("MinerU parsing timed out after 5 minutes")
 }
 
+/**
+ * Saves every image in the ZIP under the wiki media folder and returns a map from ZIP paths to the saved paths.
+ * A bare file name is added to the map only when no other image has the same name.
+ */
 async function saveMineruZipImages(
   zip: JSZip,
   options: MineruAssetOptions,
@@ -635,6 +682,7 @@ async function saveMineruZipImages(
   return { pathMap, savedImages }
 }
 
+/** Downloads the result ZIP from the given address and takes the Markdown and images out of it. */
 async function downloadAndExtractMarkdown(
   zipUrl: string,
   signal?: AbortSignal,
@@ -648,6 +696,10 @@ async function downloadAndExtractMarkdown(
   return extractMarkdownFromZipResponse(res, signal, assetOptions)
 }
 
+/**
+ * Reads `full.md` (or else the first Markdown file) from the ZIP and converts its HTML tables.
+ * If saving the images fails, the text is still returned, without images.
+ */
 async function extractMarkdownFromZipResponse(
   res: Response,
   signal?: AbortSignal,
@@ -705,6 +757,7 @@ const MINERU_3_0_TO_3_2_BACKENDS: Partial<
   "hybrid-engine": "hybrid-auto-engine",
 }
 
+/** Returns the backend name the local server expects; MinerU 3.0 to 3.2 used older names for two backends. */
 function localMineruBackendForVersion(
   backend: NonNullable<MineruConfig["localBackend"]>,
   version: unknown,
@@ -715,11 +768,16 @@ function localMineruBackendForVersion(
   return backend
 }
 
+/** Maps the effort setting to the V1 quality tier: "advanced" for high effort, otherwise "standard". */
 function localMineruV1Tier(effort: MineruConfig["localEffort"]): string {
   if (effort === "high") return "advanced"
   return "standard"
 }
 
+/**
+ * Downloads a result file from the local V1 server and follows one redirect by hand.
+ * The token is only sent along when the redirect stays on the same server.
+ */
 async function fetchLocalMineruV1Artifact(
   apiBase: string,
   token: string | undefined,
@@ -740,6 +798,7 @@ async function fetchLocalMineruV1Artifact(
   })
 }
 
+/** Parses a PDF with the local server's V1 interface: uploads the file, starts a job, waits for it and reads the result ZIP. */
 async function parseWithLocalMineruV1(
   config: MineruConfig,
   fileName: string,
@@ -1052,6 +1111,10 @@ export async function parseWithMineru(
   return (await parseWithMineruResult(config, sourcePath, sourceUrl, onProgress, signal, assetOptions)).markdown
 }
 
+/**
+ * Parses a PDF with the local server or the cloud service and returns the Markdown and the saved images.
+ * In the cloud, a source URL is sent as is; otherwise the file (at most 200 MB) is uploaded.
+ */
 export async function parseWithMineruResult(
   config: MineruConfig,
   sourcePath: string,

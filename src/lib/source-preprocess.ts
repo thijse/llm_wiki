@@ -1,9 +1,14 @@
+/**
+ * Extracts the text of source files before the model work of an import starts, with a limit on how many
+ * files are read at the same time. A file that fails here is read again later by the import itself.
+ */
 import { preprocessFile } from "@/commands/fs"
 import { MAX_USER_CONCURRENCY, MIN_USER_CONCURRENCY } from "@/lib/concurrency-limits"
 
 export const MIN_PARSING_CONCURRENCY = MIN_USER_CONCURRENCY
 export const MAX_PARSING_CONCURRENCY = MAX_USER_CONCURRENCY
 
+/** Turns the setting into a whole number within the allowed range; an invalid value gives the minimum. */
 export function normalizeParsingConcurrency(value: number): number {
   if (!Number.isFinite(value)) return MIN_PARSING_CONCURRENCY
   return Math.max(
@@ -20,6 +25,7 @@ interface WaitingParser {
 let activeParsers = 0
 const waitingParsers: WaitingParser[] = []
 
+/** Lets waiting files start, in order, while fewer files are being read than the limit allows. */
 function drainWaitingParsers(): void {
   while (waitingParsers.length > 0 && activeParsers < waitingParsers[0].limit) {
     const waiter = waitingParsers.shift()
@@ -29,6 +35,7 @@ function drainWaitingParsers(): void {
   }
 }
 
+/** Waits for a free reading slot and returns a function that frees it again; calling that function twice has no extra effect. */
 async function acquireParser(limit: number): Promise<() => void> {
   await new Promise<void>((resolve) => {
     waitingParsers.push({ limit, resolve })

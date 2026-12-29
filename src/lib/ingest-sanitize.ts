@@ -1,3 +1,7 @@
+/**
+ * Repairs the common formatting mistakes in wiki pages that a model writes during ingest, such as a
+ * page wrapped in a code block, broken front matter or badly formed links, before the page is saved.
+ */
 import yaml from "js-yaml"
 import { stripOwnedSectionMarkers } from "./owned-sections"
 
@@ -146,6 +150,10 @@ function normalizeBlockScalarsInFrontmatter(content: string): string {
   return m[1] + lines.join(lineEnding) + m[3] + content.slice(m[0].length)
 }
 
+/**
+ * Repairs badly formed links in the page body, such as `[[1], [2]]` citations and `[[page|name]` with one
+ * closing bracket. Front matter, code blocks, math blocks and indented code are left alone.
+ */
 export function normalizeMalformedWikilinks(content: string): string {
   const bom = content.startsWith("\uFEFF") ? "\uFEFF" : ""
   const withoutBom = content.slice(bom.length)
@@ -193,6 +201,7 @@ export function normalizeMalformedWikilinks(content: string): string {
   return `${prefix}${normalized}`
 }
 
+/** Repairs links in one line but skips text inside backticks. */
 function normalizeMalformedLinksOutsideInlineCode(text: string): string {
   let output = ""
   let cursor = 0
@@ -215,6 +224,10 @@ function normalizeMalformedLinksOutsideInlineCode(text: string): string {
   return output
 }
 
+/**
+ * Turns `[[1], [2]]` into the citation `[1], [2]` and adds the missing bracket to `[[page|name]`.
+ * Images, Markdown links and numbers longer than three digits are left as they are.
+ */
 function normalizeMalformedLinkSegment(segment: string): string {
   const citationPattern = /\[\[(\d+\](?:\s*,\s*\[\d+\])*)\]/g
   let normalized = segment.replace(
@@ -274,6 +287,10 @@ function stripFrontmatterKeyPrefix(content: string): string {
   return content.slice(m[0].length)
 }
 
+/**
+ * Adds the opening `---` when the page starts with front matter fields such as `type:` and a closing
+ * `---` follows within 30 lines, before any heading.
+ */
 function addMissingOpeningFrontmatterFence(content: string): string {
   if (/^[ \t]*---\s*(\r?\n|$)/.test(content)) return content
 

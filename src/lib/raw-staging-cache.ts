@@ -22,10 +22,12 @@ export interface StagingItemRecord {
   data: unknown
 }
 
+/** Replaces characters that are not safe in a folder name with underscores. */
 function safePluginDir(pluginId: string): string {
   return pluginId.replace(/[^a-zA-Z0-9._-]/g, "_")
 }
 
+/** Builds a safe file name for an item: a readable part of its id plus a short hash, so different ids never share a file. */
 function itemFileName(id: string): string {
   const stem = id
     .toLowerCase()
@@ -36,10 +38,12 @@ function itemFileName(id: string): string {
   return `${stem || "item"}-${hash}.json`
 }
 
+/** Returns the staging folder of a plugin inside the project's .llm-wiki folder. */
 export function stagingDirForPlugin(projectPath: string, pluginId: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/staging/${safePluginDir(pluginId)}`
 }
 
+/** Reads one staged item. Returns null if it is missing or cannot be read. */
 export async function readStagingItem(
   projectPath: string,
   pluginId: string,
@@ -65,6 +69,7 @@ export async function readStagingItem(
   }
 }
 
+/** Saves one item in the plugin's staging folder with the current time, and returns what was saved. */
 export async function writeStagingItem(
   projectPath: string,
   pluginId: string,
@@ -86,6 +91,7 @@ export async function writeStagingItem(
   return payload
 }
 
+/** Returns the paths of all JSON files in a file tree, including those in subfolders. */
 function collectJsonFiles(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   for (const node of nodes) {
@@ -98,6 +104,7 @@ function collectJsonFiles(nodes: readonly FileNode[]): string[] {
   return out
 }
 
+/** Reads all staged items of a plugin, skipping files that cannot be read. */
 export async function listStagingItems(
   projectPath: string,
   pluginId: string,

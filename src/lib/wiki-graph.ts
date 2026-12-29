@@ -1,3 +1,10 @@
+/**
+ * Builds the knowledge graph shown in the graph view: one point per wiki page and one line per link between
+ * pages. Lines get a weight for how closely the pages are related, and pages are grouped into clusters
+ * (communities) that link to each other a lot.
+ *
+ * The result is cached per project and data version, and a build that is already running is shared.
+ */
 import { readFile, listDirectory } from "@/commands/fs"
 import type { FileNode } from "@/types/wiki"
 import { buildRetrievalGraph, calculateRelevance } from "./graph-relevance"
@@ -40,6 +47,7 @@ const MAX_CACHED_PROJECT_GRAPHS = 2
 const graphCache = new Map<string, { dataVersion: number; result: WikiGraphResult }>()
 const graphBuilds = new Map<string, Promise<WikiGraphResult>>()
 
+/** Finds the clusters of pages; for 500 pages or more it does the work in a web worker so the window stays responsive. */
 async function analyzeCommunities(
   nodes: { id: string; label: string; linkCount: number }[],
   edges: GraphEdge[],
@@ -73,6 +81,7 @@ async function analyzeCommunities(
 
 const WIKILINK_REGEX = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g
 
+/** All Markdown files in a folder tree. */
 function flattenMdFiles(nodes: FileNode[]): FileNode[] {
   const files: FileNode[] = []
   for (const node of nodes) {
@@ -85,6 +94,7 @@ function flattenMdFiles(nodes: FileNode[]): FileNode[] {
   return files
 }
 
+/** The page title from its front matter, else its first heading, else its file name with spaces. */
 function extractTitle(content: string, fileName: string): string {
   const title = parseFrontmatter(content).frontmatter?.title
   if (typeof title === "string" && title.trim()) return title.trim()
@@ -95,12 +105,14 @@ function extractTitle(content: string, fileName: string): string {
   return fileName.replace(/\.md$/, "").replace(/-/g, " ")
 }
 
+/** The page type from its front matter in lower case, or "other". */
 function extractType(content: string): string {
   const type = parseFrontmatter(content).frontmatter?.type
   if (typeof type === "string" && type.trim()) return type.trim().toLowerCase()
   return "other"
 }
 
+/** The targets of all `[[...]]` links on a page, without their display names. */
 function extractWikilinks(content: string): string[] {
   const links: string[] = []
   const regex = new RegExp(WIKILINK_REGEX.source, "g")
@@ -111,6 +123,7 @@ function extractWikilinks(content: string): string[] {
   return links
 }
 
+/** The page names listed in the front matter field `related`, without brackets, folders, headings or `.md`. */
 function extractRelated(content: string): string[] {
   const related = parseFrontmatter(content).frontmatter?.related
   if (!Array.isArray(related)) return []
@@ -122,15 +135,18 @@ function extractRelated(content: string): string[] {
     .filter(Boolean)
 }
 
+/** A page's id in the graph: its file name without `.md`. */
 function fileNameToId(fileName: string): string {
   return fileName.replace(/\.md$/, "")
 }
 
+/** The forms a link target is looked up by: as written, in lower case, and in lower case with dashes for spaces. */
 function targetAliases(value: string): string[] {
   const lower = value.toLowerCase()
   return [value, lower, lower.replace(/\s+/g, "-")]
 }
 
+/** A lookup from every form of a page id to the id, so links written in other case or with spaces still match. */
 function buildTargetIndex(nodeIds: Iterable<string>): Map<string, string> {
   const ids = Array.from(nodeIds)
   const index = new Map<string, string>()
@@ -146,6 +162,7 @@ function buildTargetIndex(nodeIds: Iterable<string>): Map<string, string> {
   return index
 }
 
+/** Runs `mapper` on every value with at most `limit` running at once, keeping the results in order. */
 async function mapWithConcurrency<T, R>(
   values: readonly T[],
   limit: number,
@@ -167,6 +184,10 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+/**
+ * The graph of the project's wiki. With a data version, a cached graph for that version is reused; an
+ * older build that finishes late never replaces a newer cached graph.
+ */
 export async function buildWikiGraph(
   projectPath: string,
   dataVersion?: number,
@@ -203,6 +224,10 @@ export async function buildWikiGraph(
   return result
 }
 
+/**
+ * Reads all wiki pages and builds the graph from their links and `related` fields. Saved research and chat
+ * answers (type "query") are left out. Returns an empty graph when the wiki folder cannot be read.
+ */
 async function buildWikiGraphUncached(projectPath: string): Promise<WikiGraphResult> {
   const wikiRoot = `${normalizePath(projectPath)}/wiki`
 
@@ -337,6 +362,7 @@ async function buildWikiGraphUncached(projectPath: string): Promise<WikiGraphRes
   return { nodes, edges, communities }
 }
 
+/** The page id a link points to, or null when no page matches. */
 function resolveTarget(
   raw: string,
   targetIndex: ReadonlyMap<string, string>,

@@ -1,3 +1,11 @@
+/**
+ * The watched folder: on a timer, copies new and changed files from a folder outside the project into
+ * raw/sources and queues them for import. Files that disappear from the folder have their sources removed,
+ * unless so many vanish at once that the folder may just be unavailable; then the removal waits for the user.
+ *
+ * A small database in the project remembers each file's content hash, size and change time,
+ * so unchanged files are skipped without reading them again.
+ */
 import {
   copyFile,
   fileExists,
@@ -138,14 +146,17 @@ const RESERVED_WINDOWS_NAMES = new Set([
   "lpt9",
 ])
 
+/** Returns a new, empty import database. */
 function emptyStore(): ImportDbStore {
   return { version: 1, directories: {} }
 }
 
+/** Returns the path of the project's import database file. */
 function dbFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/${DB_PATH}`
 }
 
+/** Puts a path in the form used as a database key, lowercased for Windows paths. */
 function dbDirectoryKey(importPath: string): string {
   return caseFoldPath(normalizePath(importPath))
 }
@@ -158,6 +169,7 @@ function caseFoldPath(normalized: string): string {
     : normalized
 }
 
+/** Copies a folder's import records, so changes to the copy do not affect the original. */
 function cloneDb(db: ImportDb): ImportDb {
   return {
     files: { ...db.files },
@@ -166,6 +178,7 @@ function cloneDb(db: ImportDb): ImportDb {
   }
 }
 
+/** Tells whether the path is the parent folder itself or lies inside it. */
 function isPathInside(path: string, parent: string): boolean {
   const normalizedPath = dbDirectoryKey(path)
   const normalizedParent = dbDirectoryKey(parent).replace(/\/+$/, "")
@@ -175,10 +188,12 @@ function isPathInside(path: string, parent: string): boolean {
   )
 }
 
+/** Joins the project folder and a relative path. */
 function projectSubpath(projectPath: string, relPath: string): string {
   return `${normalizePath(projectPath)}/${relPath}`
 }
 
+/** Tells whether the watched folder overlaps the project itself, such as its raw, wiki or .llm-wiki folder. Such a folder is not allowed, because the app would import its own files. */
 export function isProjectManagedScheduledImportPath(
   projectPath: string,
   importPath: string,
@@ -195,6 +210,7 @@ export function isProjectManagedScheduledImportPath(
   )
 }
 
+/** Tells the user once per project and folder that the watched folder was skipped because it overlaps the project. */
 function notifyManagedScheduledImportPath(project: WikiProject, importRoot: string): void {
   const key = `${project.id}:${normalizePath(importRoot)}`
   if (managedPathWarningKeys.has(key)) return
@@ -208,6 +224,7 @@ function notifyManagedScheduledImportPath(project: WikiProject, importRoot: stri
   })
 }
 
+/** Tells the user once that missing files were not removed from the wiki, and why, so they can confirm the removal. */
 function notifyHeldScheduledImportRemovals(
   project: WikiProject,
   importRoot: string,
@@ -229,6 +246,7 @@ function notifyHeldScheduledImportRemovals(
   })
 }
 
+/** Makes a short code from a text that is always the same for the same text, used to keep renamed file names apart. */
 function stableSuffix(input: string): string {
   let hash = 2166136261
   for (let i = 0; i < input.length; i += 1) {
@@ -238,6 +256,7 @@ function stableSuffix(input: string): string {
   return (hash >>> 0).toString(36).slice(0, 6)
 }
 
+/** Makes one part of a path safe on Windows: replaces forbidden characters, drops trailing dots and spaces, and avoids reserved names such as CON. */
 function sanitizePathSegment(segment: string): string {
   let value = segment
     .replace(/[<>:"|?*\x00-\x1F]/g, "_")
@@ -256,6 +275,7 @@ function sanitizePathSegment(segment: string): string {
   return value
 }
 
+/** Adds a suffix to a file name, before its extension if it has one. */
 function appendSuffixToFileName(fileName: string, suffix: string): string {
   const dot = fileName.lastIndexOf(".")
   if (dot > 0) {
@@ -264,6 +284,7 @@ function appendSuffixToFileName(fileName: string, suffix: string): string {
   return `${fileName}-${suffix}`
 }
 
+/** Makes a relative path safe to write: drops . and .. parts and cleans each part. If cleaning changed it, a code is added so two names cannot end up the same. */
 function safeRelativePath(path: string): string {
   const normalized = normalizePath(path)
   const parts = normalized
@@ -283,11 +304,13 @@ function safeRelativePath(path: string): string {
   return safeParts.join("/")
 }
 
+/** Tells whether the path lies in a folder the app keeps for itself, such as .llm-wiki. */
 export function isScheduledImportInternalPath(path: string): boolean {
   const parts = normalizePath(path).split("/")
   return parts.includes(LEGACY_DB_DIR) || parts.includes(".llm-wiki")
 }
 
+/** Tells whether a file in the watched folder must not be imported: app folders, the wiki, the source cache and hidden files. */
 export function shouldSkipScheduledImportFile(
   projectPath: string,
   filePath: string,
@@ -311,12 +334,14 @@ export function shouldSkipScheduledImportFile(
   return name.startsWith(".")
 }
 
+/** Tells whether the file has an extension of a settings file that the watched folder skips. */
 export function shouldSkipScheduledImportConfigFile(path: string): boolean {
   const name = normalizePath(path).split("/").pop() ?? ""
   const ext = name.includes(".") ? name.split(".").pop()?.toLowerCase() : ""
   return Boolean(ext && SCHEDULED_IMPORT_CONFIG_EXTENSIONS.has(ext))
 }
 
+/** Turns the configured folder into a full path; a relative path counts from the project folder and an empty one means raw/sources. */
 export function resolveImportPath(projectPath: string, configPath: string): string {
   const path = normalizePath(configPath || "raw/sources")
   if (isAbsolutePath(path)) {
@@ -325,6 +350,7 @@ export function resolveImportPath(projectPath: string, configPath: string): stri
   return `${normalizePath(projectPath)}/${path}`
 }
 
+/** Returns where a watched file is copied: its path inside the watched folder, made safe, under the scheduled import folder in raw/sources. */
 export function scheduledImportDestinationForFile(
   projectPath: string,
   importPath: string,
@@ -349,6 +375,7 @@ export function scheduledImportDestinationForFile(
   return `${sourcesRoot}/${SCHEDULED_IMPORT_DIR}/${safeRelativePath(relative)}`
 }
 
+/** Returns all files in a file tree, including those in subfolders. */
 function collectFiles(nodes: FileNode[]): FileNode[] {
   const files: FileNode[] = []
   for (const node of nodes) {
@@ -361,6 +388,7 @@ function collectFiles(nodes: FileNode[]): FileNode[] {
   return files
 }
 
+/** Returns the copy's path for a file recorded in the database, which may no longer exist in the folder. */
 function scheduledImportDestinationForSourceKey(
   projectPath: string,
   importPath: string,
@@ -373,6 +401,7 @@ function scheduledImportDestinationForSourceKey(
   })
 }
 
+/** Removes the copies and wiki pages of files that left the watched folder. A failed removal keeps its record, so the next scan tries again. Returns whether anything was removed. */
 async function cleanupRemovedScheduledImports(
   project: WikiProject,
   importRoot: string,
@@ -410,6 +439,7 @@ async function cleanupRemovedScheduledImports(
   return changed
 }
 
+/** Reads the import database. A missing or damaged file gives an empty database. */
 async function loadDbStore(projectPath: string): Promise<ImportDbStore> {
   const path = dbFilePath(projectPath)
   try {
@@ -431,6 +461,7 @@ async function loadDbStore(projectPath: string): Promise<ImportDbStore> {
   }
 }
 
+/** Returns the records for one watched folder, with keys put in today's form so records from older versions still match. */
 async function loadImportDb(
   projectPath: string,
   importPath: string,
@@ -457,6 +488,7 @@ async function loadImportDb(
   }
 }
 
+/** Saves the records of the watched folder. Only this folder is kept, because a project has one watched folder. */
 async function saveImportDb(
   projectPath: string,
   importPath: string,
@@ -471,10 +503,12 @@ async function saveImportDb(
   await writeFileAtomic(dbFilePath(projectPath), JSON.stringify(store, null, 2))
 }
 
+/** Tells whether this project is the one open in the app. */
 function isCurrentProject(projectId: string): boolean {
   return settings().project?.id === projectId
 }
 
+/** Tells whether a scan should go on: the project is still open (unless other projects are allowed) and the timer was not restarted since. */
 function isCurrentRun(
   projectId: string,
   runId?: number,
@@ -484,6 +518,7 @@ function isCurrentRun(
     (runId === undefined || runId === activeRunId)
 }
 
+/** Tells whether the watched folder should be scanned now: it is turned on and its interval has passed since the last scan. */
 export function isScheduledImportDue(
   config: ScheduledImportConfig,
   now = Date.now(),
@@ -494,6 +529,7 @@ export function isScheduledImportDue(
   return now - config.lastScan >= intervalMs
 }
 
+/** Scans the watched folder and imports its changes, with every write recorded as made by the watched-folder maintenance. */
 export function scanAndImport(
   project: WikiProject,
   importPath: string,
@@ -505,6 +541,7 @@ export function scanAndImport(
   )
 }
 
+/** Does the scan: copies new and changed files, queues them for import, and removes or holds back files that disappeared. Only one scan runs at a time. */
 async function scanAndImportAsAuthor(
   project: WikiProject,
   importPath: string,
@@ -738,6 +775,7 @@ async function scanAndImportAsAuthor(
   return { heldRemovals }
 }
 
+/** Scans the open project's watched folder now, then checks all recent projects every minute for folders that are due. */
 export function startScheduledImport(
   project: WikiProject,
   config: ScheduledImportConfig,
@@ -756,6 +794,7 @@ export function startScheduledImport(
   }, 60 * 1000)
 }
 
+/** Goes through the open project and the recent projects and scans each watched folder that is due. The open project can be forced to scan. */
 async function runScheduledImportSweep(
   activeProject: WikiProject,
   activeConfig: ScheduledImportConfig,
@@ -792,6 +831,7 @@ async function runScheduledImportSweep(
   }
 }
 
+/** Stops the timer and makes any running sweep stop at the next project. */
 export function stopScheduledImport(): void {
   activeRunId += 1
   if (scanTimer) {

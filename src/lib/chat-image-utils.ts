@@ -1,3 +1,8 @@
+/**
+ * Limits and helpers for images that the user attaches to a chat message.
+ * It decides which image types are accepted and turns a picked file into the
+ * base64 form that chat messages store.
+ */
 import type { MessageImage } from "@/stores/chat-store"
 
 /** Image MIME types every vision-capable provider on our wire accepts. */
@@ -11,6 +16,7 @@ export const MAX_IMAGE_MB = 5
 /** Max images attachable to a single message. */
 export const MAX_IMAGES_PER_MESSAGE = 5
 
+/** Returns true when the MIME type is one of the image types listed in ACCEPTED_IMAGE_TYPES. */
 export function isAcceptedImageType(type: string): boolean {
   return (ACCEPTED_IMAGE_TYPES as readonly string[]).includes(type)
 }

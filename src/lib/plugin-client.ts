@@ -1,3 +1,7 @@
+/**
+ * The app window's way to manage plugins and their automatic runs. Plugins live
+ * in the background worker, so every function here sends a request to the worker.
+ */
 import { onWorkerEvent, workerCall } from "@/commands/worker"
 import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 import type {
@@ -13,18 +17,22 @@ export type { ActivityTriggerConfig, ActivityTriggerRuntimeState }
 
 const PLUGIN_RUN_TIMEOUT_MS = 60 * 60_000
 
+/** Returns the plugins the worker knows about. */
 export async function listInstalledPlugins(): Promise<InstalledPluginSummary[]> {
   return workerCall<InstalledPluginSummary[]>("plugins.list", {})
 }
 
+/** Asks the worker to read the plugin folders again and returns the new list. */
 export async function reloadInstalledPlugins(): Promise<InstalledPluginSummary[]> {
   return workerCall<InstalledPluginSummary[]>("plugins.reload", {})
 }
 
+/** Installs the plugin found in the given folder; waits up to one minute. */
 export async function installPluginFromFolder(sourceDir: string): Promise<InstalledPluginSummary> {
   return workerCall<InstalledPluginSummary>("plugins.install", { sourceDir }, 60_000)
 }
 
+/** Turns a plugin on or off, for all projects or for one project only. */
 export async function setPluginEnabled(
   pluginId: string,
   enabled: boolean,
@@ -38,10 +46,12 @@ export async function setPluginEnabled(
   })
 }
 
+/** Asks the worker to remove an installed plugin. */
 export async function uninstallPlugin(pluginId: string): Promise<void> {
   await workerCall("plugins.uninstall", { pluginId })
 }
 
+/** Reads a plugin's settings, including the project's values when a project path is given. */
 export async function getPluginSettings(
   pluginId: string,
   projectPath?: string,
@@ -49,6 +59,7 @@ export async function getPluginSettings(
   return workerCall<PluginSettingsSnapshot>("plugins.getSettings", { pluginId, projectPath })
 }
 
+/** Saves a plugin's setting values and prompts for all projects or for one project. */
 export async function savePluginSettings(options: {
   pluginId: string
   scope: "global" | "project"
@@ -69,6 +80,7 @@ export interface ManagedPluginFileSnapshot {
   data: unknown
 }
 
+/** Reads a file that a plugin lets the user edit in the app, with its default text and whether it exists yet. */
 export async function readPluginManagedFile(
   pluginId: string,
   fileId: string,
@@ -81,6 +93,7 @@ export async function readPluginManagedFile(
   })
 }
 
+/** Saves new text for a plugin's user-editable file. */
 export async function savePluginManagedFile(options: {
   pluginId: string
   fileId: string
@@ -93,6 +106,7 @@ export async function savePluginManagedFile(options: {
   )
 }
 
+/** Runs the plugin's health check for a project; waits up to 30 seconds. */
 export async function checkPluginHealth(
   pluginId: string,
   projectPath: string,
@@ -100,6 +114,7 @@ export async function checkPluginHealth(
   return workerCall<PluginHealthResult>("plugins.healthCheck", { pluginId, projectPath }, 30_000)
 }
 
+/** Sends the current settings to the worker, then runs a plugin command and waits up to one hour for the result. */
 export async function runInstalledPlugin(options: {
   pluginId: string
   projectPath: string
@@ -113,6 +128,7 @@ export async function runInstalledPlugin(options: {
   return workerCall<PluginRunResult>("plugins.run", options, PLUGIN_RUN_TIMEOUT_MS)
 }
 
+/** Calls the listener whenever the worker reports that plugins changed; returns a function that stops listening. */
 export function subscribePluginChanges(listener: () => void): () => void {
   let disposed = false
   let unlisten: (() => void) | null = null
@@ -132,6 +148,7 @@ export function subscribePluginChanges(listener: () => void): () => void {
   }
 }
 
+/** Returns the HTML page of a plugin panel; throws when the worker returns none. */
 export async function readPluginPanelSrcDoc(
   pluginId: string,
   panelId?: string,
@@ -143,14 +160,17 @@ export async function readPluginPanelSrcDoc(
   return res.srcDoc
 }
 
+/** Pauses the automatic runs of one plugin or activity in a project. */
 export async function pauseAutomationTarget(targetId: string, projectPath: string): Promise<void> {
   await workerCall("automation.pause", { targetId, projectPath })
 }
 
+/** Lets the automatic runs of one plugin or activity in a project start again. */
 export async function resumeAutomationTarget(targetId: string, projectPath: string): Promise<void> {
   await workerCall("automation.resume", { targetId, projectPath })
 }
 
+/** True only when the worker confirms that automatic runs are paused for this target. */
 export async function isAutomationTargetPaused(
   targetId: string,
   projectPath: string,
@@ -159,10 +179,12 @@ export async function isAutomationTargetPaused(
   return res.paused === true
 }
 
+/** Returns the trigger settings (when to run automatically) for every target. */
 export async function getAutomationTriggers(): Promise<Record<string, ActivityTriggerConfig>> {
   return workerCall<Record<string, ActivityTriggerConfig>>("automation.getTriggers", {})
 }
 
+/** Returns the run state of every automatic trigger in a project; an empty object when no project is open. */
 export async function getAutomationRuntimeStates(
   projectPath: string,
 ): Promise<Record<string, ActivityTriggerRuntimeState>> {
@@ -172,6 +194,7 @@ export async function getAutomationRuntimeStates(
   })
 }
 
+/** Saves the trigger settings for one target and returns the updated settings of all targets. */
 export async function setAutomationTrigger(
   options: { targetId: string } & ActivityTriggerConfig,
 ): Promise<Record<string, ActivityTriggerConfig>> {

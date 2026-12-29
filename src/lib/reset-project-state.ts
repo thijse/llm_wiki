@@ -15,6 +15,7 @@ import { useActivityStore } from "@/stores/activity-store"
 import { useResearchStore } from "@/stores/research-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** Clears all project data held in the app's stores and puts the model settings back to the global ones. */
 export async function resetProjectState(): Promise<void> {
   // Zustand stores — clear all per-project data (synchronous)
   const globalLlmConfig = useWikiStore.getState().globalLlmConfig

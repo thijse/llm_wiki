@@ -98,6 +98,7 @@ export function createClaudeCodeStreamParser() {
   }
 }
 
+/** Reads one output line of the Claude Code program and returns its error message if the line is a JSON error event, or null otherwise. */
 export function extractClaudeCodeStructuredError(rawLine: string): string | null {
   const line = rawLine.trim()
   if (!line) return null
@@ -129,6 +130,7 @@ export function extractClaudeCodeStructuredError(rawLine: string): string | null
   return null
 }
 
+/** Tells whether an output line is worth keeping to explain a failure: lines that are not JSON, or JSON events that look like errors. */
 export function shouldCaptureClaudeDiagnostic(rawLine: string): boolean {
   const line = rawLine.trim()
   if (!line) return false
@@ -144,6 +146,7 @@ export function shouldCaptureClaudeDiagnostic(rawLine: string): boolean {
   }
 }
 
+/** Creates a text buffer for diagnostic lines that keeps only the last `capacity` characters, so long output cannot use up memory. */
 export function createBoundedDiagnosticBuffer(capacity = 4096) {
   let buffer = ""
   return {

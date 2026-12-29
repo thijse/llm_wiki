@@ -39,10 +39,12 @@ export function parseRepeatKey(value: unknown): string | undefined {
   return value
 }
 
+/** True when a saved entry has a key and a save time. */
 function isSavedRepeatKey(value: unknown): value is SavedRepeatKey {
   return isRecord(value) && typeof value.key === "string" && typeof value.savedAt === "number"
 }
 
+/** The usable entries of the saved file; an empty list when it is not a list. */
 function parseSaved(raw: unknown): SavedRepeatKey[] {
   return Array.isArray(raw) ? raw.filter(isSavedRepeatKey) : []
 }
@@ -55,6 +57,7 @@ function asRepeat<T>(result: T): T {
   return result
 }
 
+/** Creates a store of repeat-safe keys that reads and writes its saved keys through `io`, so tests can replace the file. */
 export function createRepeatKeyStore(io: RepeatKeyIo) {
   const now = io.now ?? Date.now
   const active = new Map<string, Promise<unknown>>()
@@ -122,6 +125,7 @@ export function createRepeatKeyStore(io: RepeatKeyIo) {
 
 export type RepeatKeyStore = ReturnType<typeof createRepeatKeyStore>
 
+/** Where a project's saved repeat-safe keys are stored. */
 function keysPath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/repeat-keys.json`
 }

@@ -1,3 +1,10 @@
+/**
+ * The list builder reads every wiki page and writes three overview pages in `wiki/lists/`: all sources by
+ * month, all open tasks and questions, and all pages by folder. It also links these pages from `index.md`.
+ *
+ * It only rewrites the part between its own markers, so text the user adds around it stays. Pages marked
+ * as protected from the list builder are not changed.
+ */
 import { createDirectory, listDirectory, readFile, writeFile } from "@/commands/fs"
 import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import { parseFrontmatter } from "@/lib/frontmatter"
@@ -15,6 +22,10 @@ const OPEN_HEADING_RE = /^(#{2,6})\s+open\s+(?:action|actions|item|items|questio
 const ANY_HEADING_RE = /^(#{1,6})\s+/
 const BULLET_OR_NUMBERED_RE = /^\s*(?:[-*]|\d+\.)\s+(?!\[[xX]\])(?:\[\s\]\s+)?(.+?)\s*$/
 
+/**
+ * Finds the open items on a page: unchecked task boxes, "**Open action:**" lines, and bullets under an
+ * "Open items" or "Open questions" heading. Repeats are left out.
+ */
 function extractOpenItemsFromBody(body: string): string[] {
   const seen = new Set<string>()
   const items: string[] = []
@@ -67,6 +78,7 @@ export interface ListBuilderResult {
   pageCount: number
 }
 
+/** The paths of all Markdown files in a folder tree, sorted. */
 function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   const out: string[] = []
   const walk = (items: readonly FileNode[]) => {
@@ -82,6 +94,7 @@ function flattenMarkdownFiles(nodes: readonly FileNode[]): string[] {
   return out.sort()
 }
 
+/** A page's date from its front matter or, failing that, from its file name; empty when there is none. */
 function extractDate(fm: Record<string, unknown> | null, name: string): string {
   for (const key of ["date", "created", "clipped", "updated"]) {
     const val = fm?.[key]
@@ -94,6 +107,7 @@ function extractDate(fm: Record<string, unknown> | null, name: string): string {
   return ""
 }
 
+/** True when the page must not be changed by ingest, by the list builder, or by any librarian. */
 function isProtectedFromListBuilder(content: string): boolean {
   if (isProtectedFromIngest(content)) return true
   const { frontmatter } = parseFrontmatter(content)
@@ -105,6 +119,10 @@ function isProtectedFromListBuilder(content: string): boolean {
   })
 }
 
+/**
+ * Puts the new list between the markers of an existing page, or adds it at the end when the markers are
+ * missing. Without an existing page, builds a new page with front matter and a heading.
+ */
 function buildListPage(title: string, sectionBody: string, existing: string | null): string {
   const block = `${SECTION_START}\n${sectionBody.trim()}\n${SECTION_END}`
   if (existing) {
@@ -130,6 +148,10 @@ function buildListPage(title: string, sectionBody: string, existing: string | nu
   ].join("\n")
 }
 
+/**
+ * Runs the list builder once as a recorded run: reads the pages, writes the list pages that changed,
+ * updates `index.md` and the activity summary pages, and returns the counts.
+ */
 export async function runListBuilder(
   projectPath: string,
   options: { signal?: AbortSignal; trigger?: string } = {},

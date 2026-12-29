@@ -1,3 +1,7 @@
+/**
+ * Reloads the project's file tree in the window after files change. It updates the shallow tree shown
+ * in the sidebar and, separately, the full list of paths used to resolve links and sources.
+ */
 import { listDirectory } from "@/commands/fs"
 import { useWikiStore } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
@@ -12,6 +16,7 @@ export interface RefreshProjectFileTreeOptions {
   refreshPathIndex?: boolean
 }
 
+/** Lists a folder and tries again after a short wait if that fails, up to `attempts` times. */
 async function listDirectoryWithRetry(
   path: string,
   options: Parameters<typeof listDirectory>[1],
@@ -31,6 +36,7 @@ async function listDirectoryWithRetry(
   throw lastError
 }
 
+/** Tells whether this project is still the open one, so results for a project the user has left are dropped. */
 function isStillCurrentProject(projectId: string | undefined, projectPath: string): boolean {
   const current = useWikiStore.getState().project
   if (!current) return false
@@ -38,6 +44,7 @@ function isStillCurrentProject(projectId: string | undefined, projectPath: strin
   return normalizePath(current.path) === projectPath
 }
 
+/** Keeps the deeper folder contents already loaded when the fresh tree does not include them, so open folders stay filled. */
 function mergeLoadedDisplayTree(existing: FileNode[], refreshed: FileNode[]): FileNode[] {
   const existingByPath = new Map(existing.map((node) => [node.path, node]))
 
@@ -49,6 +56,7 @@ function mergeLoadedDisplayTree(existing: FileNode[], refreshed: FileNode[]): Fi
   })
 }
 
+/** Reloads the sidebar tree and the path index of the project, if it is still open, and can tell other views that the data changed. */
 export async function refreshProjectFileTree(
   projectPath: string,
   options: RefreshProjectFileTreeOptions = {},

@@ -1,3 +1,7 @@
+/**
+ * The page types a wiki uses, such as entity, concept and source. It works out a page's type from the
+ * folder it is in, and gives the readable name for a type.
+ */
 export const GENERATION_WIKI_TYPES = [
   "source",
   "entity",
@@ -24,6 +28,10 @@ const WIKI_TYPE_DIRS: Array<{ dir: string; type: string }> = [
   { dir: "methodology", type: "methodology" },
 ]
 
+/**
+ * The page type from its folder, such as "entity" for `wiki/entities/`. Any other folder right under
+ * `wiki/` gives its own name as the type. Returns null when no type can be found.
+ */
 export function inferWikiTypeFromPath(path: string, fileName?: string): string | null {
   const normalized = path.replace(/\\/g, "/").toLowerCase()
   for (const { dir, type } of WIKI_TYPE_DIRS) {
@@ -38,6 +46,7 @@ export function inferWikiTypeFromPath(path: string, fileName?: string): string |
   return null
 }
 
+/** A readable name for a type: each word capitalized, with dashes and underscores turned into spaces. */
 export function wikiTypeLabel(type: string): string {
   if (type === "thesis") return "Thesis"
   if (type === "methodology") return "Methodology"

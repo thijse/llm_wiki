@@ -1,3 +1,7 @@
+/**
+ * Looks at the wiki's link graph to point out things worth the user's attention:
+ * surprising links between distant parts of the wiki, and gaps such as pages with no links.
+ */
 import type { GraphNode, GraphEdge, CommunityInfo } from "./wiki-graph"
 
 // ---------------------------------------------------------------------------
@@ -20,6 +24,7 @@ export interface KnowledgeGap {
   suggestion: string
 }
 
+/** Picks a search term for researching a knowledge gap: the best-linked page of the gap, with up to two other page names as extra context. */
 export function researchSeedForKnowledgeGap(
   gap: KnowledgeGap,
   nodes: readonly GraphNode[],

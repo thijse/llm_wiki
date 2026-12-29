@@ -1,3 +1,7 @@
+/**
+ * Chooses which model a task uses. The user sets up model roles (light, medium, heavy and vision), and
+ * chat and ingest each use one role. A project can pick other roles, or its own older model choice.
+ */
 import { findLlmPreset } from "@/lib/llm-presets"
 import { resolveConfig } from "@/lib/preset-resolver"
 import type {
@@ -15,6 +19,10 @@ export type ModelRole = "light" | "medium" | "heavy" | "vision"
 
 const MODEL_ROLES: readonly ModelRole[] = ["light", "medium", "heavy", "vision"]
 
+/**
+ * The role a task uses, from the project's choice when it has one switched on, else from the shared setting.
+ * Falls back to heavy for chat and light for ingest when the choice is not a known role.
+ */
 export function modelRoleForTask(
   task: LlmTaskKind,
   routing: TaskModelRoutingConfig,
@@ -28,6 +36,7 @@ export function modelRoleForTask(
     : task === "chat" ? "heavy" : "light"
 }
 
+/** The model setting for a role: its preset and model name when set, else the fallback setting. */
 export function resolveModelRoleConfig(
   role: ModelRole,
   fallback: LlmConfig,
@@ -46,6 +55,7 @@ export function resolveModelRoleConfig(
   return profile?.model?.trim() ? { ...resolved, model: profile.model.trim() } : resolved
 }
 
+/** The model setting for chat in this project; uses the shared setting when the project has no working choice of its own. */
 export function resolveProjectLlmConfig(
   globalConfig: LlmConfig,
   providerConfigs: ProviderConfigs,
@@ -74,6 +84,7 @@ export function resolveProjectLlmConfig(
   return resolveConfig(preset, override, globalConfig)
 }
 
+/** The model setting without the key and custom headers, so it can be stored without secrets. */
 export function projectLlmProfile(config: LlmConfig): Omit<LlmConfig, "apiKey" | "customHeaders"> {
   // Headers can contain gateway credentials, so keep them in the provider
   // credential record and merge them at runtime just like the API key.

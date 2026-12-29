@@ -1,5 +1,10 @@
+/**
+ * Helpers for Azure OpenAI addresses. Azure puts the model's deployment name and an API version
+ * in the address, so the chat address must be built differently from other OpenAI-style services.
+ */
 export const AZURE_OPENAI_API_VERSION = "2024-10-21"
 
+/** True when the address points to an Azure OpenAI host (`*.openai.azure.com`), with or without `https://`. */
 export function isAzureOpenAiEndpoint(endpoint: string): boolean {
   const trimmed = endpoint.trim()
   if (!trimmed) return false
@@ -61,6 +66,10 @@ export function parseAzureOpenAiEndpoint(
   return null
 }
 
+/**
+ * Builds the full Azure chat completions address with deployment and API version. If the address
+ * cannot be parsed, the deployment path is added to it as it is.
+ */
 export function buildAzureOpenAiUrl(
   endpoint: string,
   deployment: string,

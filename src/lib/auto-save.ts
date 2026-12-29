@@ -1,3 +1,10 @@
+/**
+ * Saves the review list, the lint list and the chat history of the open project to disk a short
+ * time after they change, so the user never has to save them by hand.
+ *
+ * When the user switches projects, saving is paused so that the emptied stores are not written over
+ * the project that is being closed.
+ */
 import { reviewForwarder, useReviewStore } from "@/stores/review-store"
 import { useLintStore } from "@/stores/lint-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -17,6 +24,7 @@ let chatTimer: ReturnType<typeof setTimeout> | null = null
 // flushAndSuspendAutoSave() first, then resumes once the new project loads.
 let suspended = false
 
+/** Cancels any save that is still waiting to run. */
 function clearTimers(): void {
   if (reviewTimer) { clearTimeout(reviewTimer); reviewTimer = null }
   if (lintTimer) { clearTimeout(lintTimer); lintTimer = null }
@@ -55,6 +63,7 @@ export async function flushAndSuspendAutoSave(): Promise<void> {
   ])
 }
 
+/** Lets store changes be saved again after `flushAndSuspendAutoSave()`. */
 export function resumeAutoSave(): void {
   suspended = false
 }
@@ -83,6 +92,10 @@ export async function runWithSuspendedAutoSave<T>(
   }
 }
 
+/**
+ * Watches the review, lint and chat stores and saves them one or two seconds after the last change.
+ * Chat is not saved while an answer is still streaming in.
+ */
 export function setupAutoSave(): void {
   // Auto-save review items (debounced 1s)
   useReviewStore.subscribe((state) => {

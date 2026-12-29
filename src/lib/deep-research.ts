@@ -1,3 +1,11 @@
+/**
+ * Deep research: for a topic the user picks, searches the web and local files (through AnyTXT), lets
+ * the model drop sources that do not fit, and asks the model to write a wiki page that cites the sources.
+ * The page is saved in `wiki/queries/` and indexed for search.
+ *
+ * Tasks wait in a queue and a few run at the same time. A task stops updating when the user switches
+ * to another project, so its results never land in the wrong project.
+ */
 import { anyTxtSearchSmart, hasConfiguredAnyTxt } from "./anytxt-search"
 import { hasConfiguredSearchProvider, resolveSearchConfig, webSearch } from "./web-search"
 import { streamChat } from "./llm-client"
@@ -25,6 +33,7 @@ export interface ResearchSynthesisValidation {
   error: string | null
 }
 
+/** Builds the saved research page: front matter, the model's text and the list of cited sources. */
 export function buildResearchPageContent(
   topic: string,
   date: string,
@@ -52,6 +61,7 @@ export function buildResearchPageContent(
   ].join("\n")))
 }
 
+/** Returns a file path in the folder that is not taken yet, adding `-2`, `-3` and so on to the name when needed. */
 export async function makeAvailableResearchFilePath(
   directory: string,
   fileName: string,
@@ -70,12 +80,14 @@ export async function makeAvailableResearchFilePath(
   return `${directory}/${stem}-${Date.now()}${extension}`
 }
 
+/** Adds the task id to the file name, before `.md`, so two tasks on the same topic get different files. */
 export function addResearchTaskDiscriminator(fileName: string, taskId: string): string {
   const safeTaskId = taskId.replace(/[^A-Za-z0-9-]/g, "-").replace(/-+/g, "-")
   const extensionIndex = fileName.toLowerCase().endsWith(".md") ? fileName.length - 3 : fileName.length
   return `${fileName.slice(0, extensionIndex)}-${safeTaskId || "task"}${fileName.slice(extensionIndex)}`
 }
 
+/** The page id of a saved research page: its path inside `wiki/`, without the `.md` ending. */
 export function researchPageIdFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, "/")
   const wikiIndex = normalized.lastIndexOf("/wiki/")
@@ -106,6 +118,7 @@ type ResearchRelevanceJudge = (
   messages: Array<{ role: "system" | "user"; content: string }>,
 ) => Promise<string>
 
+/** Sends the relevance check to the model and returns its full answer; gives up after 45 seconds. */
 async function defaultResearchRelevanceJudge(
   llmConfig: LlmConfig,
   messages: Array<{ role: "system" | "user"; content: string }>,
@@ -129,6 +142,7 @@ async function defaultResearchRelevanceJudge(
   return output
 }
 
+/** Model settings for the relevance check: no randomness, a short answer and no reasoning. */
 export function researchRelevanceRequestOverrides() {
   return {
     temperature: 0,
@@ -137,6 +151,10 @@ export function researchRelevanceRequestOverrides() {
   }
 }
 
+/**
+ * Asks the model which search results really fit the topic and keeps only those. When there is no
+ * model, or its answer cannot be read, all results are kept.
+ */
 export async function filterResearchSourcesByRelevance(
   queries: string[],
   results: import("./web-search").WebSearchResult[],
@@ -210,6 +228,7 @@ export async function filterResearchSourcesByRelevance(
   }
 }
 
+/** The task update when no sources were found: an error when a search failed, otherwise done with a note. */
 export function noResearchSourcesTaskPatch(sourceErrors: string[]): {
   status: "done" | "error"
   synthesis: string
@@ -232,6 +251,7 @@ export function noResearchSourcesTaskPatch(sourceErrors: string[]): {
   }
 }
 
+/** The task update when sources were found but the relevance check rejected all of them. */
 export function rejectedResearchSourcesTaskPatch(
   candidateCount: number,
   sourceErrors: string[],
@@ -246,6 +266,7 @@ export function rejectedResearchSourcesTaskPatch(
   }
 }
 
+/** The file name for a research page on the topic, and the date to write in it. */
 export function makeDeepResearchFileName(topic: string, now: Date = new Date()): {
   fileName: string
   date: string
@@ -266,6 +287,7 @@ export function cleanResearchSynthesis(content: string): string {
     .trim()
 }
 
+/** Counts letters and digits in any language, ignoring spaces and punctuation. */
 function meaningfulCharacterCount(content: string): number {
   // Unicode letters and numbers work across languages without relying on
   // localized section names or language-specific tokenization.
@@ -359,6 +381,10 @@ export async function resolveReviewForSavedResearch(
   return true
 }
 
+/**
+ * Runs the web and AnyTXT searches the settings ask for, merges the results without duplicates (at most
+ * 20), and passes the web results through the relevance check. Local AnyTXT results are not checked.
+ */
 export async function collectResearchSources(
   queries: string[],
   searchConfig: SearchApiConfig,
@@ -441,11 +467,13 @@ export async function collectResearchSources(
   }
 }
 
+/** True when the research source setting includes AnyTXT local file search. */
 function hasAnyTxtSource(searchConfig: SearchApiConfig): boolean {
   const sourceMode = searchConfig.deepResearchSource ?? "web"
   return sourceMode === "anytxt" || sourceMode === "both"
 }
 
+/** True when the given project is still the one open in the app. */
 function isActiveProjectPath(projectPath: string): boolean {
   const activePath = settings().project?.path
   return Boolean(activePath && normalizePath(activePath) === normalizePath(projectPath))
@@ -453,6 +481,7 @@ function isActiveProjectPath(projectPath: string): boolean {
 
 type ResearchTaskPatch = Parameters<ReturnType<typeof research>["update"]>[1]
 
+/** Updates the task only while its project is still open; returns false when the project was switched. */
 function updateTaskIfActive(projectPath: string, taskId: string, patch: ResearchTaskPatch): boolean {
   if (!isActiveProjectPath(projectPath)) return false
   research().update(taskId, patch)
@@ -477,6 +506,10 @@ export function startResearchQueue(
   }
 }
 
+/**
+ * Runs one research task from start to end: search, write the page with the model, check it, save it
+ * and index it. Any failure is stored on the task, and the next queued task is started afterwards.
+ */
 async function executeResearch(
   projectPath: string,
   taskId: string,
@@ -684,6 +717,7 @@ async function executeResearch(
   if (isActiveProjectPath(pp)) onTaskFinished(pp, llmConfig, searchConfig)
 }
 
+/** Starts the next queued research task shortly after one finishes. */
 function onTaskFinished(
   projectPath: string,
   llmConfig: LlmConfig,

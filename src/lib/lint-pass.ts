@@ -17,6 +17,7 @@ export interface LintPassOptions {
 
 let activeController: AbortController | null = null
 
+/** Cancels the lint pass that is running now, if there is one. */
 export function stopLintPass(): void {
   activeController?.abort()
 }

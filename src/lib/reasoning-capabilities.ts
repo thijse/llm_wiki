@@ -1,3 +1,8 @@
+/**
+ * Decides which thinking (reasoning) settings each model provider and model
+ * accepts, so the settings screen only offers valid choices. It also corrects
+ * a saved setting that no longer fits after the user changed model or provider.
+ */
 import type { LlmConfig, ReasoningConfig, ReasoningMode } from "@/stores/wiki-store"
 
 export interface ReasoningCapabilities {
@@ -19,6 +24,10 @@ const TOGGLE_LEVELS = ["auto", "off"] as const
 const DEEPSEEK_LEVELS = ["auto", "off", "high", "max"] as const
 const GLM_EFFORT_LEVELS = ["auto", "off", "low", "high", "max"] as const
 
+/**
+ * Builds the allowed thinking modes for a model. Its normalize step turns an unsupported mode into "auto"
+ * and keeps a custom token budget inside the allowed range.
+ */
 function capabilities(
   modes: readonly ReasoningMode[],
   customBudgetRange: { min: number; max: number } = { min: 1, max: 32_768 },
@@ -60,24 +69,29 @@ function isClaudeWithoutSamplingParams(model: string): boolean {
   return v !== null && (v.major >= 5 || (v.family === "opus" && v.major === 4 && v.minor >= 7))
 }
 
+/** True for Gemini 2.5 Pro model names, which cannot turn thinking off. */
 function isGemini25Pro(model: string): boolean {
   return /gemini[-_.]?2\.5[-_.]?pro(?:[-_.]|$)/i.test(model)
 }
 
+/** True for Gemini 3 model names, which use thinking levels instead of a token budget. */
 function isGemini3(model: string): boolean {
   return /gemini[-_.]?3(?:[-_.]|$)/i.test(model)
 }
 
+/** True for OpenAI thinking models (GPT-5 and later, and the o-series), and for Azure set to the GPT-5 family. */
 function isOpenAiReasoningModel(config: LlmConfig): boolean {
   if (config.provider === "azure" && config.azureModelFamily === "gpt5") return true
   const model = config.model.trim().toLowerCase()
   return /^(?:gpt-(?:[5-9]|\d{2,})|o\d+)(?:[.\-_]|$)/.test(model)
 }
 
+/** True for GPT-6 and later model names, which are assumed to also allow "off" and "max". */
 function isOpenAiFutureReasoningModel(config: LlmConfig): boolean {
   return /^gpt-(?:[6-9]|\d{2,})(?:[.\-_]|$)/.test(config.model.trim().toLowerCase())
 }
 
+/** True when the address is on openrouter.ai or one of its subdomains; false for an invalid URL. */
 export function isOpenRouterEndpoint(endpoint: string): boolean {
   try {
     const hostname = new URL(endpoint).hostname.toLowerCase()
@@ -87,6 +101,7 @@ export function isOpenRouterEndpoint(endpoint: string): boolean {
   }
 }
 
+/** True when the address points to open.bigmodel.cn, the Zhipu GLM service. */
 export function isBigModelEndpoint(endpoint: string): boolean {
   return /(?:^|\/\/)open\.bigmodel\.cn(?:[:/]|$)/i.test(endpoint)
 }
@@ -103,6 +118,7 @@ export function parseGlmVersion(model: string): GlmVersion | null {
   return { major: Number(match[1]), minor: match[2] ? Number(match[2]) : 0 }
 }
 
+/** True when the GLM version is the given major.minor version or newer. */
 export function isGlmAtLeast(version: GlmVersion, major: number, minor: number): boolean {
   return version.major > major || (version.major === major && version.minor >= minor)
 }
@@ -168,6 +184,7 @@ export function resolveReasoningCapabilities(config: LlmConfig): ReasoningCapabi
   return capabilities(AUTO_ONLY)
 }
 
+/** Corrects a saved thinking setting so it is valid for the current provider and model. */
 export function normalizeReasoningForProvider(
   config: LlmConfig,
   requested: ReasoningConfig,
@@ -193,14 +210,17 @@ export function resolveIngestReasoning(config: LlmConfig): ReasoningConfig {
   return config.ingestReasoning ?? { mode: "off" }
 }
 
+/** True for Anthropic Claude 4.6 and later, which only accept adaptive thinking with an effort level. */
 export function isAdaptiveAnthropicModel(config: LlmConfig): boolean {
   return config.provider === "anthropic" && isClaude46OrLater(config.model)
 }
 
+/** True for Anthropic models that refuse temperature, top_p and top_k, so the request must leave them out. */
 export function rejectsAnthropicSamplingParams(config: LlmConfig): boolean {
   return config.provider === "anthropic" && isClaudeWithoutSamplingParams(config.model)
 }
 
+/** True for Google Gemini 3 models, which take a thinking level instead of a token budget. */
 export function isGeminiThinkingLevelModel(config: LlmConfig): boolean {
   return config.provider === "google" && isGemini3(config.model)
 }

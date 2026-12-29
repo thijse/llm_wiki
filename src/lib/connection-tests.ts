@@ -1,3 +1,7 @@
+/**
+ * The checks behind the test buttons in the settings, for the language model and the embedding model.
+ * Each check sends a small request and returns whether it worked, with a message to show the user.
+ */
 import type { EmbeddingConfig, LlmConfig } from "@/stores/wiki-store"
 import { fetchEmbedding, getLastEmbeddingError } from "@/lib/embedding"
 import { streamChat } from "@/lib/llm-client"
@@ -9,6 +13,7 @@ export interface ProviderTestResult {
 
 export const LLM_PROVIDER_TEST_MAX_TOKENS = 512
 
+/** Checks that the embedding endpoint answers with a vector, and reports its size and how long it took. */
 export async function testEmbeddingConnection(cfg: EmbeddingConfig): Promise<ProviderTestResult> {
   if (!cfg.endpoint.trim()) {
     return { ok: false, message: "Embedding endpoint is empty." }
@@ -32,6 +37,7 @@ export async function testEmbeddingConnection(cfg: EmbeddingConfig): Promise<Pro
   }
 }
 
+/** Embeds the same text twice and checks that both vectors have the same size, contain only real numbers and are not all zero. */
 export async function testEmbeddingFunction(cfg: EmbeddingConfig): Promise<ProviderTestResult> {
   const first = await fetchEmbedding("LLM Wiki functional embedding test: apple banana graph.", cfg, 0)
   const second = await fetchEmbedding("LLM Wiki functional embedding test: apple banana graph.", cfg, 0)
@@ -62,6 +68,7 @@ export async function testEmbeddingFunction(cfg: EmbeddingConfig): Promise<Provi
   }
 }
 
+/** Sends a short chat request and checks that the model answers with some text. */
 export async function testLlmConnection(cfg: LlmConfig): Promise<ProviderTestResult> {
   const started = performance.now()
   let content = ""
@@ -90,6 +97,7 @@ export async function testLlmConnection(cfg: LlmConfig): Promise<ProviderTestRes
   }
 }
 
+/** Asks the model to repeat a fixed word and checks that the answer contains it, to see that the model follows instructions. */
 export async function testLlmFunction(cfg: LlmConfig): Promise<ProviderTestResult> {
   let content = ""
   let errorMessage: string | null = null

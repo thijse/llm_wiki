@@ -24,6 +24,7 @@ export function setRunOwner(next: RunOwner | null): void {
   owner = next
 }
 
+/** The window's own run ledger, created the first time it is needed. */
 function windowLedger(): RunLedger {
   ledger ??= createRunLedger({
     // Imported at call time: tests mock the file commands that persist.ts uses.
@@ -34,6 +35,10 @@ function windowLedger(): RunLedger {
   return ledger
 }
 
+/**
+ * Records a change to a run. With the worker on, the window shows it at once and sends it to the worker;
+ * otherwise the window's own ledger records it.
+ */
 export function applyRunOpInWindow(op: RunOp): void {
   if (owner) {
     useRunStore.getState().apply(op)

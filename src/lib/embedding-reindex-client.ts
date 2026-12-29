@@ -8,10 +8,12 @@ const REINDEX_TIMEOUT_MS = 2 * 60 * 60_000
 let state: EmbeddingReindexState = { kind: "idle" }
 const listeners = new Set<() => void>()
 
+/** Returns the last reindex state the worker reported; it is "idle" until the first event arrives. */
 export function getReindexState(): EmbeddingReindexState {
   return state
 }
 
+/** Calls the listener on every new reindex state and returns a function that removes it again. */
 export function subscribeReindexState(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)

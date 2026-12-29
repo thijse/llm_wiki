@@ -27,6 +27,7 @@ import {
 import type { FileNode } from "@/types/wiki"
 import { filterRawSourceTree } from "@/lib/source-filter"
 
+/** Returns the path of the source file that an extracted image came from, or null if it cannot be found. */
 export async function findRawSourceForImage(
   imageUrl: string,
   projectPath: string,

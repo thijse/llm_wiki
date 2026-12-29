@@ -41,6 +41,7 @@ import type { EmbeddingReindexState } from "@/lib/embedding"
 
 const LAST_EVENT_KEY = "llm-wiki.worker.lastEventId"
 
+/** Tells whether an event's project path is the project open in the window. */
 function isCurrentProject(projectPath: unknown): projectPath is string {
   const project = useWikiStore.getState().project
   return typeof projectPath === "string" && !!project && normalizePath(project.path) === normalizePath(projectPath)
@@ -48,6 +49,7 @@ function isCurrentProject(projectPath: unknown): projectPath is string {
 
 const DEDUP_STAGES = ["loading", "embedding", "scanning"] as const
 
+/** Reads duplicate scan progress from an event, or returns null if the data does not have the expected shape. */
 function dedupProgress(value: unknown): DuplicateDetectionProgress | null {
   if (!isRecord(value) || typeof value.completed !== "number" || typeof value.total !== "number") return null
   const stage = DEDUP_STAGES.find((s) => s === value.stage)
@@ -130,6 +132,7 @@ export function applyWorkerEvent(event: WorkerEvent): void {
   }
 }
 
+/** Fetches the import queue and the activity list from the worker again, to catch up on events the window missed. */
 async function resync(): Promise<void> {
   await refreshQueueMirror()
   const items = await workerCall<ActivityItem[]>("activity.list")

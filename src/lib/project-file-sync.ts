@@ -37,6 +37,7 @@ function currentProjectId(): string | undefined {
   }
 }
 
+/** Passes the change detection state on to the window, for the Activity page. */
 function report(state: FileSyncState): void {
   workspace().fileSyncState(state)
 }
@@ -55,6 +56,7 @@ let allProjectsScanning = false
 let allProjectsActiveProject: WikiProject | null = null
 const ALL_PROJECTS_SCAN_INTERVAL_MS = 60_000
 
+/** Starts watching the open project's files and handles the changes found since the last run. A later start or stop makes an unfinished start quietly give up. */
 export async function startProjectFileSync(
   project: WikiProject,
   sourceWatchConfig?: SourceWatchConfig,
@@ -107,6 +109,7 @@ export async function startProjectFileSync(
   }
 }
 
+/** Stops watching the open project's files and drops the changes still waiting to be handled. */
 export async function stopProjectFileSync(): Promise<void> {
   startSeq++
   unlistenQueue?.()
@@ -129,6 +132,7 @@ export async function stopProjectFileSync(): Promise<void> {
   }
 }
 
+/** Checks the other recent projects for changed files now and then once a minute. */
 export function startAllProjectFileSync(activeProject: WikiProject): void {
   stopAllProjectFileSync()
   allProjectsActiveProject = activeProject
@@ -139,6 +143,7 @@ export function startAllProjectFileSync(activeProject: WikiProject): void {
   }, ALL_PROJECTS_SCAN_INTERVAL_MS)
 }
 
+/** Stops the regular check of the other recent projects. */
 export function stopAllProjectFileSync(): void {
   allProjectsRunId += 1
   allProjectsActiveProject = null
@@ -148,6 +153,7 @@ export function stopAllProjectFileSync(): void {
   }
 }
 
+/** Rescans each recent project other than the open one that has source watching on, and queues its changes. Only one scan runs at a time. */
 async function scanInactiveProjects(activeProject: WikiProject, runId: number): Promise<void> {
   if (allProjectsScanning || runId !== allProjectsRunId) return
   allProjectsScanning = true
@@ -189,6 +195,7 @@ async function scanInactiveProjects(activeProject: WikiProject, runId: number): 
   }
 }
 
+/** Rescans all files of the project, handles the changes, and returns the changed paths. */
 export async function rescanProjectFileSync(
   project: WikiProject,
   sourceWatchConfig?: SourceWatchConfig,
@@ -236,6 +243,7 @@ export async function checkSourcesNow(project: WikiProject): Promise<void> {
   }
 }
 
+/** Collects reported changes and handles them together after a short pause, so a burst of changes is processed once. */
 function scheduleRefreshAfterFileChanges(tasks: FileChangeTask[]): void {
   for (const task of tasks) {
     pendingRefreshPaths.add(task.path)
@@ -261,6 +269,7 @@ function scheduleRefreshAfterFileChanges(tasks: FileChangeTask[]): void {
   }, 250)
 }
 
+/** Removes repeated copies of the same change. */
 function mergeChangeTasks(tasks: FileChangeTask[]): FileChangeTask[] {
   const byKey = new Map<string, FileChangeTask>()
   for (const task of tasks) {
@@ -269,6 +278,7 @@ function mergeChangeTasks(tasks: FileChangeTask[]): FileChangeTask[] {
   return [...byKey.values()]
 }
 
+/** Builds a key for one version of a change, used to skip changes that were already handled. */
 function changeTaskKey(task: FileChangeTask): string {
   const version = task.updatedAt ?? task.createdAt ?? 0
   return task.id
@@ -276,6 +286,7 @@ function changeTaskKey(task: FileChangeTask): string {
     : `${task.projectId}:${task.path}:${task.kind}:${version}`
 }
 
+/** Handles a batch of changes: moves source records for moved files, cleans up after deleted files, queues new and changed sources, and refreshes the window. */
 async function processFileChangeBatch(
   project: WikiProject,
   paths: string[],
@@ -302,6 +313,7 @@ async function processFileChangeBatch(
   if (refreshActiveProject) await refreshAfterFileChanges(project, paths)
 }
 
+/** Finds sources that were moved without changes (one deleted and one created file with the same content) and moves their records. Returns the ids of those changes. */
 async function migrateUnchangedSourceMoves(
   project: WikiProject,
   tasks: FileChangeTask[],
@@ -347,11 +359,13 @@ async function migrateUnchangedSourceMoves(
   return moved
 }
 
+/** Tells the window which files changed. */
 async function refreshAfterFileChanges(project: WikiProject, relativePaths: string[]): Promise<void> {
   // The window refreshes its file tree and reloads the open file when it changed.
   await workspace().filesChanged(normalizePath(project.path), { bumpDataVersion: true, paths: relativePaths })
 }
 
+/** Queues new and changed source files for import when automatic import is on. If queueing fails for another project, the files are marked to be found again on the next scan. */
 async function enqueueRawSourceChanges(
   project: WikiProject,
   tasks: FileChangeTask[],
@@ -398,12 +412,14 @@ async function enqueueRawSourceChanges(
   }
 }
 
+/** Tells whether the path is a file under raw/sources that can be imported. */
 function isIngestableRawSource(relativePath: string): boolean {
   const path = normalizePath(relativePath)
   if (!path.startsWith("raw/sources/")) return false
   return isIngestableSourcePath(path)
 }
 
+/** Cleans up after deleted source files and wiki pages, such as the pages built from a deleted source. */
 async function cleanupDeletedFiles(project: WikiProject, tasks: FileChangeTask[]): Promise<void> {
   const deleted = tasks
     .filter((task) => task.projectId === project.id && task.kind === "deleted")
@@ -441,6 +457,7 @@ async function cleanupDeletedFiles(project: WikiProject, tasks: FileChangeTask[]
   }
 }
 
+/** Tells whether deleting this path should clean up after a source: a file under raw/sources that is not hidden and not in a .cache folder. */
 function isRawSourcePathForCascade(relativePath: string): boolean {
   const path = normalizePath(relativePath)
   if (!path.startsWith("raw/sources/")) return false
@@ -449,6 +466,7 @@ function isRawSourcePathForCascade(relativePath: string): boolean {
   return Boolean(fileName && !fileName.startsWith("."))
 }
 
+/** Tells whether deleting this path should clean up after a wiki page: a markdown page outside wiki/media, other than the index, log or overview. */
 function isWikiPageForCascade(relativePath: string): boolean {
   const path = normalizePath(relativePath)
   const lower = path.toLowerCase()

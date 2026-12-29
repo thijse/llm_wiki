@@ -43,10 +43,12 @@ let embeddingFailureVersion = 0
 const INCREMENTAL_OPTIMIZE_PAGE_THRESHOLD = 20
 const incrementalOptimizeCounts = new Map<string, number>()
 
+/** Returns the message of the most recent embedding failure, or null if the last request worked. */
 export function getLastEmbeddingError(): string | null {
   return lastEmbeddingError
 }
 
+/** Clears the counters, caches and last error kept in this module, so each test starts clean. */
 export function resetEmbeddingOptimizeAccountingForTests(): void {
   incrementalOptimizeCounts.clear()
   attemptedLegacyVectorCleanup.clear()
@@ -115,6 +117,7 @@ export async function fetchEmbedding(
   }
 }
 
+/** Embeds several texts in one request. Returns null if the request fails or gives the wrong number of vectors, so the caller can embed them one by one. */
 async function fetchBatchEmbeddings(
   texts: string[],
   cfg: EmbeddingConfig,
@@ -135,6 +138,7 @@ async function fetchBatchEmbeddings(
   }
 }
 
+/** Tells whether the endpoint accepts several texts in one request; Google Gemini and Doubao vision embedding endpoints do not. */
 function supportsOpenAiCompatibleBatch(cfg: EmbeddingConfig): boolean {
   const endpoint = cfg.endpoint.toLowerCase()
   const model = cfg.model.toLowerCase()
@@ -145,6 +149,7 @@ function supportsOpenAiCompatibleBatch(cfg: EmbeddingConfig): boolean {
 
 type AsyncLimiter = <T>(task: () => Promise<T>) => Promise<T>
 
+/** Creates a wrapper that lets at most `rawLimit` tasks run at the same time; the others wait their turn in order. */
 function createAsyncLimiter(rawLimit: number | undefined): AsyncLimiter {
   const limit = clampUserConcurrency(rawLimit ?? 1)
   let active = 0
@@ -176,6 +181,7 @@ interface ChunkUpsertInput {
   embedding: number[]
 }
 
+/** Stores the chunk vectors of one page in the project's vector database, through the Rust core. */
 async function vectorUpsertChunks(
   projectPath: string,
   pageId: string,
@@ -202,6 +208,7 @@ interface ChunkSearchResult {
   score: number
 }
 
+/** Finds the stored chunks closest to the query vector, through the Rust core. */
 async function vectorSearchChunks(
   projectPath: string,
   queryEmbedding: number[],
@@ -214,6 +221,7 @@ async function vectorSearchChunks(
   })
 }
 
+/** Removes all stored vectors of one page. */
 async function vectorDeletePage(projectPath: string, pageId: string): Promise<void> {
   await invoke("vector_delete_page", {
     projectPath: normalizePath(projectPath),
@@ -224,6 +232,7 @@ async function vectorDeletePage(projectPath: string, pageId: string): Promise<vo
 const attemptedLegacyVectorCleanup = new Set<string>()
 const legacyStemOwnerCounts = new Map<string, Promise<Map<string, number>>>()
 
+/** Counts how many wiki pages share each file name (without folder and extension). The result is cached per project. */
 function projectStemOwnerCounts(projectPath: string): Promise<Map<string, number>> {
   const pp = normalizePath(projectPath)
   const cached = legacyStemOwnerCounts.get(pp)
@@ -246,6 +255,7 @@ function projectStemOwnerCounts(projectPath: string): Promise<Map<string, number
   return pending
 }
 
+/** Removes vectors stored under the page's old id (its file name only), but only when no other page has the same file name. */
 async function removeLegacyVectorIdIfSafe(projectPath: string, pageId: string): Promise<void> {
   if (!pageId.includes("/")) return
   const legacyId = pageId.split("/").pop() ?? ""
@@ -263,6 +273,7 @@ async function removeLegacyVectorIdIfSafe(projectPath: string, pageId: string): 
   })
 }
 
+/** Stores a page's chunk vectors, then cleans up its vectors under the old id if that is safe. */
 async function vectorUpsertPageChunks(
   projectPath: string,
   pageId: string,
@@ -272,24 +283,28 @@ async function vectorUpsertPageChunks(
   await removeLegacyVectorIdIfSafe(projectPath, pageId)
 }
 
+/** Returns how many chunks the project's vector database holds. */
 async function vectorCountChunks(projectPath: string): Promise<number> {
   return await invoke("vector_count_chunks", {
     projectPath: normalizePath(projectPath),
   })
 }
 
+/** Removes all chunk vectors of the project. */
 async function vectorClearChunks(projectPath: string): Promise<void> {
   await invoke("vector_clear_chunks", {
     projectPath: normalizePath(projectPath),
   })
 }
 
+/** Asks the vector database to compact its chunk table, which keeps searches fast after many writes. */
 async function vectorOptimizeChunks(projectPath: string): Promise<void> {
   await invoke("vector_optimize_chunks", {
     projectPath: normalizePath(projectPath),
   })
 }
 
+/** Returns how many rows the old one-vector-per-page table still holds, or 0 if it cannot be read. */
 export async function legacyVectorRowCount(projectPath: string): Promise<number> {
   try {
     return await invoke("vector_legacy_row_count", {
@@ -300,16 +315,19 @@ export async function legacyVectorRowCount(projectPath: string): Promise<number>
   }
 }
 
+/** Deletes the old one-vector-per-page table of the project. */
 export async function dropLegacyVectorTable(projectPath: string): Promise<void> {
   await invoke("vector_drop_legacy", {
     projectPath: normalizePath(projectPath),
   })
 }
 
+/** Removes all chunk vectors of the project, for example before a full reindex. */
 export async function clearChunkVectorTable(projectPath: string): Promise<void> {
   await vectorClearChunks(projectPath)
 }
 
+/** Compacts the chunk table and only logs a warning if that fails. */
 async function optimizeChunkVectorTableBestEffort(projectPath: string): Promise<void> {
   try {
     await vectorOptimizeChunks(projectPath)
@@ -320,6 +338,7 @@ async function optimizeChunkVectorTableBestEffort(projectPath: string): Promise<
   }
 }
 
+/** Deletes the old vector table and only logs a warning if that fails. */
 async function dropLegacyVectorTableBestEffort(projectPath: string): Promise<void> {
   try {
     await dropLegacyVectorTable(projectPath)
@@ -330,6 +349,7 @@ async function dropLegacyVectorTableBestEffort(projectPath: string): Promise<voi
   }
 }
 
+/** Counts page writes per project and compacts the chunk table after every 20 of them. */
 async function noteIncrementalVectorWrite(projectPath: string): Promise<void> {
   const pp = normalizePath(projectPath)
   const count = (incrementalOptimizeCounts.get(pp) ?? 0) + 1
@@ -379,6 +399,7 @@ export function extractEmbeddingTitle(content: string, fallbackId: string): stri
   return typeof title === "string" && title.trim() ? title.trim() : fallbackId
 }
 
+/** Splits a page into chunks and embeds them, in batches where the endpoint allows it. Reports "empty" when there is nothing to embed and "failed" when no chunk worked. */
 async function preparePageEmbeddingRows(
   pageId: string,
   title: string,
@@ -508,25 +529,30 @@ export type EmbeddingReindexState =
 let embeddingReindexState: EmbeddingReindexState = { kind: "idle" }
 const embeddingReindexListeners = new Set<() => void>()
 
+/** Returns the current state of the full embedding reindex, for the settings page. */
 export function getEmbeddingReindexState(): EmbeddingReindexState {
   return embeddingReindexState
 }
 
+/** Calls the listener whenever the reindex state changes. Returns a function that stops the calls. */
 export function subscribeEmbeddingReindexState(listener: () => void): () => void {
   embeddingReindexListeners.add(listener)
   return () => embeddingReindexListeners.delete(listener)
 }
 
+/** Stores the new reindex state and tells all listeners. */
 function setEmbeddingReindexState(state: EmbeddingReindexState): void {
   embeddingReindexState = state
   for (const listener of embeddingReindexListeners) listener()
 }
 
+/** Records the reindex as failed with this message, then throws it as an error. */
 function throwEmbeddingReindexError(projectPath: string, message: string): never {
   setEmbeddingReindexState({ kind: "error", projectPath, message })
   throw new Error(message)
 }
 
+/** Runs `visit` for every item, with at most `rawLimit` items in progress at the same time. */
 async function parallelForEach<T>(
   items: T[],
   rawLimit: number | undefined,
@@ -545,6 +571,7 @@ async function parallelForEach<T>(
   }))
 }
 
+/** Embeds a page and tries again, with a short wait, while some chunks fail. Keeps the attempt with the fewest failed chunks. */
 async function preparePageEmbeddingRowsWithRetry(
   pageId: string,
   title: string,
@@ -782,6 +809,7 @@ export interface PageSearchResult {
   matchedChunks?: Array<{ text: string; headingPath: string; score: number }>
 }
 
+/** Finds the pages whose chunks best match the query. A page's score is its best chunk plus a capped share of its other matches. Returns an empty list when embeddings are off or fail. */
 export async function searchByEmbedding(
   projectPath: string,
   query: string,

@@ -13,6 +13,7 @@ export type { LintPassOptions } from "@/lib/lint-pass"
 /** The AI part of a pass reads the whole wiki; that can take a while. */
 const LINT_TIMEOUT_MS = 60 * 60_000
 
+/** Asks the worker to stop the running lint pass; a failure is only logged. */
 export function stopLintPass(): void {
   workerCall("lint.stop").catch((err: unknown) => console.error("[lint] Stopping the pass failed:", err))
 }

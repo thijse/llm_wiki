@@ -1,3 +1,10 @@
+/**
+ * Saves and loads the project's working state in the `.llm-wiki/` folder: the review list, the lint list,
+ * the run records, the chat history and the chat settings.
+ *
+ * Loading never fails: a missing or broken file gives an empty list or the defaults. Chat history also
+ * reads two older file layouts and can rebuild the conversation list from the saved message files.
+ */
 import { writeFile, writeFileAtomic, readFile, fileExists, createDirectory, listDirectory } from "@/commands/fs"
 import { normalizeReviewItems, type ReviewItem } from "@/lib/review-items"
 import type { RunRecord } from "@/lib/runs"
@@ -7,16 +14,19 @@ import type { ChatAgentMode, ChatRetrievalMode } from "@/lib/chat-agent-types"
 import { normalizePath } from "@/lib/path-utils"
 import type { FileNode } from "@/types/wiki"
 
+/** Creates `.llm-wiki/chats` (and so `.llm-wiki`) when it does not exist yet. */
 async function ensureDir(projectPath: string): Promise<void> {
   await createDirectory(`${projectPath}/.llm-wiki/chats`)
 }
 
+/** Writes the review list to `.llm-wiki/review.json`. */
 export async function saveReviewItems(projectPath: string, items: ReviewItem[]): Promise<void> {
   const pp = normalizePath(projectPath)
   await ensureDir(pp)
   await writeFile(`${pp}/.llm-wiki/review.json`, JSON.stringify(items, null, 2))
 }
 
+/** Reads the review list; returns an empty list when the file is missing or broken. */
 export async function loadReviewItems(projectPath: string): Promise<ReviewItem[]> {
   const pp = normalizePath(projectPath)
   try {
@@ -27,6 +37,7 @@ export async function loadReviewItems(projectPath: string): Promise<ReviewItem[]
   }
 }
 
+/** Writes the lint findings to `.llm-wiki/lint.json`. */
 export async function saveLintItems(projectPath: string, items: LintItem[]): Promise<void> {
   const pp = normalizePath(projectPath)
   await ensureDir(pp)
@@ -40,12 +51,14 @@ export async function loadRunsFile(projectPath: string): Promise<unknown> {
   return JSON.parse(await readFile(path)) as unknown
 }
 
+/** Writes the run records to `.llm-wiki/runs.json` in one step, so a crash never leaves half a file. */
 export async function saveRunsFile(projectPath: string, runs: RunRecord[]): Promise<void> {
   const pp = normalizePath(projectPath)
   await ensureDir(pp)
   await writeFileAtomic(`${pp}/.llm-wiki/runs.json`, JSON.stringify(runs))
 }
 
+/** Reads the lint findings; returns an empty list when the file is missing or broken. */
 export async function loadLintItems(projectPath: string): Promise<LintItem[]> {
   const pp = normalizePath(projectPath)
   try {
@@ -70,6 +83,7 @@ export interface ChatPreferences {
   disabledSkills: string[]
 }
 
+/** A copy of the message without its images and without the full before and after text of file changes. */
 function stripPersistedMessageImages(msg: DisplayMessage): DisplayMessage {
   const withoutImages = (() => {
     if (!msg.images || msg.images.length === 0) return msg
@@ -89,6 +103,10 @@ function stripPersistedMessageImages(msg: DisplayMessage): DisplayMessage {
   }
 }
 
+/**
+ * Writes the conversation list and one message file per conversation, keeping the last 100 messages of
+ * each. Images are not saved.
+ */
 export async function saveChatHistory(
   projectPath: string,
   conversations: Conversation[],
@@ -124,6 +142,10 @@ export async function saveChatHistory(
   }
 }
 
+/**
+ * Reads the conversations and their messages. Falls back to rebuilding the list from the message files,
+ * then to the older single-file formats, and finally to an empty history.
+ */
 export async function loadChatHistory(projectPath: string): Promise<PersistedChatData> {
   const pp = normalizePath(projectPath)
   try {
@@ -187,6 +209,7 @@ export async function loadChatHistory(projectPath: string): Promise<PersistedCha
   }
 }
 
+/** All files in a folder tree, without the folders. */
 function flattenFiles(nodes: FileNode[]): FileNode[] {
   const out: FileNode[] = []
   for (const node of nodes) {
@@ -199,6 +222,10 @@ function flattenFiles(nodes: FileNode[]): FileNode[] {
   return out
 }
 
+/**
+ * Rebuilds a conversation entry from its messages: the title is the start of the first user message, and
+ * the times come from the oldest and newest message. Returns null when there are no messages.
+ */
 function conversationFromMessages(id: string, messages: DisplayMessage[]): Conversation | null {
   if (messages.length === 0) return null
   const timestamps = messages
@@ -215,6 +242,7 @@ function conversationFromMessages(id: string, messages: DisplayMessage[]): Conve
   }
 }
 
+/** Rebuilds the conversation list from the message files in `.llm-wiki/chats`, skipping broken files. */
 async function recoverChatHistoryFromOrphanChatFiles(projectPath: string): Promise<PersistedChatData> {
   try {
     const chatDir = `${projectPath}/.llm-wiki/chats`
@@ -254,6 +282,7 @@ async function recoverChatHistoryFromOrphanChatFiles(projectPath: string): Promi
   }
 }
 
+/** Writes the chat settings, such as web search and agent mode, to `.llm-wiki/chat-preferences.json`. */
 export async function saveChatPreferences(
   projectPath: string,
   preferences: ChatPreferences,
@@ -263,6 +292,7 @@ export async function saveChatPreferences(
   await writeFile(`${pp}/.llm-wiki/chat-preferences.json`, JSON.stringify(preferences, null, 2))
 }
 
+/** Reads the chat settings, replacing unknown values with defaults; all defaults when the file is missing. */
 export async function loadChatPreferences(projectPath: string): Promise<ChatPreferences> {
   const pp = normalizePath(projectPath)
   try {
@@ -288,6 +318,7 @@ export async function loadChatPreferences(projectPath: string): Promise<ChatPref
   }
 }
 
+/** Keeps the non-empty skill names from a saved list, trimmed and without repeats. */
 function normalizePersistedSkillList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return Array.from(
@@ -300,6 +331,7 @@ function normalizePersistedSkillList(value: unknown): string[] {
   )
 }
 
+/** A saved agent mode when it is a known one, otherwise "standard". */
 function normalizePersistedAgentMode(value: unknown): ChatAgentMode {
   switch (value) {
     case "fast":
@@ -312,6 +344,7 @@ function normalizePersistedAgentMode(value: unknown): ChatAgentMode {
   }
 }
 
+/** A saved retrieval mode when it is a known one, otherwise "standard". */
 function normalizePersistedRetrievalMode(value: unknown): ChatRetrievalMode {
   return value === "smart" || value === "faithful" ? value : "standard"
 }

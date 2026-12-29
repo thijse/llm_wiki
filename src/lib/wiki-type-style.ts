@@ -1,3 +1,7 @@
+/**
+ * The label, icon and colors used to show each wiki page type, such as entity,
+ * concept or source, in chips, lists and the graph.
+ */
 import type { LucideIcon } from "lucide-react"
 import {
   User,
@@ -92,6 +96,7 @@ export const FALLBACK_TYPE_STYLE: WikiTypeStyle = {
   dotClass: "bg-muted-foreground/60",
 }
 
+/** Looks up the style for a page type, ignoring case; unknown or missing types get the plain "Page" style. */
 export function getWikiTypeStyle(type: string | null | undefined): WikiTypeStyle {
   if (!type) return FALLBACK_TYPE_STYLE
   const key = type.trim().toLowerCase()

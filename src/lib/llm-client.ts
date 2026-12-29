@@ -1,3 +1,12 @@
+/**
+ * Sends a chat request to the configured language model and passes the answer
+ * back piece by piece through callbacks. It covers HTTP providers as well as
+ * the Claude Code and Codex command-line tools.
+ *
+ * It also handles the common failures: a time limit for stuck requests, error
+ * messages hidden inside the stream, and a retry when an endpoint rejects the
+ * temperature setting or a firewall blocks markup in the prompt.
+ */
 import type { LlmConfig } from "@/stores/wiki-store"
 import { isAzureOpenAiEndpoint } from "@/lib/azure-openai"
 import { getProviderConfig, type RequestOverrides } from "./llm-providers"
@@ -19,6 +28,7 @@ export interface StreamCompletion {
   truncated: boolean
 }
 
+/** Collects all pieces and hands them over in one go when the reply ends; used when streaming is turned off. */
 function bufferedStreamCallbacks(callbacks: StreamCallbacks): StreamCallbacks {
   let content = ""
   let reasoning = ""
@@ -34,6 +44,7 @@ function bufferedStreamCallbacks(callbacks: StreamCallbacks): StreamCallbacks {
   }
 }
 
+/** Reads the stop reason from one stream record in OpenAI, Anthropic or Gemini format; undefined when it has none. */
 function streamFinishReason(record: string): string | undefined {
   const payload = record.startsWith("data:") ? record.slice(5).trim() : record.trim()
   if (!payload.startsWith("{")) return undefined
@@ -54,6 +65,7 @@ function streamFinishReason(record: string): string | undefined {
   }
 }
 
+/** Reads the stop reason from a complete, non-streamed JSON response. */
 function responseFinishReason(payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object") return undefined
   const value = payload as {
@@ -67,6 +79,7 @@ function responseFinishReason(payload: unknown): string | undefined {
     ?? undefined
 }
 
+/** True when the model stopped because it reached its output token limit, so the answer is cut off. */
 function isTokenLimitFinishReason(reason: string | undefined): boolean {
   return Boolean(reason && /^(length|max_tokens|max_output_tokens)$/i.test(reason))
 }
@@ -84,6 +97,7 @@ async function streamViaClaudeCodeCli(
   return mod.streamClaudeCodeCli(config, messages, callbacks, signal, requestOverrides)
 }
 
+/** Loads the Codex command-line transport only when needed and streams the chat through it. */
 async function streamViaCodexCli(
   config: LlmConfig,
   messages: import("./llm-providers").ChatMessage[],
@@ -95,6 +109,7 @@ async function streamViaCodexCli(
   return mod.streamCodexCli(config, messages, callbacks, signal, requestOverrides)
 }
 
+/** Adds a new chunk to the leftover text and returns the complete lines plus the unfinished last line. */
 function parseLines(
   decoder: TextDecoder,
   chunk: Uint8Array,
@@ -113,6 +128,7 @@ interface EndpointErrorEnvelope {
   } | string
 }
 
+/** Turns a JSON `{ error: ... }` record from the endpoint into an Error; null when the record is not an error. */
 function parseEndpointErrorEnvelope(record: string): Error | null {
   const payload = record.startsWith("data:")
     ? record.slice(5).trim()
@@ -136,6 +152,7 @@ function parseEndpointErrorEnvelope(record: string): Error | null {
   }
 }
 
+/** Splits the text left at the end of a stream into records, also when the record separators arrived escaped as `\\n`. */
 function splitFinalStreamRecords(text: string): string[] {
   // Some local transports expose a fully buffered SSE body with escaped
   // record separators. Only split after a complete JSON SSE record; a model
@@ -174,16 +191,19 @@ function splitFinalStreamRecords(text: string): string[] {
   return records
 }
 
+/** True for the "request cancelled" error that the HTTP layer reports when a request is stopped. */
 function isRequestCancelledError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
   return /^request cancel(?:l)?ed$/i.test(message.trim())
 }
 
+/** True for the error raised when a model returned only reasoning text and no answer. */
 export function isReasoningOnlyResponseError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
   return /^Model produced [\d,]+ characters of reasoning \/ chain-of-thought, but no actual response content\./.test(message)
 }
 
+/** True when a custom or Anthropic endpoint answered 400 or 422 with an error that complains about the temperature setting. */
 function shouldRetryWithoutTemperature(
   config: LlmConfig,
   status: number,
@@ -206,6 +226,10 @@ function shouldRetryWithoutTemperature(
   )
 }
 
+/**
+ * Removes HTML-like tags and code fence markers from text messages, for one retry after a 403.
+ * A web firewall (WAF) in front of the endpoint may block requests that look like markup.
+ */
 function stripMarkupForWafRetry(
   messages: import("./llm-providers").ChatMessage[],
 ): { changed: boolean; messages: import("./llm-providers").ChatMessage[] } {
@@ -222,6 +246,10 @@ function stripMarkupForWafRetry(
   return { changed, messages: cleaned }
 }
 
+/**
+ * Sends the messages to the configured model and reports the answer through the callbacks.
+ * Request errors go to `onError` instead of being thrown; a request is stopped by the signal or the configured time limit.
+ */
 export async function streamChat(
   config: LlmConfig,
   messages: import("./llm-providers").ChatMessage[],

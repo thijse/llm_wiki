@@ -74,6 +74,7 @@ function findInlineArray(
   return { start: open.index, end: close + 1, body: fm.slice(bodyStart, close) }
 }
 
+/** Finds the ] that closes a list written on one line, skipping ] inside quoted items. Returns -1 if there is none. */
 function findInlineArrayClose(text: string, from: number): number {
   // As in YAML, a quote only opens a string at the start of an item, so `koo's-view` is plain text.
   let atItemStart = true
@@ -95,6 +96,7 @@ function findInlineArrayClose(text: string, from: number): number {
   return -1
 }
 
+/** Finds the quote that closes the one at `open` on the same line, following YAML escape rules. Returns -1 if there is none. */
 function findClosingQuote(text: string, open: number): number {
   const quote = text[open]
   for (let i = open + 1; i < text.length; i++) {
@@ -110,6 +112,7 @@ function findClosingQuote(text: string, open: number): number {
   return -1
 }
 
+/** Splits the inside of a one-line list at commas outside quotes, and removes the quotes around items. */
 function splitInlineArray(body: string): string[] {
   const out: string[] = []
   let current = ""
@@ -197,6 +200,7 @@ export function writeFrontmatterArray(
   return `${openDelim}${rewritten}${closeDelim}${content.slice(fmMatch[0].length)}`
 }
 
+/** Puts a value in double quotes, escaping backslashes and quotes inside it. */
 function quoteInlineArrayValue(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
 }

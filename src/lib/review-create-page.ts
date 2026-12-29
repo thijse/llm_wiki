@@ -1,3 +1,7 @@
+/**
+ * Prepares new wiki pages from a review item, for example when a review says pages are missing.
+ * It finds the page titles in the review text, picks a page type and folder, and finds a free file name.
+ */
 import type { ReviewItem } from "@/stores/review-store"
 import { makeQueryFileName, makeQuerySlug } from "@/lib/wiki-filename"
 
@@ -13,6 +17,7 @@ const ACTION_PREFIX_RE = /^(Create|Save|Add|Missing page|Missing pages|缺失页
 const ENTITY_RE = /\b(entity|entities)\b|实体/i
 const CONCEPT_RE = /\b(concept|concepts)\b|概念/i
 
+/** Strips words such as "Create", "missing" or "page" and stray quotes and brackets from a suggested title, in English and Chinese. */
 function cleanCandidateTitle(value: string): string {
   return value
     .replace(ACTION_PREFIX_RE, "")
@@ -23,6 +28,7 @@ function cleanCandidateTitle(value: string): string {
     .trim()
 }
 
+/** Splits a list such as "A, B and C" into separate cleaned titles. */
 function splitCandidateList(value: string): string[] {
   return value
     .replace(/\band\b/gi, ",")
@@ -32,6 +38,7 @@ function splitCandidateList(value: string): string[] {
     .filter((title) => title.length > 0)
 }
 
+/** Finds the names of missing pages in a review text, from lists after a colon or "missing ..." phrases. Falls back to the first sentence. */
 function extractMissingPageCandidates(text: string): string[] {
   const candidates: string[] = []
   const segments = text
@@ -55,6 +62,7 @@ function extractMissingPageCandidates(text: string): string[] {
   return Array.from(new Set(candidates))
 }
 
+/** Picks the page type from words in the action and review text, and otherwise from the review type. */
 function detectPageType(action: string, reviewType: ReviewItem["type"], text: string): ReviewPageType {
   const combined = `${action}\n${text}`
   if (ENTITY_RE.test(combined)) return "entity"
@@ -67,6 +75,7 @@ function detectPageType(action: string, reviewType: ReviewItem["type"], text: st
   return "query"
 }
 
+/** Returns the wiki folder for a page type. */
 function dirForPageType(pageType: ReviewPageType): string {
   switch (pageType) {
     case "entity":
@@ -83,6 +92,7 @@ function dirForPageType(pageType: ReviewPageType): string {
   }
 }
 
+/** Returns a draft (title, type and folder) for each page the review asks for. Only missing-page reviews can give several drafts. */
 export function createReviewPageDrafts(item: ReviewItem, action: string): ReviewPageDraft[] {
   const text = `${item.title}\n${item.description}`
   const pageType = detectPageType(action, item.type, text)
@@ -97,6 +107,7 @@ export function createReviewPageDrafts(item: ReviewItem, action: string): Review
   }))
 }
 
+/** Finds a file name not yet used: the plain title first, then the title with a date, then with a number added. */
 export async function availableReviewPageFileName(
   title: string,
   fileExists: (fileName: string) => Promise<boolean>,

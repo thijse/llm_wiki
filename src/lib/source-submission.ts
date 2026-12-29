@@ -74,11 +74,13 @@ interface StoredImporterState {
   items: Record<string, { relativePath: string; contentHash: string }>
 }
 
+/** Where an importer's saved state is kept, with unsafe characters in its id replaced. */
 function importerStatePath(projectPath: string, importerId: string): string {
   const safeId = importerId.replace(/[^a-zA-Z0-9._-]/g, "_")
   return `${normalizePath(projectPath)}/.llm-wiki/importers/${safeId}.json`
 }
 
+/** Reads an importer's checkpoint and the file and fingerprint of each source; empty when there is no usable file. */
 async function loadImporterState(projectPath: string, importerId: string): Promise<StoredImporterState> {
   try {
     const text = await readFile(importerStatePath(projectPath, importerId))
@@ -108,6 +110,7 @@ async function loadImporterState(projectPath: string, importerId: string): Promi
   }
 }
 
+/** Writes an importer's state in one step, creating its folder first. */
 async function saveImporterState(
   projectPath: string,
   importerId: string,
@@ -119,6 +122,7 @@ async function saveImporterState(
   await writeFileAtomic(file, `${JSON.stringify(state, null, 2)}\n`)
 }
 
+/** Lower-case letters and digits joined by dashes, at most 48 characters; "item" when nothing is left. */
 function slugifySegment(value: string): string {
   const s = value
     .toLowerCase()
@@ -128,6 +132,10 @@ function slugifySegment(value: string): string {
   return s || "item"
 }
 
+/**
+ * The file path for a new source: `raw/sources/<importer>/` with the date, a short title and a short hash
+ * of the id, so two sources with the same title get different files.
+ */
 async function defaultSourceRelPath(
   importerId: string,
   record: SourceSubmissionRecord,
@@ -139,6 +147,10 @@ async function defaultSourceRelPath(
   return `raw/sources/${safeImporter}/${datePart}${slug}-${hash}.md`
 }
 
+/**
+ * Checks a path an importer chose and places it under `raw/sources/` with a `.md` ending. Returns null for
+ * paths that could escape the folder or reach `.llm-wiki`.
+ */
 function validateCustomSourceRelPath(relPath: string): string | null {
   const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
   if (!norm || norm.split("/").some((p) => p === ".." || p === "" || p === ".llm-wiki")) {
@@ -148,6 +160,7 @@ function validateCustomSourceRelPath(relPath: string): string | null {
   return withPrefix.toLowerCase().endsWith(".md") ? withPrefix : `${withPrefix}.md`
 }
 
+/** The source file text: front matter and a heading are added, unless the content already starts with front matter. */
 function formatSourceMarkdown(importerId: string, record: SourceSubmissionRecord): string {
   const trimmed = record.content.trim()
   if (trimmed.startsWith("---\n") || trimmed.startsWith("---\r\n")) {
@@ -174,6 +187,10 @@ function formatSourceMarkdown(importerId: string, record: SourceSubmissionRecord
   return lines.join("\n")
 }
 
+/**
+ * Saves a batch of sources from an importer, skips the unchanged and excluded ones, and queues the new
+ * ones for ingest. It also removes sources deleted upstream, but holds back a large deletion until confirmed.
+ */
 export async function submitSourceBatch(options: {
   projectPath: string
   projectId?: string
@@ -405,6 +422,10 @@ export async function submitSourceBatch(options: {
   }
 }
 
+/**
+ * How far a source has got: saved, its place in the ingest queue, whether its summary page exists, and
+ * whether search can find it. Throws for an unsafe path.
+ */
 export async function getSourceSubmissionStatus(options: {
   projectPath: string
   pathOrId: string

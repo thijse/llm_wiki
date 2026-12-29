@@ -240,6 +240,7 @@ export async function runDuplicateDetection(
   }
 }
 
+/** Finds groups of wiki pages that may describe the same thing. Uses embeddings to pick candidates when they are set up, and otherwise asks the model about all pages in batches. */
 async function detectDuplicates(
   projectPath: string,
   llmConfig: LlmConfig,
@@ -301,6 +302,7 @@ export function boundedDetectorBatches<T>(ordered: T[]): T[][] {
   return batches
 }
 
+/** Asks the model about each batch of pages in turn, reports progress, and stops when the scan is cancelled. */
 async function detectBatchesWithProgress(
   batches: EntitySummary[][],
   llm: DedupLlmCall,
@@ -323,6 +325,7 @@ async function detectBatchesWithProgress(
   return groups
 }
 
+/** Sorts all pages by title and asks the model about them in overlapping batches of limited size. */
 async function detectDuplicateGroupsInBoundedBatches(
   summaries: EntitySummary[],
   llm: DedupLlmCall,
@@ -337,6 +340,7 @@ async function detectDuplicateGroupsInBoundedBatches(
   return uniqueDuplicateGroups(await detectBatchesWithProgress(batches, llm, options))
 }
 
+/** Uses embeddings to find pairs of similar pages, drops pairs the user marked as not duplicates, and asks the model only about the remaining clusters. */
 async function detectDuplicateGroupsWithEmbeddingPrefilter(
   summaries: EntitySummary[],
   embeddingConfig: EmbeddingConfig,
@@ -381,6 +385,7 @@ async function detectDuplicateGroupsWithEmbeddingPrefilter(
   return uniqueDuplicateGroups(await detectBatchesWithProgress(batches, llm, options))
 }
 
+/** Turns a page summary into the input the embedding step expects, with the page path as id. */
 function summaryToEmbeddingPage(summary: EntitySummary): DedupEmbeddingPage {
   return {
     id: summary.path,
@@ -390,6 +395,7 @@ function summaryToEmbeddingPage(summary: EntitySummary): DedupEmbeddingPage {
   }
 }
 
+/** Packs clusters of candidate pages into batches for the model, keeping each cluster whole where it fits and skipping clusters with fewer than two known pages. */
 function batchCandidateClusters(
   clusters: string[][],
   summaryByPath: Map<string, EntitySummary>,
@@ -423,6 +429,7 @@ function batchCandidateClusters(
   return batches
 }
 
+/** Removes groups that contain the same pages as an earlier group, ignoring order and letter case. */
 function uniqueDuplicateGroups(groups: DuplicateGroup[]): DuplicateGroup[] {
   const seen = new Set<string>()
   const out: DuplicateGroup[] = []
@@ -435,6 +442,7 @@ function uniqueDuplicateGroups(groups: DuplicateGroup[]): DuplicateGroup[] {
   return out
 }
 
+/** Drops candidate pairs that the user already marked as not duplicates. */
 function filterWhitelistedPairs(
   pairs: CandidatePair[],
   summaryByPath: Map<string, EntitySummary>,
@@ -450,15 +458,18 @@ function filterWhitelistedPairs(
   })
 }
 
+/** Builds a key for a group of page names that does not depend on order or letter case. */
 function normalizeSlugGroupKey(slugs: readonly string[]): string {
   return slugs.map((slug) => slug.toLowerCase()).sort().join("\t")
 }
 
+/** Tells whether an error means the scan was cancelled. */
 function isAbortError(err: unknown): boolean {
   return err instanceof DuplicatePrefilterCancelledError
     || (err instanceof Error && err.name === "AbortError")
 }
 
+/** Tells whether an error says that too few pages could be embedded. */
 function isEmbeddingCoverageError(err: unknown): boolean {
   return err instanceof Error
     && /could not embed enough pages|embedded only \d+\/\d+ pages/i.test(err.message)

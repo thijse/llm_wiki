@@ -1,3 +1,11 @@
+/**
+ * Shared pieces of the people name resolver, the librarian that links names in pages to the person pages
+ * in `wiki/people/`. This file holds its settings and its rule book (which name means which person, and
+ * which words are not people), both stored as commented JSON in `.llm-wiki/`.
+ *
+ * It also has name helpers: nicknames, "Lastname, Firstname" order, surname particles such as "van der",
+ * and building a person page's file name. Finally it adds links to a page and creates person pages.
+ */
 import { createDirectory, fileExists, readFile, writeFile, writeFileAtomic } from "@/commands/fs"
 import { withWriteAuthor, type WriteAuthor } from "@/commands/write-context"
 import {
@@ -63,6 +71,7 @@ export const DEFAULT_PEOPLE_RESOLVER_CONFIG: PeopleResolverConfig = {
   extraStopWords: [],
 }
 
+/** Fills in missing settings and keeps numbers in their allowed ranges; unknown values fall back to the defaults. */
 export function normalizePeopleResolverConfig(raw: unknown): PeopleResolverConfig {
   if (!isRecord(raw)) return { ...DEFAULT_PEOPLE_RESOLVER_CONFIG, extraStopWords: [] }
   const modeRaw = raw.autoCreateMode
@@ -208,12 +217,14 @@ const NICKNAME_MAP = (() => {
   return map
 })()
 
+/** Other forms of a first name from the built-in nickname list, such as "Bob" for "Robert". */
 export function expandNicknames(firstName: string): string[] {
   const key = firstName.trim().toLowerCase()
   const peers = NICKNAME_MAP.get(key)
   return peers ? Array.from(peers) : []
 }
 
+/** True when two first names are the same, ignoring case, or nicknames of each other. */
 export function areNicknamesEquivalent(a: string, b: string): boolean {
   const la = a.trim().toLowerCase()
   const lb = b.trim().toLowerCase()
@@ -222,12 +233,14 @@ export function areNicknamesEquivalent(a: string, b: string): boolean {
   return NICKNAME_MAP.get(la)?.has(lb) === true
 }
 
+/** Capitalizes one word of a name, but keeps surname particles such as "van" or "de" in lower case. */
 export function capitalizeNameToken(word: string): string {
   if (!word) return ""
   if (SURNAME_PARTICLES.has(word.toLowerCase())) return word.toLowerCase()
   return word[0].toUpperCase() + word.slice(1)
 }
 
+/** Cleans up a name: removes text in brackets and titles such as "Dr.", and turns "Lastname, Firstname" around. */
 export function normalizePersonDisplayName(raw: string): string {
   let cleaned = raw
     .trim()
@@ -249,6 +262,7 @@ export function normalizePersonDisplayName(raw: string): string {
   return cleaned
 }
 
+/** The file name for a person page: lower-case letters and digits with dashes, accents removed, at most 60 characters. */
 export function personSlugFromTitle(title: string): string {
   const normalized = normalizePersonDisplayName(title)
     .normalize("NFKD")
@@ -268,6 +282,10 @@ export interface ParsedPersonName {
   alternateFullForms: string[]
 }
 
+/**
+ * Splits a full name into first name, middle parts and last name, keeping particles such as "van der"
+ * with the last name, and lists other ways the name may be written, such as "J. Berg".
+ */
 export function parsePersonNameParts(fullTitle: string): ParsedPersonName {
   const clean = normalizePersonDisplayName(fullTitle)
   const rawTokens = clean.split(/\s+/).filter(Boolean)
@@ -344,19 +362,23 @@ export function parsePersonNameParts(fullTitle: string): ParsedPersonName {
   }
 }
 
+/** A rule's id from its kind, its name in lower case and its page, so the same rule always gets the same id. */
 export function ruleIdFor(rule: Pick<PersonMappingRule, "kind" | "mention" | "scopePage">): string {
   const scope = rule.scopePage ? rule.scopePage.toLowerCase() : "*"
   return `${rule.kind}::${rule.mention.trim().toLowerCase()}::${scope}`
 }
 
+/** Where the project's people rule book is stored. */
 function rulesFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/people-rules.json`
 }
 
+/** Where the project's people resolver settings are stored. */
 function configFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/people-resolver-config.json`
 }
 
+/** Loads the resolver settings; returns the defaults when the file is missing or broken. */
 export async function loadPeopleResolverConfig(projectPath: string): Promise<PeopleResolverConfig> {
   try {
     const text = await readFile(configFilePath(projectPath))
@@ -366,6 +388,7 @@ export async function loadPeopleResolverConfig(projectPath: string): Promise<Peo
   }
 }
 
+/** Saves the given settings on top of the current ones, keeping the file's comments, and returns the result. */
 export async function savePeopleResolverConfig(
   projectPath: string,
   config: Partial<PeopleResolverConfig>,
@@ -386,6 +409,10 @@ export async function savePeopleResolverConfig(
   return merged
 }
 
+/**
+ * Reads rules from the rule book. In strict mode, used for text the user edited, a bad rule throws a clear
+ * error; otherwise bad rules are skipped.
+ */
 export function parsePeopleRulesPayload(raw: unknown, strict = false): PersonMappingRule[] {
   if (strict && !(Array.isArray(raw) || (isRecord(raw) && Array.isArray(raw.rules)))) {
     throw new Error('People rules file must be a JSON object with a "rules" array.')
@@ -462,6 +489,7 @@ export function parsePeopleRulesPayload(raw: unknown, strict = false): PersonMap
   return out
 }
 
+/** Loads the rule book; returns no rules when the file is missing or broken. */
 export async function loadPeopleRules(projectPath: string): Promise<PersonMappingRule[]> {
   try {
     const raw = parseCommentedJson<unknown>(await readFile(rulesFilePath(projectPath)))
@@ -471,6 +499,10 @@ export async function loadPeopleRules(projectPath: string): Promise<PersonMappin
   }
 }
 
+/**
+ * Saves the rules sorted by name, one per id. A rule the user made is never replaced by an automatic
+ * rule with the same id.
+ */
 export async function savePeopleRules(
   projectPath: string,
   rules: readonly PersonMappingRule[],
@@ -501,6 +533,7 @@ export async function savePeopleRules(
   return sorted
 }
 
+/** The rule book as text for the editor, with its explaining header; an empty rule book when there is no file. */
 export async function readPeopleRulesFileText(projectPath: string): Promise<string> {
   const path = rulesFilePath(projectPath)
   const existing = await readFile(path).catch(() => null)
@@ -517,6 +550,7 @@ export async function readPeopleRulesFileText(projectPath: string): Promise<stri
   })
 }
 
+/** Saves rule book text the user edited by hand. Throws when a rule is not valid. */
 export async function savePeopleRulesFileText(
   projectPath: string,
   rawText: string,
@@ -532,6 +566,7 @@ export async function savePeopleRulesFileText(
   return { rules, text: formattedText }
 }
 
+/** The settings file as text for the editor, with its explaining header; the defaults when there is no file. */
 export async function readPeopleResolverConfigFileText(projectPath: string): Promise<string> {
   const path = configFilePath(projectPath)
   const existing = await readFile(path).catch(() => null)
@@ -547,6 +582,7 @@ export async function readPeopleResolverConfigFileText(projectPath: string): Pro
   })
 }
 
+/** Saves settings text the user edited by hand. Throws when it is not a JSON object. */
 export async function savePeopleResolverConfigFileText(
   projectPath: string,
   rawText: string,
@@ -565,6 +601,10 @@ export async function savePeopleResolverConfigFileText(
   return { config, text: formattedText }
 }
 
+/**
+ * Writes the "Also known as" line between the resolver's own markers on a person page, replacing the old
+ * one or adding it at the end. Does nothing when there are no other names.
+ */
 export function upsertOwnedAliasesBlock(content: string, aliases: readonly string[]): string {
   const unique = Array.from(new Set(aliases.map((a) => a.trim()).filter(Boolean))).sort()
   if (unique.length === 0) return content
@@ -577,10 +617,12 @@ export function upsertOwnedAliasesBlock(content: string, aliases: readonly strin
   return `${content.trimEnd()}\n\n${block}\n`
 }
 
+/** Escapes characters that have a special meaning in a regular expression, so the text is matched as it is. */
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/** Applies `replacer` to the parts of a line that are not links, inline code, web addresses or comments. */
 export function replaceOutsideProtectedSpans(
   line: string,
   replacer: (segment: string) => string,
@@ -652,6 +694,10 @@ export function applyMentionLinkToPageContent(
   }
 }
 
+/**
+ * Creates a person page in `wiki/people/` when it does not exist. When it does exist, only adds any new
+ * other names to its "Also known as" line.
+ */
 export async function ensurePersonBasePage(
   projectPath: string,
   options: {

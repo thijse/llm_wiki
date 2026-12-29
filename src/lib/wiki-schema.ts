@@ -1,3 +1,7 @@
+/**
+ * Reads the "Page types" table from the project's schema.md, which says which folder each page type belongs in.
+ * It checks that a page sits in the folder for its type and can move a page to the right folder.
+ */
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { readProjectInstructionFile } from "@/lib/project-instructions"
 
@@ -14,6 +18,7 @@ export interface WikiSchemaRouteCorrection {
   message: string | null
 }
 
+/** Reads the type-to-folder table from the project's schema.md. Returns null when the file is empty or has no usable rows. */
 export async function loadProjectWikiSchemaRouting(
   projectPath: string,
 ): Promise<WikiSchemaRouting | null> {
@@ -24,6 +29,7 @@ export async function loadProjectWikiSchemaRouting(
   return Object.keys(routing.typeDirs).length > 0 ? routing : null
 }
 
+/** Reads the type and folder from each table row under the "Page types" heading, skipping rows with an odd type name or a folder outside wiki/. */
 export function parseWikiSchemaRouting(markdown: string): WikiSchemaRouting {
   const typeDirs: Record<string, string> = {}
   for (const line of pageTypesSectionLines(markdown)) {
@@ -44,6 +50,7 @@ export function parseWikiSchemaRouting(markdown: string): WikiSchemaRouting {
   return { typeDirs }
 }
 
+/** Returns the lines under the "Page types" heading, up to the next heading of the same or a higher level. */
 function pageTypesSectionLines(markdown: string): string[] {
   const lines = markdown.split("\n")
   const start = lines.findIndex((line) => {
@@ -63,6 +70,7 @@ function pageTypesSectionLines(markdown: string): string[] {
   return out
 }
 
+/** Tells whether the schema lists this page type. */
 export function schemaDefinesType(
   routing: WikiSchemaRouting | null,
   typeName: string,
@@ -71,6 +79,7 @@ export function schemaDefinesType(
   return Object.prototype.hasOwnProperty.call(routing.typeDirs, typeName)
 }
 
+/** Checks that a page's type fits its folder in both directions. Returns a message for the first problem, or null if the page fits or has no type. */
 export function validateWikiPageRouting(
   relativePath: string,
   content: string,
@@ -103,6 +112,7 @@ export function validateWikiPageRouting(
   return null
 }
 
+/** Returns the path in the folder the schema gives for the page's type, with a message, or the same path and no message when no move is needed. */
 export function correctWikiPageRouting(
   relativePath: string,
   content: string,
@@ -128,6 +138,7 @@ export function correctWikiPageRouting(
   }
 }
 
+/** Returns the page types whose folder is the page's folder. */
 function allowedTypesForSchemaPath(
   relativePath: string,
   routing: WikiSchemaRouting,
@@ -140,20 +151,24 @@ function allowedTypesForSchemaPath(
   return out
 }
 
+/** Uses forward slashes and removes leading slashes. */
 function normalizeRelativePath(relativePath: string): string {
   return relativePath.replace(/\\/g, "/").replace(/^\/+/, "")
 }
 
+/** Returns the folder part of a path, or "." if there is none. */
 function dirname(relativePath: string): string {
   const normalized = normalizeRelativePath(relativePath)
   const index = normalized.lastIndexOf("/")
   return index >= 0 ? normalized.slice(0, index) : "."
 }
 
+/** Removes slashes at the end. */
 function stripTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "")
 }
 
+/** Tells whether a folder from the schema is wiki/ or inside it, without empty, . or .. parts or characters Windows forbids. */
 function isSafeWikiDirectory(value: string): boolean {
   const withoutTrailingSlash = stripTrailingSlash(value)
   const normalized = normalizeRelativePath(withoutTrailingSlash)

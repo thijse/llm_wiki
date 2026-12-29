@@ -33,6 +33,7 @@ export const DEDUP_WHITELIST_FILE_HEADER: readonly string[] = [
   "Leave as [] (default) when no page pairs are excluded.",
 ]
 
+/** Reads the groups the user marked as not duplicates. Returns an empty list when the file is missing or cannot be read. */
 export async function loadNotDuplicates(projectPath: string): Promise<string[][]> {
   const pp = normalizePath(projectPath)
   const filePath = `${pp}/${FILE_NAME}`
@@ -54,6 +55,7 @@ export async function loadNotDuplicates(projectPath: string): Promise<string[][]
   }
 }
 
+/** Writes the not-duplicates list, keeping the comments that are already in the file. */
 export async function saveNotDuplicates(
   projectPath: string,
   list: string[][],
@@ -71,6 +73,7 @@ export async function saveNotDuplicates(
   )
 }
 
+/** Returns the file text for editing, with the explaining header added. A missing file gives an empty list with the header. */
 export async function readNotDuplicatesFileText(projectPath: string): Promise<string> {
   const filePath = `${normalizePath(projectPath)}/${FILE_NAME}`
   const existing = await readFile(filePath).catch(() => null)
@@ -86,6 +89,7 @@ export async function readNotDuplicatesFileText(projectPath: string): Promise<st
   })
 }
 
+/** Checks text the user edited, saves it if it is a list of lists of page names, and throws a readable error otherwise. */
 export async function saveNotDuplicatesFileText(
   projectPath: string,
   rawText: string,
@@ -143,6 +147,7 @@ export async function addNotDuplicate(
   await saveNotDuplicates(projectPath, list)
 }
 
+/** Builds a key for a group of page names that does not depend on order or letter case. */
 function canonicalKey(slugs: string[]): string {
   return [...slugs].map((s) => s.toLowerCase()).sort().join(",")
 }

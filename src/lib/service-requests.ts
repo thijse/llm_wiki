@@ -9,10 +9,12 @@ import type { SourceSubmissionRecord } from "@/lib/source-submission"
 import { isRecord } from "@/rpc/params"
 import { RpcError, RpcErrorCode } from "@/rpc/peer"
 
+/** Creates an "invalid request" error with the given message for the caller. */
 function invalid(message: string): RpcError {
   return new RpcError(RpcErrorCode.InvalidRequest, message)
 }
 
+/** Keeps only the text items of a list; returns undefined when the value is not a list. */
 function stringList(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : undefined
 }
@@ -38,6 +40,7 @@ export function assertSafeProjectRelPath(relPath: string): string {
   return norm
 }
 
+/** Returns the change mode when it is "apply", "propose" or "discussion", otherwise undefined. */
 function parseMode(value: unknown): ChangeMode | undefined {
   return value === "apply" || value === "propose" || value === "discussion" ? value : undefined
 }
@@ -77,6 +80,7 @@ export function parseDefaultChangeMode(value: unknown, proposeOnly = false): Cha
   return value === "propose" || value === "discussion" ? value : "apply"
 }
 
+/** Returns the data class when it is "public", "internal" or "restricted", otherwise undefined. */
 function parseDataClass(value: unknown): DataClass | undefined {
   return value === "public" || value === "internal" || value === "restricted" ? value : undefined
 }

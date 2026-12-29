@@ -1,3 +1,7 @@
+/**
+ * The run ledger keeps the record of every run (one go of an activity such as ingest or lint) for each
+ * project. It saves the records to disk a short time after they change and tells listeners about changes.
+ */
 import { applyRunOp, markInterrupted, parseRuns, sameProject, trimRuns, type RunOp, type RunRecord } from "@/lib/runs"
 
 export interface RunLedgerIo {
@@ -12,6 +16,7 @@ export interface RunLedgerIo {
 const NOTIFY_MS = 300
 const SAVE_MS = 2000
 
+/** A project path in one form (forward slashes, no trailing slash, lower case) for use as a map key. */
 function projectKey(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 }

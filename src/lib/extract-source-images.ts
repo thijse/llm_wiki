@@ -53,15 +53,18 @@ const MARKDOWN_IMAGE_EXTS = new Set([
   "svg",
 ])
 
+/** The folder part of a path, or an empty string when the path has no folder. */
 function dirname(path: string): string {
   const idx = normalizePath(path).lastIndexOf("/")
   return idx >= 0 ? normalizePath(path).slice(0, idx) : ""
 }
 
+/** True for image links that are web addresses or embedded data, not files next to the source. */
 function isRemoteOrDataImageRef(raw: string): boolean {
   return /^(https?:|data:|blob:|file:|tauri:)/i.test(raw)
 }
 
+/** Removes angle brackets around an image link and decodes `%20` style characters when possible. */
 function cleanMarkdownImageRef(raw: string): string {
   const stripped = raw.trim().replace(/^<(.+)>$/, "$1")
   try {
@@ -71,6 +74,7 @@ function cleanMarkdownImageRef(raw: string): string {
   }
 }
 
+/** The image type (such as `image/png`) for a file, guessed from its extension. */
 function imageMimeType(path: string): string {
   const ext = getFileName(path).split(".").pop()?.toLowerCase() ?? ""
   switch (ext) {
@@ -95,11 +99,13 @@ function imageMimeType(path: string): string {
   }
 }
 
+/** A copy's file name: a three-digit number in front of the original name, with characters Windows forbids replaced. */
 function uniqueDestName(index: number, sourcePath: string): string {
   const name = getFileName(sourcePath).replace(/[<>:"|?*\x00-\x1f]/g, "_")
   return `${String(index).padStart(3, "0")}-${name}`
 }
 
+/** Reads a file and returns its SHA-256 fingerprint as hex text, used to recognise the same image again. */
 async function sha256OfFile(path: string): Promise<string> {
   const bytes = await readFileAsBase64(path)
   const raw = Uint8Array.from(atob(bytes.base64), (c) => c.charCodeAt(0))
@@ -109,6 +115,10 @@ async function sha256OfFile(path: string): Promise<string> {
     .join("")
 }
 
+/**
+ * Finds the local image files that a Markdown text embeds, in both `![alt](file)` and `![[file]]` form.
+ * Web images and repeats are left out.
+ */
 export function findLocalMarkdownImageRefs(markdown: string): string[] {
   const refs: string[] = []
   const seen = new Set<string>()
@@ -215,6 +225,10 @@ export async function extractAndSaveSourceImages(
   }
 }
 
+/**
+ * Copies the local images that a Markdown source embeds into `wiki/media/<slug>/`. Missing files and
+ * failed copies are skipped, so the ingest goes on without them.
+ */
 export async function extractAndSaveMarkdownImages(
   projectPath: string,
   sourcePath: string,

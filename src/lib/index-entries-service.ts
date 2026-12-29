@@ -18,6 +18,7 @@ const AUTHOR = "maintenance:index-entries"
 // Read-modify-write of the store must not interleave: two plugins finishing at once would lose entries.
 const queues = new Map<string, Promise<unknown>>()
 
+/** Runs the job after all earlier jobs for the same project have finished, so store updates happen one at a time. */
 function serialized<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
   const key = projectPath.toLowerCase()
   const next = (queues.get(key) ?? Promise.resolve()).then(fn, fn)
@@ -31,10 +32,12 @@ function serialized<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Path of the project's `.llm-wiki/index-entries.json` file. */
 function storePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/index-entries.json`
 }
 
+/** Reads the stored entries per plugin; returns an empty store when the file is missing or damaged. */
 export async function readIndexEntryStore(projectPath: string): Promise<IndexEntryStore> {
   const raw = await readFile(storePath(projectPath)).catch(() => {
     /* no store file yet: no plugin has registered entries */
@@ -93,6 +96,7 @@ export function refreshIndexEntries(
   })
 }
 
+/** Writes the entries whose pages exist into `index.md` and `overview.md`, and returns how many of the two pages changed. */
 async function writeEntries(pp: string, current: IndexEntryStore, run?: string): Promise<number> {
   const paths = [...new Set(Object.values(current).flat().map((e) => e.path))]
   const existing = new Set<string>()

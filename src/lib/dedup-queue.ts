@@ -58,6 +58,7 @@ export function subscribeDedupQueue(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
+/** Calls every subscribed listener after a queue change. */
 function notify(): void {
   for (const listener of listeners) listener()
 }
@@ -68,6 +69,7 @@ function queueFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/dedup-queue.json`
 }
 
+/** Notifies listeners and writes all unfinished tasks to the project's queue file; a failed write is ignored. */
 async function saveQueue(projectPath: string): Promise<void> {
   notify()
   try {
@@ -78,6 +80,7 @@ async function saveQueue(projectPath: string): Promise<void> {
   }
 }
 
+/** Reads the saved tasks and fills in a missing project id; returns an empty list when the file is missing or unreadable. */
 async function loadQueue(
   projectPath: string,
   projectId: string,
@@ -210,6 +213,7 @@ export async function cancelTask(taskId: string): Promise<void> {
   processNext(currentProjectId)
 }
 
+/** Returns the current in-memory list of merge tasks for the active project. */
 export function getQueue(): readonly DedupTask[] {
   return queue
 }
@@ -222,6 +226,7 @@ export interface DedupQueueSummary {
   restoredBacklogWaiting: boolean
 }
 
+/** Counts tasks by status and tells whether restored tasks are waiting for the user to resume them. */
 export function getQueueSummary(): DedupQueueSummary {
   return {
     pending: queue.filter((t) => t.status === "pending").length,
@@ -342,6 +347,10 @@ export async function restoreQueue(
 
 const MAX_RETRIES = 3
 
+/**
+ * Runs the next pending merge that is not held back after a restore, one at a time.
+ * A failed merge is retried up to three times; it stops early if the user switches project.
+ */
 async function processNext(projectId: string): Promise<void> {
   if (processing) return
   if (currentProjectId !== projectId) return

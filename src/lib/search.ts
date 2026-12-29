@@ -1,3 +1,7 @@
+/**
+ * Wiki search from the app window. The search itself runs in the Rust core; this file turns the user's
+ * choices on the search screen into options for it and makes the result paths absolute.
+ */
 import { invoke } from "@tauri-apps/api/core"
 import { normalizePath } from "@/lib/path-utils"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -51,6 +55,7 @@ export interface BackendSearchOptions {
   dateTo?: string
 }
 
+/** Splits comma-separated text into trimmed, non-empty parts. */
 function splitList(value: string): string[] {
   return value
     .split(",")
@@ -99,6 +104,10 @@ const STOP_WORDS = new Set([
   "this", "that", "these", "those",
 ])
 
+/**
+ * Splits a query into lower-case search words, dropping very short and common words. Chinese words are
+ * also split into pairs of characters and single characters, since Chinese has no spaces.
+ */
 export function tokenizeQuery(query: string): string[] {
   const rawTokens = query
     .toLowerCase()
@@ -123,6 +132,7 @@ export function tokenizeQuery(query: string): string[] {
   return [...new Set(tokens)]
 }
 
+/** Asks the Rust core for the 20 best matching pages; returns nothing for an empty query. */
 export async function searchWiki(
   projectPath: string,
   query: string,

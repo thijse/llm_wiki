@@ -17,10 +17,12 @@ export const EXCLUDE_FILE_HEADER = [
   "#   Weekly Newsletter",
 ].join("\n")
 
+/** Path of the project's `.llm-wiki/exclude.txt` file. */
 export function excludeFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/exclude.txt`
 }
 
+/** Returns the trimmed pattern lines, skipping empty lines and `#` comments. */
 export function parseExcludePatterns(rawText: string): string[] {
   return rawText
     .split(/\r?\n/)
@@ -28,6 +30,7 @@ export function parseExcludePatterns(rawText: string): string[] {
     .filter((line) => line !== "" && !line.startsWith("#"))
 }
 
+/** Reads the project's exclusion patterns; returns an empty list when the file is missing or unreadable. */
 export async function loadSourceExclusions(projectPath: string): Promise<string[]> {
   const path = excludeFilePath(projectPath)
   if (!(await fileExists(path).catch(() => false))) return []
@@ -38,6 +41,7 @@ export async function loadSourceExclusions(projectPath: string): Promise<string[
   }
 }
 
+/** Returns the file text for editing, or just the explanation header when the file is missing or empty. */
 export async function readSourceExclusionsText(projectPath: string): Promise<string> {
   const path = excludeFilePath(projectPath)
   if (await fileExists(path).catch(() => false)) {
@@ -47,6 +51,7 @@ export async function readSourceExclusionsText(projectPath: string): Promise<str
   return `${EXCLUDE_FILE_HEADER}\n`
 }
 
+/** Saves the edited rules, adding the explanation header when the text does not start with a comment, and returns the patterns. */
 export async function saveSourceExclusionsText(
   projectPath: string,
   rawText: string,
@@ -64,6 +69,7 @@ export async function saveSourceExclusionsText(
   }
 }
 
+/** True when any text contains the pattern, ignoring case; a `/regex/` pattern is used as a regular expression unless it is invalid. */
 export function matchesExclusionPattern(
   pattern: string,
   candidateTexts: readonly (string | undefined)[],
@@ -82,6 +88,7 @@ export function matchesExclusionPattern(
   return candidateTexts.some((t) => Boolean(t && t.toLowerCase().includes(needle)))
 }
 
+/** True when any pattern matches the source's id, title, relative path or content header. */
 export function isSourceExcluded(
   patterns: readonly string[],
   fields: {

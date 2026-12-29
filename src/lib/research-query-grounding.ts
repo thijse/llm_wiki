@@ -1,3 +1,8 @@
+/**
+ * Makes web research queries specific enough to find the right thing. A bare
+ * project term such as a module or character name would find unrelated public
+ * pages, so such a query is replaced with the term plus words from its context.
+ */
 export const PROJECT_LOCAL_TERM_QUERY_RULES = [
   "Treat ambiguous names, acronyms, character names, module names, and ordinary-looking labels as project-local vocabulary unless the supplied context clearly identifies a public meaning.",
   "Never emit a bare ambiguous term as a web query. Preserve its exact spelling and add domain, project, entity, or mechanism keywords supported by the supplied context.",
@@ -9,6 +14,7 @@ const TERM_MAX_LENGTH = 120
 const CONTEXT_MAX_LENGTH = 180
 const QUERY_MAX_LENGTH = 280
 
+/** Shortens text to at most `maxLength` characters, at a word break when that keeps at least 60 percent of the length. */
 function truncateAtWord(value: string, maxLength: number): string {
   const characters = Array.from(value)
   if (characters.length <= maxLength) return value
@@ -19,6 +25,7 @@ function truncateAtWord(value: string, maxLength: number): string {
     : truncated.trim()
 }
 
+/** Removes surrounding quotes and wikilink brackets, collapses spaces and limits the term to 120 characters. */
 function compactTerm(value: string): string {
   return truncateAtWord(value
     .replace(/^["']|["']$/g, "")
@@ -27,6 +34,7 @@ function compactTerm(value: string): string {
     .trim(), TERM_MAX_LENGTH)
 }
 
+/** Strips frontmatter, Markdown marks, headings and URLs from the context and limits it to 180 characters. */
 function compactContext(value: string): string {
   return truncateAtWord(value
     .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")
@@ -37,6 +45,7 @@ function compactContext(value: string): string {
     .trim(), CONTEXT_MAX_LENGTH)
 }
 
+/** Builds a query from the term followed by the cleaned context, at most 280 characters; uses either part alone when the other is empty. */
 export function groundedFallbackResearchQuery(term: string, context: string): string {
   const termPart = compactTerm(term)
   const contextPart = compactContext(context)
@@ -45,6 +54,7 @@ export function groundedFallbackResearchQuery(term: string, context: string): st
   return truncateAtWord(`${termPart} ${contextPart}`, QUERY_MAX_LENGTH)
 }
 
+/** Replaces each empty query, or one that is only the term or an alias, with the grounded fallback query, then removes duplicates. */
 export function groundBareResearchQueries(
   queries: string[],
   term: string,

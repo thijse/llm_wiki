@@ -1,3 +1,7 @@
+/**
+ * Makes ingest tasks write their results to the wiki one at a time, in the order the tasks started,
+ * even though several tasks prepare their pages at the same time.
+ */
 import type { IngestCommitRunner } from "@/lib/ingest"
 
 interface CommitReservation {

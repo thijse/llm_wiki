@@ -1,3 +1,7 @@
+/**
+ * Decides whether the language model settings are complete enough to send requests.
+ * Local providers and the command-line providers need no API key; hosted providers do.
+ */
 import type { LlmConfig } from "@/stores/wiki-store"
 
 export type LlmProvider = LlmConfig["provider"]

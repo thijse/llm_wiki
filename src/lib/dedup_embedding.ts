@@ -43,6 +43,7 @@ export class DuplicatePrefilterCancelledError extends Error {
   override name = "AbortError"
 }
 
+/** Stops the prefilter with a cancel error once the user has stopped the duplicate scan. */
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) throw new DuplicatePrefilterCancelledError("Duplicate scan cancelled")
 }

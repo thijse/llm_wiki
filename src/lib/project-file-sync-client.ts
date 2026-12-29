@@ -23,6 +23,7 @@ export async function startProjectFileSync(project: WikiProject): Promise<void> 
   await workerCallWithSettings("fileSync.start", { project: projectRef(project) }, RESCAN_TIMEOUT_MS)
 }
 
+/** Stops watching the open project's files and clears the list of changes shown in the window. */
 export async function stopProjectFileSync(): Promise<void> {
   // The worker sends the same, but it may be down; the window must not show the old project's list.
   useFileSyncStore.getState().clear()
@@ -34,6 +35,7 @@ export async function startAllProjectFileSync(activeProject: WikiProject): Promi
   await workerCallWithSettings("fileSync.startAll", { project: projectRef(activeProject) })
 }
 
+/** Stops watching the other recent projects. */
 export async function stopAllProjectFileSync(): Promise<void> {
   await workerCall("fileSync.stopAll")
 }

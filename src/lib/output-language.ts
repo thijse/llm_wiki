@@ -1,3 +1,8 @@
+/**
+ * Decides which language the model should write in, from the user's setting or
+ * by detecting the language of the given text, and builds the prompt text that
+ * tells the model to use that language.
+ */
 import { settings } from "@/ports"
 import { detectLanguage } from "./detect-language"
 import { getLanguagePromptName } from "./language-metadata"

@@ -70,6 +70,10 @@ export function detectLanguage(text: string): string {
   return "English"
 }
 
+/**
+ * Tells Persian from Arabic text by counting letters and common words typical of each.
+ * Answers Arabic unless the Persian signs are clearly stronger.
+ */
 function detectArabicScriptLanguage(text: string): "Arabic" | "Persian" {
   let persianScore = 0
   let arabicScore = 0
@@ -139,6 +143,7 @@ function detectArabicScriptLanguage(text: string): "Arabic" | "Persian" {
   return persianScore >= 3 && persianScore > arabicScore ? "Persian" : "Arabic"
 }
 
+/** The writing system of one character, from its Unicode number, or null when it is not one this file knows. */
 function getScript(cp: number): string | null {
   // CJK Unified Ideographs (Chinese/Japanese Kanji)
   if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||

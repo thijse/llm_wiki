@@ -11,6 +11,7 @@ export function generateApiToken(): string {
   return base64UrlEncode(bytes)
 }
 
+/** Encodes bytes as base64url: base64 with `-` and `_` in place of `+` and `/`, and without `=` padding. */
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = ""
   for (let i = 0; i < bytes.length; i++) {

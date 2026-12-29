@@ -1,3 +1,12 @@
+/**
+ * Handles source files over their whole life: importing files and folders into
+ * `raw/sources/`, queueing them for ingest, following a moved file, and
+ * deleting a source.
+ *
+ * When a source is deleted, wiki pages that came only from that source are
+ * deleted too, pages shared with other sources keep their other sources, and
+ * links to the deleted pages are removed from the rest of the wiki.
+ */
 import {
   copyFile,
   createDirectory,
@@ -82,6 +91,7 @@ export const INGESTABLE_SOURCE_EXTENSIONS = new Set([
   "jpeg",
 ])
 
+/** Returns all files in the tree, at any depth, without the folders. */
 function flattenFiles(nodes: FileNode[]): FileNode[] {
   const files: FileNode[] = []
   for (const node of nodes) {
@@ -94,22 +104,26 @@ function flattenFiles(nodes: FileNode[]): FileNode[] {
   return files
 }
 
+/** Returns the folder part of a path, or an empty string when there is none. */
 function parentPath(path: string): string {
   const normalized = normalizePath(path)
   const index = normalized.lastIndexOf("/")
   return index > 0 ? normalized.slice(0, index) : ""
 }
 
+/** Normalizes the path and removes slashes at the end. */
 function stripTrailingSlash(path: string): string {
   return normalizePath(path).replace(/\/+$/, "")
 }
 
+/** True when the path is the parent folder itself or lies inside it, ignoring case. */
 function isSameOrInside(path: string, parent: string): boolean {
   const p = stripTrailingSlash(path).toLowerCase()
   const base = stripTrailingSlash(parent).toLowerCase()
   return p === base || p.startsWith(`${base}/`)
 }
 
+/** True when the chosen folder is the project, lies inside it, or contains it; importing it would copy the project into itself. */
 function isProjectScopedImport(projectPath: string, selectedFolder: string): boolean {
   const pp = stripTrailingSlash(projectPath)
   const sourceRoot = stripTrailingSlash(selectedFolder)
@@ -241,6 +255,7 @@ export async function migrateSourcePath(
   }
 }
 
+/** True for a file with a supported extension that is not hidden (name starting with a dot) and not in a `.cache` folder. */
 export function isIngestableSourcePath(path: string): boolean {
   const normalized = normalizePath(path)
   if (normalized.split("/").includes(".cache")) return false
@@ -250,6 +265,7 @@ export function isIngestableSourcePath(path: string): boolean {
   return ext ? INGESTABLE_SOURCE_EXTENSIONS.has(ext) : false
 }
 
+/** Returns the source's folders below the sources root joined with " > ", for example "projects > alpha"; empty for a top-level file. */
 export function folderContextForSourcePath(sourcePath: string, sourcesRoot = "raw/sources"): string {
   const path = normalizePath(sourcePath)
   const root = normalizePath(sourcesRoot)
@@ -264,6 +280,10 @@ export function folderContextForSourcePath(sourcePath: string, sourcesRoot = "ra
   return parts.join(" > ")
 }
 
+/**
+ * Prepares the supported, non-sensitive files and adds them to the ingest queue with their folder context.
+ * Does nothing and returns an empty list when no usable model is set, so no parsing work is wasted.
+ */
 export async function enqueueSourceIngest(
   project: WikiProject,
   sourcePaths: string[],
@@ -314,10 +334,12 @@ export interface SourceImportResult {
   skipped: SkippedSourceImport[]
 }
 
+/** Formats a byte count as megabytes with one decimal, for example "12.5 MB". */
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/** Returns the error's message, or the value as text when it is not an Error. */
 function errorDetail(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -391,6 +413,10 @@ async function notYetIngested(projectPath: string, paths: string[]): Promise<str
   return [...new Set(paths)].filter((path) => !ingested.has(sourceIdentityForPath(projectPath, path)))
 }
 
+/**
+ * Copies the chosen files into `raw/sources/` and queues them for ingest, and reports each skipped file with a reason.
+ * A file whose bytes match an existing source is not copied again; that source is queued only if it was never ingested.
+ */
 export async function importSourceFiles(
   project: WikiProject,
   sourcePaths: string[],
@@ -462,6 +488,10 @@ export async function importSourceFiles(
   return { imported: importedPaths, skipped }
 }
 
+/**
+ * Copies a folder, keeping its structure, into `raw/sources/<folder name>/` and queues the files in natural order.
+ * Throws when the folder is the project, inside it, or contains it.
+ */
 export async function importSourceFolder(
   project: WikiProject,
   selectedFolder: string,
@@ -548,6 +578,7 @@ export async function importSourceFolder(
   return { imported: naturallyOrderedFiles, skipped }
 }
 
+/** Deletes one source and its wiki pages; see deleteSourceFiles. */
 export async function deleteSourceFile(
   projectPath: string,
   sourcePath: string,
@@ -560,6 +591,10 @@ export async function deleteSourceFile(
   }
 }
 
+/**
+ * Deletes the sources with their caches, deletes wiki pages that came only from them, and removes them from
+ * the sources list of shared pages. Writes an entry in the wiki log.
+ */
 export async function deleteSourceFiles(
   projectPath: string,
   sourcePaths: string[],
@@ -686,6 +721,7 @@ export async function deleteSourceFiles(
   return { deletedWikiPaths, rewrittenSourcePages, skippedPages }
 }
 
+/** Deletes every file in the folder as a source, then the folder itself unless it is already gone. */
 export async function deleteSourceFolder(
   projectPath: string,
   folder: FileNode,
@@ -712,6 +748,10 @@ export async function deleteSourceFolder(
   return { deletedWikiPaths }
 }
 
+/**
+ * Cleans up after wiki pages were deleted: removes their search embeddings and source media folders,
+ * and removes links, index lines and `related` entries that point to them.
+ */
 export async function cleanupDeletedWikiPages(
   projectPath: string,
   relativePaths: string[],
@@ -777,6 +817,7 @@ export async function cleanupDeletedWikiPages(
   }
 }
 
+/** Returns a free path for the file in the folder, adding today's date and then a counter to the name when needed. */
 export async function getUniqueDestPath(dir: string, fileName: string): Promise<string> {
   const basePath = `${dir}/${fileName}`
 
@@ -803,6 +844,7 @@ export async function getUniqueDestPath(dir: string, fileName: string): Promise<
   return `${dir}/${nameWithoutExt}-${date}-${Date.now()}${ext}`
 }
 
+/** Adds an entry about deleted sources and their wiki pages to `wiki/log.md`; a failure is only logged. */
 async function appendSourceDeleteLog(
   projectPath: string,
   fileNames: string | string[],
@@ -828,6 +870,7 @@ async function appendSourceDeleteLog(
   }
 }
 
+/** Returns all Markdown files in the tree, at any depth. */
 function flattenMd(nodes: readonly FileNode[]): FileNode[] {
   const out: FileNode[] = []
   function walk(items: readonly FileNode[]): void {
@@ -843,6 +886,7 @@ function flattenMd(nodes: readonly FileNode[]): FileNode[] {
   return out
 }
 
+/** True when a page's source reference points to one of the deleted sources, by full identity or, for old pages, by bare file name. */
 function sourceNameMatchesAny(
   source: string,
   deletingIdentities: Set<string>,
@@ -861,6 +905,7 @@ function sourceNameMatchesAny(
   return deletingNames.has(normalizedSource)
 }
 
+/** Puts the imported folder's name in front of the folder context, joined with " > ". */
 function withRootContext(context: string, rootContext?: string): string {
   if (!rootContext) return context
   if (!context) return rootContext

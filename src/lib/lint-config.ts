@@ -1,3 +1,9 @@
+/**
+ * Reads and writes the project's lint settings in `.llm-wiki/lint-config.json`. Lint is the check that
+ * looks for structural problems in the wiki, and these settings mute some of its warnings.
+ *
+ * The file may hold comments; they are kept when the app saves the settings again.
+ */
 import { createDirectory, fileExists, readFile, writeFileAtomic } from "@/commands/fs"
 import {
   ensureCommentHeaderOnRawJson,
@@ -30,6 +36,7 @@ export const DEFAULT_LINT_CONFIG: LintConfig = {
   ignorePages: [],
 }
 
+/** Fills in missing settings and splits the ignored pages on commas and new lines, without empties or repeats. */
 export function normalizeLintConfig(config?: Partial<LintConfig> | null): LintConfig {
   return {
     ignoreOrphan: config?.ignoreOrphan === true,
@@ -41,10 +48,12 @@ export function normalizeLintConfig(config?: Partial<LintConfig> | null): LintCo
   }
 }
 
+/** Where the project's lint settings file is stored. */
 function lintConfigPath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/lint-config.json`
 }
 
+/** Loads the lint settings; returns the defaults when the file is missing or cannot be read. */
 export async function loadLintConfig(projectPath: string): Promise<LintConfig> {
   const path = lintConfigPath(projectPath)
   try {
@@ -56,6 +65,7 @@ export async function loadLintConfig(projectPath: string): Promise<LintConfig> {
   }
 }
 
+/** Saves the cleaned-up settings, keeping the comments of the existing file, and returns what was saved. */
 export async function saveLintConfig(
   projectPath: string,
   config: LintConfig,
@@ -75,6 +85,10 @@ export async function saveLintConfig(
   return normalized
 }
 
+/**
+ * The settings file as text for the editor, with the explaining header added. When there is no file,
+ * returns the default settings as text.
+ */
 export async function readLintConfigFileText(projectPath: string): Promise<string> {
   const path = lintConfigPath(projectPath)
   const existing = await readFile(path).catch(() => null)
@@ -90,6 +104,7 @@ export async function readLintConfigFileText(projectPath: string): Promise<strin
   })
 }
 
+/** Saves text the user edited by hand. Throws when it is not a JSON object. */
 export async function saveLintConfigFileText(
   projectPath: string,
   rawText: string,

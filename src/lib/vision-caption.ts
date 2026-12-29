@@ -70,6 +70,7 @@ import { resolveIngestReasoning } from "@/lib/reasoning-capabilities"
 export const CAPTION_PROMPT =
   "Describe this image factually for a knowledge-base index. Include: any visible text verbatim, chart axes and values, diagram structure (boxes/arrows/labels), key visual elements. Do NOT speculate or editorialize. 2 to 4 sentences. Output plain text only — no markdown, no preamble."
 
+/** An extra instruction to write the caption in the chosen language; empty when the language is automatic. */
 function captionLanguageInstruction(outputLanguage?: string): string {
   const language = outputLanguage?.trim()
   if (!language || language.toLowerCase() === "auto") return ""

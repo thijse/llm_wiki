@@ -3,6 +3,7 @@ import { workerNotify } from "@/commands/worker"
 import type { WorkflowSettings } from "@/ports"
 import { useWikiStore } from "@/stores/wiki-store"
 
+/** The settings the background worker needs, copied from the app window's store. */
 export function workflowSettingsSnapshot(): WorkflowSettings {
   const s = useWikiStore.getState()
   return {

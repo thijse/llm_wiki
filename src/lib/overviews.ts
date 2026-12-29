@@ -48,11 +48,13 @@ const EXCLUDED_PAGES = ["wiki/index.md", "wiki/overview.md", "wiki/log.md"]
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const DEFAULT_MAX_ROWS = 200
 
+/** Turns a list, or a comma-separated text, into trimmed strings without empties. */
 function stringList(raw: unknown): string[] {
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []
   return list.map((x) => String(x).trim()).filter(Boolean)
 }
 
+/** True for a plain object, not null and not a list. */
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
 }
@@ -104,11 +106,13 @@ export function parseOverviewDefinitions(data: unknown): { definitions: Overview
   return { definitions, problems }
 }
 
+/** A folder as a lower-case path inside `wiki/` ending in a slash, so it can be compared with page paths. */
 function normalizeFolder(folder: string): string {
   const f = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase()
   return f === "wiki" || f.startsWith("wiki/") ? `${f}/` : `wiki/${f}/`
 }
 
+/** True for wiki pages an overview may use; app-maintained pages, lists and other overviews are left out. */
 export function isOverviewCandidate(path: string): boolean {
   const lower = path.toLowerCase()
   return lower.startsWith("wiki/")
@@ -117,6 +121,7 @@ export function isOverviewCandidate(path: string): boolean {
     && !EXCLUDED_PREFIXES.some((p) => lower.startsWith(p))
 }
 
+/** The values of a front matter field as a list of strings, whether it holds one value or a list. */
 function fieldValues(fm: Record<string, FrontmatterValue> | null, field: string): string[] {
   const v = fm?.[field]
   return (Array.isArray(v) ? v : typeof v === "string" ? [v] : []).map((x) => String(x).trim()).filter(Boolean)
@@ -158,6 +163,7 @@ export function isOverviewCurrent(
   return sameInputs(stored, ruleKey, inputs)
 }
 
+/** True when the rule and the set of pages with their versions are the same as last time. */
 function sameInputs(stored: StoredOverviewState, ruleKey: string, inputs: Record<string, string>): boolean {
   if (stored.ruleKey !== ruleKey) return false
   const before = Object.keys(stored.inputs)
@@ -179,15 +185,18 @@ export function shouldWaitAfterFailure(
   return Number.isFinite(at) && now - at < FAILED_RETRY_MS && sameInputs(stored, ruleKey, inputs)
 }
 
+/** The page title from its front matter, else its file name without `.md`. */
 export function pageTitle(page: Pick<OverviewPage, "path" | "frontmatter">): string {
   const title = fieldValues(page.frontmatter, "title")[0]
   return title ?? page.path.replace(/^wiki\//i, "").replace(/\.md$/i, "").split("/").pop() ?? page.path
 }
 
+/** Makes text safe for one table cell: no line breaks, and `|` escaped so it does not split the cell. */
 function cell(text: string): string {
   return text.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim()
 }
 
+/** The lower-case value a page is sorted by: its title, or the chosen front matter field. */
 function sortKey(page: OverviewPage, field: string): string {
   return field === "title" ? pageTitle(page).toLowerCase() : fieldValues(page.frontmatter, field).join(", ").toLowerCase()
 }
@@ -218,6 +227,7 @@ export function buildOverviewTable(def: OverviewDefinition, pages: readonly Over
   return lines.join("\n")
 }
 
+/** The page's `data_class`; pages without a known value count as internal. */
 export function pageDataClass(fm: Record<string, FrontmatterValue> | null): DataClass {
   const v = fieldValues(fm, "data_class")[0]?.toLowerCase()
   return v === "public" || v === "restricted" ? v : "internal"

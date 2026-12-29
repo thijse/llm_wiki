@@ -1,3 +1,8 @@
+/**
+ * Hides parts of a page in the reader based on HTML comment markers such as `<!-- name:start -->`
+ * and `<!-- name:end -->`. The user's rules decide, per marker name, whether the markers, the text
+ * between them, or nothing is hidden. The page file itself is not changed.
+ */
 import type { Nodes, Parent, Root } from "mdast"
 
 /** What the reader does with a `<!-- name:start -->` … `<!-- name:end -->` pair. */
@@ -12,6 +17,7 @@ export interface CommentMarkerRule {
 const MODES: readonly CommentMarkerMode[] = ["hide-content", "hide-markers", "show"]
 const MARKER = /^<!--\s*(\S(?:.*\S)?)\s*:\s*(start|end)\s*-->$/i
 
+/** Keeps only the saved rules that have a name and a known mode, with the name trimmed. */
 export function normalizeCommentMarkerRules(value: unknown): CommentMarkerRule[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((rule) => {
@@ -23,12 +29,14 @@ export function normalizeCommentMarkerRules(value: unknown): CommentMarkerRule[]
   })
 }
 
+/** Reads the marker name and whether it starts or ends a section; returns null for other HTML. */
 export function parseCommentMarker(html: string): { name: string; edge: "start" | "end" } | null {
   const match = MARKER.exec(html.trim())
   if (!match) return null
   return { name: match[1], edge: match[2].toLowerCase() as "start" | "end" }
 }
 
+/** True when the name fits the pattern, where `*` stands for any text. Ignores upper and lower case. */
 function wildcardMatches(pattern: string, name: string): boolean {
   const escaped = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
   return new RegExp(`^${escaped.join(".*")}$`, "i").test(name)
@@ -50,10 +58,15 @@ export function commentMarkerMode(name: string, rules: readonly CommentMarkerRul
   return best?.mode ?? "show"
 }
 
+/** The marker in a raw HTML node, or null when the node is not a marker. */
 function markerOf(node: Nodes) {
   return node.type === "html" ? parseCommentMarker(node.value) : null
 }
 
+/**
+ * Removes hidden markers, and the nodes between a start and end pair when the rule says so, from the
+ * children of a node and from their children in turn.
+ */
 function hideMarkedChildren(parent: Parent, rules: readonly CommentMarkerRule[]): void {
   const children = parent.children as Nodes[]
   const kept: Nodes[] = []

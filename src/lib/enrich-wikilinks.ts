@@ -1,3 +1,8 @@
+/**
+ * Adds [[wikilinks]] to a saved wiki page after it is written. The model only
+ * suggests which words should link to which existing pages; this code then
+ * inserts the brackets itself, so the rest of the page stays exactly as it was.
+ */
 import { listDirectory, readFile, writeFile } from "@/commands/fs"
 import { basedOn, withWriteAuthor } from "@/commands/write-context"
 import type { FileNode } from "@/types/wiki"
@@ -123,6 +128,7 @@ interface LinkEntry {
   target: string
 }
 
+/** Maps each normalized page name to its real file name; names that two files share after normalizing are left out. */
 function collectWikiPageSlugs(nodes: FileNode[]): Map<string, string> {
   const candidates = new Map<string, Set<string>>()
   const visit = (entries: FileNode[]) => {
@@ -151,12 +157,14 @@ function collectWikiPageSlugs(nodes: FileNode[]): Map<string, string> {
   return slugs
 }
 
+/** Drops any alias, heading part, folder and `.md` ending, then lowercases the name so link targets can be compared. */
 function normalizeTargetSlug(target: string): string {
   const withoutAlias = target.split("|", 1)[0].split("#", 1)[0]
   const name = normalizePath(withoutAlias).split("/").pop() ?? ""
   return name.replace(/\.md$/i, "").normalize("NFKC").trim().toLowerCase()
 }
 
+/** Reads the first JSON object in the model's answer and keeps the links with a non-empty term and target; returns an empty list on bad output. */
 function parseLinkResponse(raw: string): LinkEntry[] {
   if (!raw.trim()) return []
   // Extract the first balanced {...}

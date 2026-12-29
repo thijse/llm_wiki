@@ -2,6 +2,7 @@
 let requested: string | null = null
 let requestedPlugin: string | null = null
 
+/** Asks the settings page to open on this section, and optionally on one plugin's settings. */
 export function requestSettingsSection(section: string, pluginId?: string): void {
   requested = section
   if (pluginId) requestedPlugin = pluginId
@@ -14,6 +15,7 @@ export function takeSettingsSection(): string | null {
   return section
 }
 
+/** Returns the requested plugin id once, then forgets it. */
 export function takeRequestedPluginId(): string | null {
   const id = requestedPlugin
   requestedPlugin = null

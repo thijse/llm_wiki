@@ -107,17 +107,20 @@ export async function loadCaptionCache(
   return out
 }
 
+/** Returns the caption language in a standard lowercase form, or an empty string when it is not set or is "auto". */
 function normalizeCaptionLanguage(outputLanguage?: string): string {
   const language = outputLanguage?.trim()
   if (!language || language.toLowerCase() === "auto") return ""
   return language.normalize("NFKC").toLowerCase()
 }
 
+/** Builds the cache key from the image hash and, if one is set, the caption language. */
 function captionCacheKey(imageHash: string, outputLanguage?: string): string {
   const language = normalizeCaptionLanguage(outputLanguage)
   return language ? `${imageHash}::language:${encodeURIComponent(language)}` : imageHash
 }
 
+/** Reads the project's caption cache. A missing or damaged file gives an empty cache. */
 async function readCache(projectPath: string): Promise<CaptionCache> {
   const cachePath = `${normalizePath(projectPath)}/${CACHE_REL_PATH}`
   if (!(await fileExists(cachePath))) return {}
@@ -139,6 +142,7 @@ async function readCache(projectPath: string): Promise<CaptionCache> {
   return {}
 }
 
+/** Saves the caption cache as readable JSON, creating the .llm-wiki folder if needed. */
 async function writeCache(projectPath: string, cache: CaptionCache): Promise<void> {
   const pp = normalizePath(projectPath)
   const cachePath = `${pp}/${CACHE_REL_PATH}`
@@ -170,6 +174,7 @@ async function writeCache(projectPath: string, cache: CaptionCache): Promise<voi
  */
 const TRAILING_IMAGE_TITLE_RE = /\s+(?:"[^"]*"|'[^']*')\s*$/
 
+/** Turns the part between the parentheses of a markdown image into a plain path: removes angle brackets, a trailing title and escapes, and decodes %20 style codes. */
 function normalizeImageDestination(destination: string): string {
   let value = destination.trim()
   if (value.startsWith("<")) {
@@ -227,6 +232,7 @@ interface ImageRef {
  */
 const CONTEXT_CHARS = 150
 
+/** Finds every markdown image in the text, with its alt text, path and position. */
 function findImageReferences(markdown: string): ImageRef[] {
   const out: ImageRef[] = []
   let cursor = 0
@@ -313,6 +319,7 @@ function findImageReferences(markdown: string): ImageRef[] {
   return out
 }
 
+/** Replaces every markdown image in the text with a single space. */
 export function stripMarkdownImageReferences(markdown: string): string {
   const refs = findImageReferences(markdown)
   if (refs.length === 0) return markdown
@@ -414,6 +421,7 @@ export interface CaptionPipelineResult {
   failed: number
 }
 
+/** Gets a caption for each image in the markdown, from the cache or the vision model, and writes it into the image's alt text. Images that fail are counted and left as they were. */
 export async function captionMarkdownImages(
   projectPath: string,
   markdown: string,

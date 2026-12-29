@@ -1,3 +1,12 @@
+/**
+ * Ingest: reads one source document and has the AI model write or update wiki pages from it. The
+ * steps are reading the source (with images and PDF conversion when set up), analysing it, generating
+ * pages as file blocks, writing them through the write gate, and updating the index, overview and log.
+ *
+ * Long sources are split into chunks that are analysed one by one, with checkpoints on disk so an
+ * interrupted run can continue. Pages that already exist are merged with the new content instead of
+ * being replaced, and the model may also suggest review items for the user.
+ */
 import {
   createDirectory,
   deleteFile,
@@ -72,6 +81,7 @@ const REVIEW_STAGE_MIN_FILE_BLOCKS = 4
 const WIKI_INDEX_PROMPT_MAX_CHARS = 32_000
 const AGGREGATE_WIKI_PATHS = ["wiki/index.md", "wiki/overview.md", "wiki/log.md"] as const
 
+/** Adds a list of image links for the saved images to the end of the text, so the caption step can find them. */
 function appendSavedImageRefsForCaption(content: string, images: SavedImage[]): string {
   if (images.length === 0) return content
   const refs = images
@@ -82,6 +92,7 @@ function appendSavedImageRefsForCaption(content: string, images: SavedImage[]): 
   return `${content}\n\n## Referenced Local Images\n\n${refs.join("\n")}\n`
 }
 
+/** Works out the token limit and reasoning setting for the analysis call; the limit includes room for the model's reasoning. */
 function ingestAnalysisRequest(config: LlmConfig): {
   maxTokens: number
   reasoning: ReasoningConfig
@@ -111,6 +122,7 @@ function ingestAnalysisRequest(config: LlmConfig): {
 
 const ingestImageExtractionPromises = new Map<string, Promise<SavedImage[]>>()
 
+/** Builds a key for one source file's image extraction from the paths, its size and its change time. */
 async function imageExtractionKey(
   projectPath: string,
   sourcePath: string,
@@ -132,6 +144,7 @@ async function imageExtractionKey(
   return `${normalizePath(projectPath)}\n${normalizedSource}\n${sourceSummarySlug}\n${fingerprint}`
 }
 
+/** Remembers a running image extraction (at most 32) and forgets it again if it fails. */
 function rememberImageExtractionByKey(
   key: string,
   promise: Promise<SavedImage[]>,
@@ -149,6 +162,7 @@ function rememberImageExtractionByKey(
   return promise
 }
 
+/** Starts the image extraction for this key, or returns the one already running or done. */
 function extractSourceImagesOnceByKey(
   key: string,
   projectPath: string,
@@ -163,6 +177,7 @@ function extractSourceImagesOnceByKey(
   )
 }
 
+/** Saves the images in a source file, but only once while the file is unchanged. */
 async function extractSourceImagesOnce(
   projectPath: string,
   sourcePath: string,
@@ -172,6 +187,7 @@ async function extractSourceImagesOnce(
   return extractSourceImagesOnceByKey(key, projectPath, sourcePath, sourceSummarySlug)
 }
 
+/** Tells whether an image link points into this source's own media folder in the wiki. */
 function isSavedImagePromptUrl(projectPath: string, sourceSummarySlug: string, url: string): boolean {
   return (
     url.startsWith(`${projectPath}/wiki/media/${sourceSummarySlug}/`) ||
@@ -179,10 +195,12 @@ function isSavedImagePromptUrl(projectPath: string, sourceSummarySlug: string, u
   )
 }
 
+/** Turns a `media/` link into a full path inside the wiki folder; other links are returned unchanged. */
 function promptImageUrlToAbs(projectPath: string, url: string): string {
   return url.startsWith("media/") ? `${projectPath}/wiki/${url}` : url
 }
 
+/** Guesses the image type from the file extension, with a generic binary type for unknown ones. */
 function imageMimeTypeFromPath(path: string): string {
   const ext = getFileName(path).split(".").pop()?.toLowerCase() ?? ""
   switch (ext) {
@@ -207,6 +225,7 @@ function imageMimeTypeFromPath(path: string): string {
   }
 }
 
+/** Returns the SHA-256 fingerprint, as hex text, of data given in base64. */
 async function sha256OfBase64(b64: string): Promise<string> {
   const binary = atob(b64)
   const bytes = new Uint8Array(binary.length)
@@ -218,6 +237,10 @@ async function sha256OfBase64(b64: string): Promise<string> {
     .join("")
 }
 
+/**
+ * Finds the images that MinerU (the PDF converter) saved and the Markdown links to, and reads each one.
+ * Images that cannot be read are skipped with a warning.
+ */
 async function savedImagesFromMineruMarkdown(
   projectPath: string,
   sourceSummarySlug: string,
@@ -276,27 +299,32 @@ async function savedImagesFromMineruMarkdown(
   return images
 }
 
+/** Replaces full paths to the wiki media folder with short `media/` links. */
 function stripWikiMediaAbsPaths(projectPath: string, content: string): string {
   return content.split(`${projectPath}/wiki/media/`).join("media/")
 }
 
+/** Rewrites `media/` links to `../media/`, so they still work from a source summary page one folder deeper. */
 export function sourceSummaryMediaRefsForExternalMarkdown(content: string): string {
   return content
     .replace(/(\]\()\.?\/?media\//g, "$1../media/")
     .replace(/(\bsrc=["'])\.?\/?media\//gi, "$1../media/")
 }
 
+/** Turns a `media/` image path into the `../media/` link used from a source summary page. */
 function toSourceSummaryImageRef(relPath: string): string {
   const normalized = relPath.replace(/^\.\//, "")
   return normalized.startsWith("media/") ? `../${normalized}` : relPath
 }
 
+/** Percent-encodes one path part for a Markdown link, including characters such as brackets. */
 function encodeMarkdownPathSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/[!'()*]/g, (char) =>
     `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   )
 }
 
+/** Tells whether the text links to images that MinerU saved for this source. */
 export function hasMineruImageRefs(content: string, sourceSummarySlug: string): boolean {
   return (
     content.includes(`media/${sourceSummarySlug}/mineru/`) ||
@@ -484,6 +512,7 @@ export function isSafeIngestPath(p: string): boolean {
   return true
 }
 
+/** Rejects path parts Windows cannot store: empty parts, forbidden characters, a trailing space or dot, and reserved names such as CON or COM1. */
 function isWindowsSafePathSegment(segment: string): boolean {
   if (segment.length === 0) return false
   if (/[<>:"|?*]/.test(segment)) return false
@@ -657,6 +686,10 @@ export interface AutoIngestOptions {
   onStop?: () => void
 }
 
+/**
+ * Ingests one source file and returns the wiki pages it wrote. Only one ingest of the same source runs
+ * at a time, and the run is recorded on the Activity page as done, stopped or failed.
+ */
 export async function autoIngest(
   projectPath: string,
   sourcePath: string,
@@ -703,6 +736,7 @@ export async function autoIngest(
   }
 }
 
+/** Throws "Ingest cancelled" when the run was stopped, and marks its activity entry as an error first. */
 function throwIfIngestAborted(signal: AbortSignal | undefined, activityId?: string): void {
   if (!signal?.aborted) return
   if (activityId) {
@@ -714,6 +748,7 @@ function throwIfIngestAborted(signal: AbortSignal | undefined, activityId?: stri
   throw new Error("Ingest cancelled")
 }
 
+/** Formats one entry for the ingest warning log: a heading with time and source, then the numbered warnings. */
 export function formatIngestWarningLogEntry(
   sourceIdentity: string,
   warnings: readonly string[],
@@ -727,6 +762,7 @@ export function formatIngestWarningLogEntry(
   ].join("\n")
 }
 
+/** Adds a dated ingest line for the source to the wiki log text, starting a new log when it is empty. */
 export function buildDeterministicIngestLog(
   existing: string,
   sourceIdentity: string,
@@ -738,6 +774,7 @@ export function buildDeterministicIngestLog(
     : `# Wiki Log\n\n${entry}\n`
 }
 
+/** Adds the warnings to `.llm-wiki/ingest-warnings.log`. A failed write is only logged, so it never fails the ingest. */
 async function appendIngestWarningLog(
   projectPath: string,
   sourceIdentity: string,
@@ -758,6 +795,10 @@ async function appendIngestWarningLog(
   }
 }
 
+/**
+ * Does the actual ingest of one source: reads and prepares it, calls the model, writes the pages and
+ * updates the index, overview and log. Returns the paths of the pages it wrote.
+ */
 async function autoIngestImpl(
   projectPath: string,
   sourcePath: string,
@@ -1864,10 +1905,12 @@ export function contentMatchesTargetLanguage(content: string, target: string): b
 
 const MAX_CJK_SHARE_IN_LATIN_PAGE = 0.2
 
+/** Tells whether a path is the wiki log or another file named log.md. */
 function isLogPath(relativePath: string): boolean {
   return relativePath === "wiki/log.md" || relativePath.endsWith("/log.md")
 }
 
+/** Tells whether a path is an index or overview page, at the wiki root or in a folder. */
 function isListingPath(relativePath: string): boolean {
   return (
     relativePath === "wiki/index.md" ||
@@ -1877,6 +1920,7 @@ function isListingPath(relativePath: string): boolean {
   )
 }
 
+/** Tells whether a path is the wiki's main index or overview, which the app updates itself. */
 export function isAppManagedAggregatePath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, "/").toLowerCase()
   return normalized === "wiki/index.md" || normalized === "wiki/overview.md"
@@ -1884,10 +1928,12 @@ export function isAppManagedAggregatePath(relativePath: string): boolean {
 
 const CJK_OUTPUT_LANGUAGES = new Set(["Chinese", "Traditional Chinese", "Japanese", "Korean"])
 
+/** Tells whether the text contains Chinese, Japanese or Korean characters. */
 function containsCjk(text: string): boolean {
   return /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/u.test(text)
 }
 
+/** Returns a page's title from its front matter, else from its first top-level heading, else null. */
 function extractGeneratedPageTitle(content: string): string | null {
   const title = parseFrontmatter(content).frontmatter?.title
   if (typeof title === "string" && title.trim()) return title.trim()
@@ -1895,6 +1941,10 @@ function extractGeneratedPageTitle(content: string): string | null {
   return heading || null
 }
 
+/**
+ * Renames a generated page after its Chinese, Japanese or Korean title when the output language calls
+ * for it. Logs, index and overview pages, source summaries and unsafe paths keep their original name.
+ */
 export function rewriteIngestPathFromTitleForTargetLanguage(
   relativePath: string,
   content: string,
@@ -1931,6 +1981,7 @@ export function rewriteIngestPathFromTitleForTargetLanguage(
   return isSafeIngestPath(nextPath) ? nextPath : relativePath
 }
 
+/** Adds links for written pages that the wiki index does not list yet. Returns false when nothing was added. */
 async function updateWikiIndexDeterministically(
   projectPath: string,
   writtenPaths: string[],
@@ -1976,6 +2027,7 @@ const OVERVIEW_RECENT_END = "<!-- llm-wiki:recent:end -->"
 const LEGACY_RECENT_START = "<!-- llm-wiki:recent-start -->"
 const LEGACY_RECENT_END = "<!-- llm-wiki:recent-end -->"
 
+/** Finds the marked "recently updated" block in the overview, also in the older marker form, or returns null. */
 function findRecentSection(overview: string): { start: number; contentStart: number; end: number; after: number } | null {
   for (const [open, close] of [
     [OVERVIEW_RECENT_START, OVERVIEW_RECENT_END],
@@ -1990,6 +2042,7 @@ function findRecentSection(overview: string): { start: number; contentStart: num
   return null
 }
 
+/** Adds the written pages to the overview's "recently updated" block, creating the overview if needed. Returns false when nothing changed. */
 async function updateWikiOverviewDeterministically(
   projectPath: string,
   writtenPaths: string[],
@@ -2033,6 +2086,7 @@ async function updateWikiOverviewDeterministically(
   return true
 }
 
+/** Puts new links first in the overview's "recently updated" block, without duplicates, keeping at most 50. */
 export function updateBoundedOverviewRecentSection(
   overview: string,
   additions: string[],
@@ -2056,6 +2110,7 @@ export function updateBoundedOverviewRecentSection(
   return `${overview.trimEnd()}\n\n${block}\n`
 }
 
+/** Turns a link target into a lower-case page name without `wiki/` and `.md`, for comparing index entries. */
 function normalizeIndexTarget(target: string): string {
   return normalizePath(target)
     .replace(/^wiki\//i, "")
@@ -2063,6 +2118,7 @@ function normalizeIndexTarget(target: string): string {
     .toLowerCase()
 }
 
+/** Puts new links first in the index's "Recently Updated" section, without duplicates, keeping at most 200. */
 export function updateBoundedRecentIndexSection(index: string, additions: string[]): string {
   const section = "## Recently Updated"
   const lines = index.trimEnd().split("\n")
@@ -2085,6 +2141,7 @@ export function updateBoundedRecentIndexSection(index: string, additions: string
   return [...prefix, "", section, ...recent, ...(suffix.length ? ["", ...suffix] : []), ""].join("\n")
 }
 
+/** Rejects source entries that are absolute paths, climb out with `..`, or point at the wiki's own index, overview, log or app folder. */
 function isValidSourceReference(source: string, activeSourceIdentity: string): boolean {
   const normalized = normalizePath(source).replace(/^(?:\.\/)+/, "")
   const key = normalized.toLowerCase()
@@ -2097,6 +2154,10 @@ function isValidSourceReference(source: string, activeSourceIdentity: string): b
   return true
 }
 
+/**
+ * Cleans a page's `sources` list: drops invalid entries, writes the current source in its full form,
+ * adds it when missing and removes duplicates. Pages without front matter are returned unchanged.
+ */
 export function canonicalizeSourcesField(content: string, sourceIdentity: string): string {
   if (!/^---\n/.test(content)) return content
 
@@ -2127,6 +2188,10 @@ export function canonicalizeSourcesField(content: string, sourceIdentity: string
   return writeSources(content, deduped)
 }
 
+/**
+ * Moves a source summary saved under an older file name to the current name. It only moves a page when
+ * it clearly belongs to this source and no other file has the same name.
+ */
 async function migrateLegacySourceSummaryIfSafe(
   projectPath: string,
   sourceIdentity: string,
@@ -2190,12 +2255,14 @@ async function migrateLegacySourceSummaryIfSafe(
   }
 }
 
+/** Moves a renamed summary's change history to its new path; a failure is only logged. */
 async function moveSummaryRecords(pp: string, from: string, to: string): Promise<void> {
   await moveChangeRecords(pp, from, to, "rename").catch((err: unknown) =>
     console.warn(`[ingest] failed to move change records ${from} -> ${to}:`, err),
   )
 }
 
+/** Moves a summary from an earlier naming scheme when it names exactly this source. Returns true when it moved one. */
 async function migrateExactLegacySourceSummaryIfSafe(
   projectPath: string,
   sourceIdentity: string,
@@ -2249,6 +2316,7 @@ async function migrateExactLegacySourceSummaryIfSafe(
   return false
 }
 
+/** Lists the source files under `raw/sources` with this file name, as paths relative to that folder. */
 async function matchingRawSourceIdentitiesForBasename(
   projectPath: string,
   basename: string,
@@ -2286,6 +2354,7 @@ async function matchingRawSourceIdentitiesForBasename(
   return matches
 }
 
+/** Returns the local date as YYYY-MM-DD, the form used in wiki pages. */
 export function currentWikiDate(now: Date = new Date()): string {
   const year = now.getFullYear()
   const month = String(now.getMonth() + 1).padStart(2, "0")
@@ -2340,6 +2409,7 @@ export function withSourcePageList(summary: string, pagePaths: readonly string[]
   return `${body.trimEnd()}\n\n${SOURCE_PAGE_LIST_HEADING}\n\n${sections.join("\n").trimEnd()}\n`
 }
 
+/** Builds a simple source summary page that holds the full analysis, used when the model wrote no usable summary. */
 export function buildFallbackSourceSummary(
   sourceIdentity: string,
   analysis: string,
@@ -2366,6 +2436,7 @@ export function buildFallbackSourceSummary(
   ].join("\n")
 }
 
+/** Sets the `created` and `updated` dates in a page's front matter; pages without front matter are unchanged. */
 export function stampGeneratedFrontmatterDates(content: string, date: string): string {
   const fmRe = /^(---\s*\r?\n)([\s\S]*?)(\r?\n---\s*(?:\r?\n|$))/
   const match = content.match(fmRe)
@@ -2377,6 +2448,7 @@ export function stampGeneratedFrontmatterDates(content: string, date: string): s
   return `${match[1]}${payload}${match[3]}${content.slice(match[0].length)}`
 }
 
+/** Puts the real date into a generated log entry, replacing YYYY-MM-DD placeholders and the date in its first dated heading. */
 export function stampGeneratedLogDate(content: string, date: string): string {
   const normalized = content.replace(/\bYYYY-MM-DD\b/g, date)
   if (/^\s*##\s*\[?\d{4}-\d{2}-\d{2}\]?/m.test(normalized)) {
@@ -2388,6 +2460,7 @@ export function stampGeneratedLogDate(content: string, date: string): string {
   return normalized
 }
 
+/** Replaces the date on the given front matter line, or adds the line when it is missing. */
 function setOrAppendFrontmatterDate(payload: string, key: "created" | "updated", date: string): string {
   const lineRe = new RegExp(`(^|\\n)(${key}\\s*:\\s*)[^\\n\\r]*`, "i")
   if (lineRe.test(payload)) {
@@ -2396,6 +2469,7 @@ function setOrAppendFrontmatterDate(payload: string, key: "created" | "updated",
   return `${payload.trimEnd()}\n${key}: ${date}`
 }
 
+/** Returns a warning when the model wrote a source summary for the wrong path or a second one, otherwise null. */
 function sourceSummaryBlockWarning(
   path: string,
   sourceSummaryPath: string | undefined,
@@ -2412,6 +2486,10 @@ function sourceSummaryBlockWarning(
   return null
 }
 
+/**
+ * Writes the pages found in the model's file blocks, merging with pages that already exist and skipping
+ * unsafe or protected paths. Returns the written paths together with warnings, failures and cut-off pages.
+ */
 async function writeFileBlocks(
   projectPath: string,
   text: string,
@@ -2721,6 +2799,7 @@ const MAX_MENTIONED_PAGES = 300
 
 const namesRoughly = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 
+/** Counts how often a phrase occurs in the text, also when two matches share the space between them. */
 function countPhrase(text: string, phrase: string): number {
   let count = 0
   // Step back over the closing space, because neighbouring mentions share it.
@@ -2815,6 +2894,7 @@ export function stripLogEntryFrontmatter(content: string): string {
   return (leading ? content.slice(rawBlock.length) : content).trim()
 }
 
+/** Tells whether every entry in a page's `sources` list is this source; false when the list is empty. */
 function isOwnedOnlyBySource(content: string, sourceIdentity: string): boolean {
   const sources = parseSources(content)
   if (sources.length === 0) return false
@@ -2830,6 +2910,10 @@ const REVIEW_OPENER_LINE = /^[ \t]*---[ \t]*REVIEW:[ \t]*(\w[\w-]*)[ \t]*\|[ \t]
 const REVIEW_CLOSER_LINE = /^[ \t]*---[ \t]*END[ \t]+REVIEW[ \t]*---[ \t]*$/im
 const PARSED_REVIEW_TYPES: readonly ReviewItem["type"][] = ["contradiction", "duplicate", "missing-page", "suggestion"]
 
+/**
+ * Reads the review blocks in the model output and turns them into review items for the user.
+ * A last block that was never closed is dropped, because the output may have been cut off.
+ */
 export function parseReviewBlocks(
   text: string,
   sourcePath: string,
@@ -2910,10 +2994,12 @@ export function parseReviewBlocks(
   return items
 }
 
+/** Counts the `---FILE: ...---` page blocks in the model output. */
 function countFileBlocks(text: string): number {
   return (text.match(/---FILE:\s*[^-]+---/g) ?? []).length
 }
 
+/** Decides whether to ask the model for review items in a separate call: for long output, many pages, or output that already contains a review block. */
 function shouldRunDedicatedReviewStage(generation: string): boolean {
   return generation.length >= REVIEW_STAGE_MIN_SIGNAL_CHARS
     || countFileBlocks(generation) >= REVIEW_STAGE_MIN_FILE_BLOCKS
@@ -3224,6 +3310,7 @@ export function buildGenerationPrompt(
   ].filter(Boolean).join("\n")
 }
 
+/** Builds the prompt that asks the model only for review items (knowledge gaps to follow up), after the pages were generated. */
 export function buildReviewSuggestionPrompt(
   purpose: string,
   index: string,
@@ -3294,6 +3381,7 @@ type TruncatedFileRepairContext = {
   readonly maxContextSize: number | undefined
 }
 
+/** Builds the prompt that asks the model to write again, in full, the pages whose output was cut off. */
 function buildTruncatedFileRepairPrompt(
   paths: readonly string[],
   sourceIdentity: string,
@@ -3321,6 +3409,7 @@ function buildTruncatedFileRepairPrompt(
   ].filter(Boolean).join("\n")
 }
 
+/** Keeps only the first page block for each requested path from the repair output, with a warning for each kind of dropped block. */
 export function filterTruncatedFileRepairOutput(
   text: string,
   allowedPaths: readonly string[],
@@ -3363,6 +3452,7 @@ export function filterTruncatedFileRepairOutput(
   }
 }
 
+/** Removes paths that are the same once normalized, keeping the first of each. */
 function uniqueNormalizedPaths(paths: readonly string[]): string[] {
   const seen = new Set<string>()
   return paths.filter((path) => {
@@ -3373,10 +3463,12 @@ function uniqueNormalizedPaths(paths: readonly string[]): string[] {
   })
 }
 
+/** Returns the chat store from the ports, which works in the window and in the worker. */
 function getStore() {
   return chat()
 }
 
+/** Reads a file, or returns an empty string when it cannot be read. */
 async function tryReadFile(path: string): Promise<string> {
   try {
     return await readFile(path)
@@ -3385,6 +3477,7 @@ async function tryReadFile(path: string): Promise<string> {
   }
 }
 
+/** Reads a source file as text without saving its images, or returns an empty string when it cannot be read. */
 async function tryReadSourceTextFile(path: string): Promise<string> {
   try {
     return await readFile(path, { extractImages: false })
@@ -3393,10 +3486,12 @@ async function tryReadSourceTextFile(path: string): Promise<string> {
   }
 }
 
+/** Keeps a number between a lower and an upper limit. */
 function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+/** Works out how many characters of source text fit in one prompt, after room for the answer, the project context and the instructions. */
 export function computeIngestSourceBudget(
   maxContextSize: number | undefined,
   stableContextLength: number,
@@ -3409,6 +3504,7 @@ export function computeIngestSourceBudget(
   return clampNumber(Math.floor(available), LONG_SOURCE_MIN_BUDGET, upper)
 }
 
+/** Picks the answer length limit, in tokens, for page generation: larger for models with a bigger context window. */
 export function computeIngestGenerationMaxTokens(maxContextSize: number | undefined): number {
   const { maxCtx } = computeContextBudget(maxContextSize)
   if (maxCtx >= 512_000) return INGEST_GENERATION_TOKENS_512K
@@ -3417,6 +3513,7 @@ export function computeIngestGenerationMaxTokens(maxContextSize: number | undefi
   return INGEST_GENERATION_TOKENS_DEFAULT
 }
 
+/** Picks the answer length limit, in tokens, for the analysis step; it never exceeds the generation limit. */
 export function computeIngestAnalysisMaxTokens(maxContextSize: number | undefined): number {
   const { responseReserve } = computeContextBudget(maxContextSize)
   const reservedOutputTokens = Math.floor(
@@ -3429,10 +3526,12 @@ export function computeIngestAnalysisMaxTokens(maxContextSize: number | undefine
   )
 }
 
+/** Picks the answer length limit for the review step: half the generation limit, between 4,096 and 16,384 tokens. */
 export function computeIngestReviewMaxTokens(maxContextSize: number | undefined): number {
   return Math.min(16_384, Math.max(4_096, Math.floor(computeIngestGenerationMaxTokens(maxContextSize) / 2)))
 }
 
+/** Splits a text block that is much longer than the target into pieces at sentence ends, cutting very long sentences by length. */
 function splitOversizedBlock(block: string, targetChars: number): string[] {
   if (block.length <= targetChars * 1.25) return [block]
 
@@ -3457,6 +3556,7 @@ function splitOversizedBlock(block: string, targetChars: number): string[] {
   return out
 }
 
+/** Splits Markdown into headings and paragraphs, each tagged with the chain of headings it falls under. */
 function semanticBlocks(content: string, targetChars: number): Array<{ text: string; headingPath: string }> {
   const blocks: Array<{ text: string; headingPath: string }> = []
   const headingStack: string[] = []
@@ -3500,6 +3600,7 @@ function semanticBlocks(content: string, targetChars: number): Array<{ text: str
   return blocks
 }
 
+/** Returns the end of a text, at most this long, starting at a paragraph or sentence break when one is close enough. */
 function overlapSuffix(text: string, maxChars: number): string {
   if (!text || maxChars <= 0) return ""
   if (text.length <= maxChars) return text
@@ -3515,6 +3616,7 @@ function overlapSuffix(text: string, maxChars: number): string {
   return raw.trim()
 }
 
+/** Splits a long source into chunks of about the target size along headings and paragraphs; each chunk carries the end of the previous one as context. */
 export function splitSourceIntoSemanticChunks(
   content: string,
   targetChars: number,
@@ -3557,11 +3659,13 @@ export function splitSourceIntoSemanticChunks(
   }))
 }
 
+/** Cuts text to a maximum length and adds a note that it was shortened. */
 function trimLongText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
   return `${text.slice(0, maxChars).trimEnd()}\n\n[...trimmed for prompt budget...]`
 }
 
+/** Shortens a large wiki index for a prompt by keeping its start and end at line breaks and leaving out the middle. */
 export function boundWikiIndexForPrompt(
   index: string,
   maxChars = WIKI_INDEX_PROMPT_MAX_CHARS,
@@ -3579,10 +3683,12 @@ export function boundWikiIndexForPrompt(
   return `${head}${marker}${tail}`
 }
 
+/** Shortens a status message for the Activity page, ending with "..." when cut. */
 function trimInlineStatus(text: string, maxChars = 240): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars).trimEnd()}...`
 }
 
+/** Returns a short fingerprint of a text as 16 hex digits, used to recognise the same source again. */
 function hashTextHex(text: string): string {
   // 64-bit FNV-1a over UTF-16 code units. This is a stability key, not
   // a security primitive; validation also checks source length/chunk
@@ -3596,6 +3702,7 @@ function hashTextHex(text: string): string {
   return hash.toString(16).padStart(16, "0")
 }
 
+/** Returns the path of the progress file for chunk analysis of a long source, based on its content fingerprint. */
 function longSourceCheckpointPath(
   projectPath: string,
   sourceSummarySlug: string,
@@ -3604,6 +3711,7 @@ function longSourceCheckpointPath(
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-progress/${sourceSummarySlug}-${sourceHash}.json`
 }
 
+/** Tells whether a chunk analysis progress file exists for this exact source text. */
 function hasLongSourceCheckpoint(
   projectPath: string,
   sourceSummarySlug: string,
@@ -3612,6 +3720,7 @@ function hasLongSourceCheckpoint(
   return fileExists(longSourceCheckpointPath(projectPath, sourceSummarySlug, hashTextHex(sourceContent)))
 }
 
+/** Returns the path of the progress file that records which pages of a source were already generated. */
 function generationCheckpointPath(
   projectPath: string,
   sourceSummarySlug: string,
@@ -3620,6 +3729,7 @@ function generationCheckpointPath(
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-generation/${sourceSummarySlug}-${sourceFingerprint}.json`
 }
 
+/** Builds a fingerprint from the source text, its change time and its size, so a changed file gets a new progress file. */
 async function sourceGenerationFingerprint(sourcePath: string, sourceContent: string): Promise<string> {
   const [modified, size] = await Promise.all([
     getFileModifiedTime(sourcePath).catch(() => 0),
@@ -3628,6 +3738,7 @@ async function sourceGenerationFingerprint(sourcePath: string, sourceContent: st
   return hashTextHex(`${sourceContent}\0${modified}\0${size}`)
 }
 
+/** Loads the page generation progress for this source, keeping only safe paths that still exist. Returns null when missing or not matching. */
 async function loadGenerationCheckpoint(
   checkpointPath: string,
   sourceIdentity: string,
@@ -3654,6 +3765,7 @@ async function loadGenerationCheckpoint(
   }
 }
 
+/** Writes the page generation progress file, creating its folder if needed. */
 async function saveGenerationCheckpoint(
   checkpointPath: string,
   checkpoint: GenerationCheckpoint,
@@ -3662,6 +3774,7 @@ async function saveGenerationCheckpoint(
   await writeFile(checkpointPath, JSON.stringify(checkpoint, null, 2))
 }
 
+/** Deletes the page generation progress file if it exists; errors are ignored. */
 async function clearGenerationCheckpoint(checkpointPath: string): Promise<void> {
   try {
     if (await fileExists(checkpointPath)) await deleteFile(checkpointPath)
@@ -3671,6 +3784,7 @@ async function clearGenerationCheckpoint(checkpointPath: string): Promise<void> 
   }
 }
 
+/** Tells whether a saved chunk analysis progress file fits the current source and chunk settings, so it can be resumed. */
 function isCompatibleLongSourceCheckpoint(
   checkpoint: LongSourceCheckpoint,
   params: {
@@ -3697,6 +3811,7 @@ function isCompatibleLongSourceCheckpoint(
     && checkpoint.analyses.length === checkpoint.completedThrough
 }
 
+/** Loads the chunk analysis progress, or returns null when it is missing, unreadable or does not fit. */
 async function loadLongSourceCheckpoint(
   checkpointPath: string,
   params: Parameters<typeof isCompatibleLongSourceCheckpoint>[1],
@@ -3711,6 +3826,7 @@ async function loadLongSourceCheckpoint(
   }
 }
 
+/** Writes the chunk analysis progress file, creating its folder if needed. */
 async function saveLongSourceCheckpoint(
   checkpointPath: string,
   checkpoint: LongSourceCheckpoint,
@@ -3720,6 +3836,7 @@ async function saveLongSourceCheckpoint(
   await writeFile(checkpointPath, JSON.stringify(checkpoint, null, 2))
 }
 
+/** Deletes the chunk analysis progress file if it exists; errors are ignored. */
 async function clearLongSourceCheckpoint(checkpointPath: string): Promise<void> {
   try {
     if (await fileExists(checkpointPath)) {
@@ -3731,12 +3848,14 @@ async function clearLongSourceCheckpoint(checkpointPath: string): Promise<void> 
   }
 }
 
+/** Returns the text under a `## heading` in the model output, up to the next such heading, or an empty string. */
 function extractMarkedSection(raw: string, heading: string): string {
   const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const re = new RegExp(`(?:^|\\n)##\\s+${escaped}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`, "i")
   return re.exec(raw)?.[1]?.trim() ?? ""
 }
 
+/** Builds the fixed instructions for analysing one chunk of a long source and updating the running summary of the whole document. */
 export function buildChunkAnalysisSystemPrompt(
   purpose: string,
   schema: string,
@@ -3777,6 +3896,7 @@ export function buildChunkAnalysisSystemPrompt(
   ].filter(Boolean).join("\n")
 }
 
+/** Builds the message for one chunk: its position, the running summary so far, the overlap text and the chunk itself. */
 function buildChunkAnalysisUserPrompt(
   sourceIdentity: string,
   folderContext: string | undefined,
@@ -3820,6 +3940,7 @@ export function groupChunksIntoSections(
   return sections
 }
 
+/** Builds the prompt that asks the model to write pages for one section of a long source, skipping pages it already wrote before hitting the output limit. */
 export function buildLongSourceSectionPrompt(
   sourceIdentity: string,
   sectionNumber: number,
@@ -3867,6 +3988,10 @@ export function buildLongSourceSectionPrompt(
   ].filter(Boolean).join("\n")
 }
 
+/**
+ * Analyses a long source chunk by chunk, keeping a running summary and saving progress after each chunk
+ * so a stopped run can continue. A source that fits in one chunk is returned unchanged with `chunked: false`.
+ */
 async function analyzeLongSourceInChunks(
   projectPath: string,
   llmConfig: LlmConfig,
@@ -4094,6 +4219,7 @@ function buildPageMerger(llmConfig: LlmConfig): MergeFn {
   }
 }
 
+/** Builds the instructions for merging new material into an existing page without losing any facts. */
 export function buildPageMergeSystemPrompt(): string {
   return [
     "You are merging source-backed material for the same wiki page into one coherent document.",
@@ -4270,6 +4396,10 @@ async function reembedSourceSummary(
   }
 }
 
+/**
+ * Starts an ingest in the chat panel: it sends the source to the model and streams back a summary of
+ * key points for the user to discuss. Nothing is written to the wiki yet; images are saved early in the background.
+ */
 export async function startIngest(
   projectPath: string,
   sourcePath: string,
@@ -4362,6 +4492,7 @@ export async function startIngest(
   )
 }
 
+/** Writes the wiki pages from a chat ingest, holding the project lock so other writes wait. Returns the written paths. */
 export function executeIngestWrites(
   projectPath: string,
   llmConfig: LlmConfig,
@@ -4374,6 +4505,7 @@ export function executeIngestWrites(
   )
 }
 
+/** Asks the model for wiki pages based on the chat about the source, plus any extra guidance, and writes them. */
 async function executeIngestWritesImpl(
   projectPath: string,
   llmConfig: LlmConfig,

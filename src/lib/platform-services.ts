@@ -50,6 +50,7 @@ export interface DataPolicy {
   allowedClassesByProvider?: Record<string, string[]>
 }
 
+/** Returns a short version id for page text: the first 16 bytes of its SHA-256 fingerprint as hex. */
 export async function contentVersionHex(content: string): Promise<string> {
   const bytes = new TextEncoder().encode(content)
   const digest = await crypto.subtle.digest("SHA-256", bytes)
@@ -61,6 +62,7 @@ export async function contentVersionHex(content: string): Promise<string> {
   return hex
 }
 
+/** Asks the Rust core for a page's outgoing links, backlinks and links to missing pages. */
 export async function getWikiPageGraph(
   projectPath: string,
   relPath: string,
@@ -74,6 +76,10 @@ export async function getWikiPageGraph(
   })
 }
 
+/**
+ * Reports for each page whether it is written, linked and searchable.
+ * Searchable only checks that the search index has any chunks at all, not this page in particular.
+ */
 export async function getWikiReadiness(
   projectPath: string,
   relPaths: readonly string[],
@@ -112,6 +118,7 @@ export async function getWikiReadiness(
   }
 }
 
+/** Reads `.llm-wiki/data-policy.json`; returns an empty policy when the file is missing or invalid. */
 async function loadProjectDataPolicy(projectPath: string): Promise<DataPolicy> {
   try {
     const rawText = await readFile(`${normalizePath(projectPath)}/.llm-wiki/data-policy.json`)
@@ -152,6 +159,10 @@ export async function assertContentAllowedForProvider(
   )
 }
 
+/**
+ * A per-provider list in the policy decides first. Otherwise public and internal data may go anywhere,
+ * and restricted data only to Ollama or to providers the policy allows.
+ */
 export function isProviderAllowedForDataClass(
   provider: string,
   dataClass: DataClass,
@@ -169,6 +180,7 @@ export function isProviderAllowedForDataClass(
   return Boolean(policy.allowedRestrictedProviders?.includes(provider))
 }
 
+/** Returns the model settings for a role and its thinking setting; the light role has thinking off unless set otherwise. */
 export function resolveModelConfigForRole(role: ModelRole): {
   config: LlmConfig
   reasoning?: ReasoningConfig
@@ -187,6 +199,7 @@ export function resolveModelConfigForRole(role: ModelRole): {
   return { config: base, reasoning: profile?.reasoning ?? defaultReasoning }
 }
 
+/** Raises the output token limit to leave room for thinking: twice as much for medium, four times for high or max. */
 function scaleMaxTokensForReasoning(
   maxTokens: number | undefined,
   reasoning: ReasoningConfig | undefined,
@@ -215,6 +228,7 @@ export interface ModelGenerateResult {
   model: string
 }
 
+/** Sends a prompt to the model for the given role (light when not set) and returns the full answer text. Throws when no model is set or the data policy forbids it. */
 export async function generateWithModelRole(
   req: ModelGenerateRequest,
 ): Promise<ModelGenerateResult> {
@@ -286,6 +300,7 @@ export interface ModelDescribeImageRequest {
   signal?: AbortSignal
 }
 
+/** Asks the vision model to describe an image in one or two sentences, or to answer DECORATIVE for logos and dividers. */
 export async function describeImageWithModelRole(
   req: ModelDescribeImageRequest,
 ): Promise<ModelGenerateResult> {

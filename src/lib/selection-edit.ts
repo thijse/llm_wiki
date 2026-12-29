@@ -64,12 +64,14 @@ export function buildWordDiff(original: string, replacement: string): WordDiffPa
   return parts
 }
 
+/** Splits text into words, runs of spaces, single punctuation marks and single CJK characters for the word diff. */
 function tokenizeDiff(value: string): string[] {
   // Segment scripts that are commonly written without spaces by character so
   // a short CJK edit does not mark the entire sentence as replaced.
   return value.match(/\s+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) ?? []
 }
 
+/** Adds a piece to the diff, joining it to the previous piece when both have the same type. */
 function pushDiff(parts: WordDiffPart[], type: WordDiffPart["type"], value: string): void {
   const previous = parts[parts.length - 1]
   if (previous?.type === type) previous.value += value
@@ -123,6 +125,10 @@ export function findDomTextSelection(
   return snapshot(markdown, start, end)
 }
 
+/**
+ * Maps a position in the rendered page to a character position in the Markdown source, using the
+ * nearest block's source range. Returns null when the position cannot be matched.
+ */
 function domPointToSourceOffset(
   markdown: string,
   container: Node,
@@ -151,6 +157,7 @@ function domPointToSourceOffset(
   return null
 }
 
+/** Turns a selection point inside an element into a point in a text node: the start of the first text at or after that child. */
 function normalizeToTextPoint(container: Node, offset: number): [Text, number] | null {
   if (container.nodeType === Node.TEXT_NODE) {
     const text = container as Text
@@ -164,6 +171,7 @@ function normalizeToTextPoint(container: Node, offset: number): [Text, number] |
   return text ? [text, 0] : null
 }
 
+/** Finds the text in the source between `from` and `to`, first exactly and then allowing different spacing. */
 function findTextFrom(markdown: string, value: string, from: number, to: number): { start: number; end: number } | null {
   const exact = markdown.indexOf(value, from)
   if (exact >= from && exact + value.length <= to) return { start: exact, end: exact + value.length }
@@ -174,6 +182,7 @@ function findTextFrom(markdown: string, value: string, from: number, to: number)
   return { start: from + match.index, end: from + match.index + match[0].length }
 }
 
+/** Splits the source into the text before, inside and after the selected range. */
 function snapshot(markdown: string, start: number, end: number): TextSelectionSnapshot {
   return {
     prefix: markdown.slice(0, start),
@@ -182,6 +191,7 @@ function snapshot(markdown: string, start: number, end: number): TextSelectionSn
   }
 }
 
+/** Escapes characters that have a special meaning in a regular expression, so the text matches literally. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

@@ -1,3 +1,4 @@
+/** Turns a Deep Research setup problem, such as a missing search key, into a message in the user's language. */
 import type { TFunction } from "i18next"
 import type { SearchApiConfig } from "@/stores/wiki-store"
 import {

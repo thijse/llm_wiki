@@ -58,6 +58,7 @@ const SUPPORTED_SCHEMES = ["http:", "https:"] as const
 
 export type ValidateResult = { ok: true } | { ok: false; error: string }
 
+/** Checks that the proxy address is an http or https URL with a host, and returns a readable error when it is not. */
 export function validateProxyUrl(url: string): ValidateResult {
   const trimmed = url.trim()
   if (trimmed === "") return { ok: false, error: "URL is empty" }

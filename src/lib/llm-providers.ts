@@ -1,3 +1,10 @@
+/**
+ * Knows how to talk to each model service. For a given model setting it gives the address, the headers,
+ * how to build the request body, and how to read the answer, both streamed piece by piece and in one go.
+ *
+ * Most of the code handles differences between services: how they name settings, how they accept images,
+ * how they switch "thinking" (reasoning) on or off, and which settings some models refuse.
+ */
 import type { LlmConfig, ReasoningConfig } from "@/stores/wiki-store"
 import { computeContextBudget } from "@/lib/context-budget"
 import {
@@ -158,6 +165,7 @@ export function localLlmOriginHeader(): Record<string, string> {
   return { Origin: "http://localhost" }
 }
 
+/** True when the address points to this computer or a private home or office network address. */
 export function isLocalOrPrivateHttpEndpoint(endpoint: string): boolean {
   try {
     const url = new URL(endpoint)
@@ -177,6 +185,7 @@ export function isLocalOrPrivateHttpEndpoint(endpoint: string): boolean {
   }
 }
 
+/** The new text in one streamed line from an OpenAI-style service, or null when the line holds none. */
 function parseOpenAiLine(line: string): string | null {
   if (!line.startsWith("data:")) return null
   const data = line.slice(5).trim()
@@ -191,6 +200,7 @@ function parseOpenAiLine(line: string): string | null {
   }
 }
 
+/** Text from an answer's content, whether it is a plain string or a list of parts; empty for anything else. */
 function textFromUnknownContent(content: unknown): string {
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return ""
@@ -203,16 +213,19 @@ function textFromUnknownContent(content: unknown): string {
     .join("")
 }
 
+/** The answer text from a complete (not streamed) OpenAI-style response. */
 export function parseOpenAiResponse(payload: unknown): string {
   const root = payload as { choices?: Array<{ message?: { content?: unknown } }> }
   return textFromUnknownContent(root?.choices?.[0]?.message?.content)
 }
 
+/** The answer text from a complete (not streamed) Anthropic response. */
 export function parseAnthropicResponse(payload: unknown): string {
   const root = payload as { content?: unknown }
   return textFromUnknownContent(root?.content)
 }
 
+/** The answer text from a complete Gemini response, leaving out the model's thinking parts. */
 export function parseGoogleResponse(payload: unknown): string {
   const root = payload as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>
@@ -223,6 +236,10 @@ export function parseGoogleResponse(payload: unknown): string {
     .join("")
 }
 
+/**
+ * The new text in one streamed line from an Anthropic-style service. Also accepts a whole message in
+ * one line and OpenAI-shaped lines, which some gateways send.
+ */
 export function parseAnthropicLine(line: string): string | null {
   if (!line.startsWith("data:")) return null
   const data = line.slice(5).trim()
@@ -266,6 +283,7 @@ export function parseAnthropicLine(line: string): string | null {
   }
 }
 
+/** The new text in one streamed line from Gemini, joining all parts and skipping the thinking parts. */
 export function parseGoogleLine(line: string): string | null {
   if (!line.startsWith("data:")) return null
   const data = line.slice(5).trim()
@@ -327,6 +345,7 @@ function toOpenAiContent(content: string | ContentBlock[]): unknown {
   })
 }
 
+/** The basic OpenAI-style request body: the messages, the streaming flag and the sampling settings. */
 function buildOpenAiBody(
   messages: ChatMessage[],
   overrides?: RequestOverrides,
@@ -342,6 +361,7 @@ function buildOpenAiBody(
   return { messages: translated, stream: streaming, ...stripWireAgnosticOverrides(overrides) }
 }
 
+/** Removes the app's own reasoning settings, which no service understands under these names. */
 function stripWireAgnosticOverrides(
   overrides?: RequestOverrides,
 ): Omit<RequestOverrides, "reasoning" | "forceReasoningEffort"> {
@@ -349,6 +369,7 @@ function stripWireAgnosticOverrides(
   return rest
 }
 
+/** The reasoning setting to use: the caller's, else the model setting's, else automatic, adjusted to what the service supports. */
 function effectiveReasoning(config: LlmConfig, overrides?: RequestOverrides): ReasoningConfig {
   return normalizeReasoningForProvider(
     config,
@@ -356,10 +377,12 @@ function effectiveReasoning(config: LlmConfig, overrides?: RequestOverrides): Re
   )
 }
 
+/** True when the custom address is DeepSeek's own service. */
 function isDeepSeekEndpoint(config: LlmConfig): boolean {
   return /api\.deepseek\.(?:com|cn)(?:[:/]|$)/i.test(config.customEndpoint)
 }
 
+/** True for DeepSeek models (V4 and Flash) that accept the `thinking` switch. */
 function supportsDeepSeekThinkingParam(config: LlmConfig): boolean {
   return /deepseek[-_]?(?:v4|flash)(?:[-_.]|$)/i.test(config.model)
 }
@@ -368,6 +391,10 @@ const PROTECTED_EXTRA_BODY_FIELDS = new Set([
   "messages", "model", "stream", "stream_options", "__proto__", "constructor", "prototype",
 ])
 
+/**
+ * Adds the user's extra request fields for custom OpenAI-style services. Fields the app sets itself,
+ * such as the messages and the model, cannot be overwritten.
+ */
 function mergeExtraRequestBody(config: LlmConfig, body: Record<string, unknown>): void {
   if (config.provider !== "custom" || config.apiMode === "anthropic_messages") return
   for (const [key, value] of Object.entries(config.extraRequestBody ?? {})) {
@@ -375,15 +402,18 @@ function mergeExtraRequestBody(config: LlmConfig, body: Record<string, unknown>)
   }
 }
 
+/** True when the custom address is a Moonshot (Kimi) service. */
 function isKimiEndpoint(config: LlmConfig): boolean {
   return /api\.moonshot\.(ai|cn)(?:[:/]|$)/i.test(config.customEndpoint)
     || /api\.kimi\.com\/coding(?:\/|$)/i.test(config.customEndpoint)
 }
 
+/** True when the custom address is a Xiaomi MiMo service. */
 function isXiaomiMimoEndpoint(config: LlmConfig): boolean {
   return /\.?xiaomimimo\.com(?::|\/|$)/i.test(config.customEndpoint)
 }
 
+/** True for the Zhipu GLM models that can read images. */
 function isGlmVisionModel(model: string): boolean {
   const normalized = model.trim().toLowerCase()
   return /(?:^|[-_.])glm[-_.]5v[-_.]turbo(?:[-_.]|$)/i.test(normalized)
@@ -392,6 +422,7 @@ function isGlmVisionModel(model: string): boolean {
     || /(?:^|[-_.])glm[-_.]4v(?:[-_.]|$)/i.test(normalized)
 }
 
+/** True for OpenAI GPT-5 and later and o-series models on OpenAI or Azure, which refuse some older request settings. */
 function isOpenAiStrictCompletionModel(config: LlmConfig): boolean {
   if ((config.provider === "azure" || (config.provider === "custom" && isAzureOpenAiEndpoint(config.customEndpoint)))
     && config.azureModelFamily === "gpt5") {
@@ -406,6 +437,7 @@ function isOpenAiStrictCompletionModel(config: LlmConfig): boolean {
   return config.provider === "custom" && isAzureOpenAiEndpoint(config.customEndpoint)
 }
 
+/** For those strict models, renames `max_tokens` to `max_completion_tokens` and drops the sampling settings. */
 function adaptOpenAiStrictCompletionBody(config: LlmConfig, body: Record<string, unknown>): void {
   if (!isOpenAiStrictCompletionModel(config)) return
 
@@ -423,6 +455,7 @@ function adaptOpenAiStrictCompletionBody(config: LlmConfig, body: Record<string,
   delete body.top_k
 }
 
+/** Drops the temperature for Kimi, which refuses values other than its default. */
 function adaptKimiBody(config: LlmConfig, body: Record<string, unknown>): void {
   if (!isKimiEndpoint(config)) return
 
@@ -433,6 +466,7 @@ function adaptKimiBody(config: LlmConfig, body: Record<string, unknown>): void {
   delete body.temperature
 }
 
+/** Adjusts the request for Xiaomi MiMo: its name for the token limit, and its own switch for thinking. */
 function adaptXiaomiMimoBody(
   config: LlmConfig,
   body: Record<string, unknown>,
@@ -462,6 +496,7 @@ function adaptXiaomiMimoBody(
   }
 }
 
+/** Sets the thinking switch and level for Zhipu GLM 4.5 and later, which differ by version. */
 function adaptBigModelBody(
   config: LlmConfig,
   body: Record<string, unknown>,
@@ -491,6 +526,10 @@ function adaptBigModelBody(
   }
 }
 
+/**
+ * Builds the full request body for any OpenAI-style service, with the fixes for each known service and
+ * the reasoning setting in the form that service expects. Throws when the model cannot read the images sent.
+ */
 function buildOpenAiCompatibleBody(
   config: LlmConfig,
   messages: ChatMessage[],
@@ -632,6 +671,7 @@ function flattenAnthropicSystem(content: string | ContentBlock[]): string {
     .join("")
 }
 
+/** The Anthropic system prompt as one text block marked for caching; nothing when there is no system text. */
 function buildAnthropicSystem(systemText: string): unknown[] | undefined {
   if (!systemText) return undefined
   // Anthropic Messages wire only. OpenAI/Gemini-compatible providers
@@ -646,6 +686,7 @@ function buildAnthropicSystem(systemText: string): unknown[] | undefined {
   ]
 }
 
+/** The basic Anthropic request body, with the system prompt apart and a default limit of 4096 answer tokens. */
 function buildAnthropicBody(
   messages: ChatMessage[],
   overrides?: RequestOverrides,
@@ -677,6 +718,10 @@ function buildAnthropicBody(
   }
 }
 
+/**
+ * Adds the thinking setting to the Anthropic body, as an effort level for newer models or a token budget
+ * for older ones. Sampling settings are dropped when thinking is on, as Anthropic requires.
+ */
 function buildAnthropicBodyWithReasoning(
   config: LlmConfig,
   messages: ChatMessage[],
@@ -726,6 +771,7 @@ function buildAnthropicBodyWithReasoning(
   return body
 }
 
+/** True when any message carries an image. */
 function hasImageContent(messages: ChatMessage[]): boolean {
   return messages.some((m) =>
     Array.isArray(m.content) && m.content.some((block) => block.type === "image"),
@@ -768,6 +814,7 @@ function requiresBearerAuth(url: string): boolean {
   )
 }
 
+/** True when the address is on one of MiniMax's own hosts. */
 function isMiniMaxAnthropicHost(url: string): boolean {
   try {
     const parsed = new URL(url)
@@ -777,6 +824,7 @@ function isMiniMaxAnthropicHost(url: string): boolean {
   }
 }
 
+/** Points a bare or version-only MiniMax address at its `/anthropic` path; other addresses stay as they are. */
 function normalizeMiniMaxAnthropicBase(base: string): string {
   if (!isMiniMaxAnthropicHost(base)) return base
 
@@ -796,6 +844,7 @@ function normalizeMiniMaxAnthropicBase(base: string): string {
   return base
 }
 
+/** True when the address is MiniMax's own Anthropic-style service. */
 function isOfficialMiniMaxAnthropicUrl(url: string): boolean {
   if (!isMiniMaxAnthropicHost(url)) return false
   try {
@@ -806,10 +855,12 @@ function isOfficialMiniMaxAnthropicUrl(url: string): boolean {
   }
 }
 
+/** True for the MiniMax-M3 model, the only MiniMax model here that reads images. */
 function isMiniMaxM3Model(model: string): boolean {
   return /^minimax-m3(?:[-_.]|$)/i.test(model.trim())
 }
 
+/** Throws a clear message when images are sent to a MiniMax model that cannot read them. */
 function assertMiniMaxImageSupport(url: string, model: string, messages: ChatMessage[]): void {
   if (!isOfficialMiniMaxAnthropicUrl(url) || !hasImageContent(messages) || isMiniMaxM3Model(model)) return
   throw new Error(
@@ -817,6 +868,7 @@ function assertMiniMaxImageSupport(url: string, model: string, messages: ChatMes
   )
 }
 
+/** Throws a clear message when images are sent to a Zhipu GLM model that cannot read them. */
 function assertBigModelImageSupport(config: LlmConfig, messages: ChatMessage[]): void {
   if (!isBigModelEndpoint(config.customEndpoint) || !hasImageContent(messages) || isGlmVisionModel(config.model)) return
   throw new Error(
@@ -824,6 +876,7 @@ function assertBigModelImageSupport(config: LlmConfig, messages: ChatMessage[]):
   )
 }
 
+/** Whether the chosen model can be sent images. Unknown models are assumed to accept them. */
 export function supportsImageInput(config: LlmConfig): boolean {
   if (config.provider === "codex-cli") return false
   if (config.provider === "minimax") return isMiniMaxM3Model(config.model)
@@ -855,6 +908,7 @@ export function buildAnthropicUrl(base: string): string {
   return `${trimmed}/v1/messages`
 }
 
+/** The headers for an Anthropic-style request, with the key sent the way that service expects. */
 function buildAnthropicHeaders(config: LlmConfig, url: string): Record<string, string> {
   const apiKey = config.apiKey
   const base: Record<string, string> = {
@@ -890,11 +944,16 @@ function toGoogleParts(content: string | ContentBlock[]): unknown[] {
   })
 }
 
+/** The text of a system message for Gemini; images are left out. */
 function flattenGoogleSystemParts(content: string | ContentBlock[]): string {
   if (typeof content === "string") return content
   return content.map((b) => (b.type === "text" ? b.text : "")).join("")
 }
 
+/**
+ * Builds a Gemini request body: the conversation, the system prompt, and the sampling and thinking
+ * settings under Gemini's own names.
+ */
 function buildGoogleBody(
   config: LlmConfig,
   messages: ChatMessage[],
@@ -976,6 +1035,7 @@ export function deriveAnthropicMaxTokens(maxContextSize: number | undefined): nu
   return Math.max(1, Math.min(16_384, Math.floor(responseReserve / 3)))
 }
 
+/** Everything needed to call the chosen model service: address, headers, request builder and answer readers. */
 export function getProviderConfig(config: LlmConfig): ProviderConfig {
   const { provider, apiKey, model, ollamaUrl, customEndpoint } = config
   const streaming = config.streamingEnabled !== false

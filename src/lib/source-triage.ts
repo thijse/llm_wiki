@@ -112,10 +112,12 @@ const TRIAGE_INBOX_HEADER: readonly string[] = [
   "Holds uncertain items out of raw/sources/ until you choose Work, Personal, or Leave out in Review -> Triage.",
 ]
 
+/** Path of the project's `.llm-wiki/triage-cache.json` file. */
 function triageCachePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/triage-cache.json`
 }
 
+/** Path of the project's `.llm-wiki/triage-inbox.json` file. */
 function triageInboxPath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/triage-inbox.json`
 }
@@ -136,6 +138,7 @@ const SIGNATURE_SPLIT_RE =
 const PHONE_RE =
   /(?:\+?\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}(?:[\s.-]\d{1,4})?/g
 
+/** Masks keys, tokens, passwords and phone numbers, and removes meeting join details and a trailing email signature. */
 export function redactSensitiveText(text: string): string {
   let out = text
   for (const re of SECRET_PATTERNS) {
@@ -147,6 +150,10 @@ export function redactSensitiveText(text: string): string {
   return out.replace(/\n{3,}/g, "\n\n").trim()
 }
 
+/**
+ * Recognizes items that are not worth reading without asking a model: mailing lists, mails to 50 or more people,
+ * Teams system feeds, empty bodies, and short greetings or call logs. Returns the reason when it finds one.
+ */
 export function isBulkOrNoiseSource(item: {
   id?: string
   title?: string
@@ -190,6 +197,7 @@ export function isBulkOrNoiseSource(item: {
   return { noise: false }
 }
 
+/** Reads the saved verdicts by key; returns an empty object when the file is missing or unreadable. */
 export async function loadTriageCache(projectPath: string): Promise<Record<string, TriageVerdict>> {
   const path = triageCachePath(projectPath)
   if (!(await fileExists(path).catch(() => false))) return {}
@@ -207,6 +215,7 @@ export async function loadTriageCache(projectPath: string): Promise<Record<strin
   }
 }
 
+/** Writes the verdicts back, keeping the comments that the user added to the file. */
 export async function saveTriageCache(
   projectPath: string,
   cache: Record<string, TriageVerdict>,
@@ -224,6 +233,7 @@ export async function saveTriageCache(
   )
 }
 
+/** Reads the items waiting for the user's decision; returns an empty list when the file is missing or unreadable. */
 export async function loadTriageInbox(projectPath: string): Promise<TriageInboxItem[]> {
   const path = triageInboxPath(projectPath)
   if (!(await fileExists(path).catch(() => false))) return []
@@ -236,6 +246,7 @@ export async function loadTriageInbox(projectPath: string): Promise<TriageInboxI
   }
 }
 
+/** Writes the waiting items back, keeping the comments that the user added to the file. */
 export async function saveTriageInbox(
   projectPath: string,
   items: readonly TriageInboxItem[],
@@ -253,10 +264,15 @@ export async function saveTriageInbox(
   )
 }
 
+/** Cache key for an item: the plugin id and the item id, joined with `::`. */
 function cacheKey(pluginId: string, id: string): string {
   return `${pluginId}::${id}`
 }
 
+/**
+ * Picks up to `limit` earlier verdicts that look like this item, by shared title words and participants.
+ * Verdicts the user made count much more; they are shown to the model as examples.
+ */
 export function selectPrecedents(
   cache: Readonly<Record<string, TriageVerdict>>,
   item: { id: string; title: string; participants?: readonly string[] },
@@ -293,6 +309,7 @@ export function selectPrecedents(
     .map((s) => s.verdict)
 }
 
+/** Takes the JSON object from a model answer, also inside a code fence; null when there is no valid object. */
 function parseJsonObjectFromModel(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim()
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
@@ -308,6 +325,7 @@ function parseJsonObjectFromModel(raw: string): Record<string, unknown> | null {
   }
 }
 
+/** Builds the Markdown summary for a kept item: the key fact, asks, people's roles and the attachments worth keeping. */
 export function formatInShortBlock(verdict: Pick<TriageVerdict, "knowledge" | "asks" | "peopleRoles" | "attachmentNotes">): string {
   const lines: string[] = []
   if (verdict.knowledge?.trim()) {
@@ -342,12 +360,17 @@ export function formatInShortBlock(verdict: Pick<TriageVerdict, "knowledge" | "a
   return lines.join("\n").trim()
 }
 
+/** Personal items and items of no value are skipped, unsure ones go to the inbox, the rest are kept as high or low value. */
 function actionFromVerdict(verdict: TriageVerdict): "high" | "low" | "skip" | "inbox" {
   if (verdict.scope === "personal" || verdict.value === "none") return "skip"
   if (verdict.scope === "unsure" || verdict.value === "unsure") return "inbox"
   return verdict.value === "low" ? "low" : "high"
 }
 
+/**
+ * Decides for each item whether to keep, skip or hold it for the user. Noise is skipped, unchanged items reuse the
+ * saved verdict, and others ask the light model (then the medium one when unsure) only when AI is turned on.
+ */
 export async function triageSourceCandidates(
   projectPath: string,
   pluginId: string,
@@ -551,6 +574,7 @@ export async function triageSourceCandidates(
   return decisions
 }
 
+/** Copies the valid fields of the model's answer onto the verdict and keeps the earlier values where the answer is missing or invalid. */
 function mergeModelTriageResult(
   base: TriageVerdict,
   parsed: Record<string, unknown>,
@@ -613,6 +637,7 @@ function mergeModelTriageResult(
   }
 }
 
+/** Returns the cache file text for editing, with the explanation header added; an empty cache when the file is missing. */
 export async function readTriageCacheFileText(projectPath: string): Promise<string> {
   const path = triageCachePath(projectPath)
   const existing = await readFile(path).catch(() => null)

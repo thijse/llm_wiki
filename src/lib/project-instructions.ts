@@ -8,10 +8,12 @@ import { normalizePath } from "@/lib/path-utils"
 
 export type ProjectInstructionFile = "schema.md" | "purpose.md"
 
+/** The path of the instruction file in the project root. */
 export function projectInstructionPath(projectPath: string, file: ProjectInstructionFile): string {
   return `${normalizePath(projectPath).replace(/\/+$/, "")}/${file}`
 }
 
+/** The file's text, or an empty string when it cannot be read. */
 async function readOrEmpty(path: string): Promise<string> {
   try {
     return await readFile(path)

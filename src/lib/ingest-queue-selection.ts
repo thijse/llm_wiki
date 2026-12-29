@@ -1,3 +1,4 @@
+/** Keeps the rows the user selected in the ingest queue list in step with the tasks that are still in the queue. */
 import type { IngestTask } from "@/lib/ingest-queue"
 
 /**

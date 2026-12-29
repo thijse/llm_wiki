@@ -39,20 +39,24 @@ import { normalizePath } from "@/lib/path-utils"
 
 const PASSTHROUGH_RE = /^(https?:|data:|blob:|file:|tauri:)/i
 
+/** Removes slashes at the end of a path. */
 function trimTrailingSlash(path: string): string {
   return path.replace(/\/+$/, "")
 }
 
+/** Lowercases Windows paths (those starting with a drive letter) so they compare without regard to case. */
 function comparePath(path: string): string {
   return /^[a-zA-Z]:/.test(path) ? path.toLowerCase() : path
 }
 
+/** Tells whether the path is the project folder or lies inside it. */
 function isInsideProject(path: string, projectPath: string): boolean {
   const root = comparePath(trimTrailingSlash(normalizePath(projectPath)))
   const candidate = comparePath(trimTrailingSlash(normalizePath(path)))
   return candidate === root || candidate.startsWith(`${root}/`)
 }
 
+/** Decodes %20 style codes in an image path; if the codes are invalid, the path is returned as it was. */
 function decodePathSrc(src: string): string {
   try {
     return decodeURIComponent(src)

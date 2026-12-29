@@ -1,3 +1,7 @@
+/**
+ * Remembers which sources were already ingested and with what content, so that an unchanged source
+ * is not sent to the model again. The record lives in `.llm-wiki/ingest-cache.json`.
+ */
 import { readFile, writeFile, fileExists } from "@/commands/fs"
 import { normalizePath, isAbsolutePath } from "@/lib/path-utils"
 
@@ -17,6 +21,7 @@ interface CacheData {
   entries: Record<string, CacheEntry> // keyed by source filename
 }
 
+/** The SHA-256 fingerprint of the text, as hex. */
 async function sha256(content: string): Promise<string> {
   const encoder = new TextEncoder()
   const data = encoder.encode(content)
@@ -25,10 +30,12 @@ async function sha256(content: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("")
 }
 
+/** Where the project's ingest cache file is stored. */
 function cachePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-cache.json`
 }
 
+/** Reads the cache file; starts with an empty cache when the file is missing or broken. */
 async function loadCache(projectPath: string): Promise<CacheData> {
   try {
     const raw = await readFile(cachePath(projectPath))
@@ -44,6 +51,7 @@ export async function listIngestedSourceIdentities(projectPath: string): Promise
   return Object.keys(cache.entries)
 }
 
+/** Writes the cache file. A failed write is ignored: the worst result is that a source is ingested again. */
 async function saveCache(projectPath: string, cache: CacheData): Promise<void> {
   try {
     await writeFile(cachePath(projectPath), JSON.stringify(cache, null, 2))

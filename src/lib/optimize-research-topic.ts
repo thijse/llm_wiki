@@ -1,3 +1,7 @@
+/**
+ * Turns a knowledge gap found in the wiki into a research topic and a few web search queries,
+ * by asking the language model with the wiki's purpose and overview as background.
+ */
 import { streamChat } from "./llm-client"
 import type { LlmConfig } from "@/stores/wiki-store"
 import { buildLanguageDirective } from "./output-language"

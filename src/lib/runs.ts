@@ -96,6 +96,7 @@ export type RunOp =
 export const MAX_LOG_LINES = 200
 export const MAX_FINISHED_RUNS = 20
 
+/** Makes a new run id from the time and a few random characters. */
 export function newRunId(now = Date.now()): string {
   return `run-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
@@ -162,6 +163,7 @@ export function pathKey(path: string): string {
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//") ? normalized.toLowerCase() : normalized
 }
 
+/** Tells whether two project paths point to the same project, ignoring slash style and letter case on Windows. */
 export function sameProject(a: string, b: string): boolean {
   return pathKey(a) === pathKey(b)
 }
@@ -241,6 +243,7 @@ export function runsToResume(runs: RunRecord[]): RunRecord[] {
   )
 }
 
+/** Checks that a value read from disk has the main fields of a run record. */
 function isRunRecord(value: unknown): value is RunRecord {
   return (
     typeof value === "object" &&

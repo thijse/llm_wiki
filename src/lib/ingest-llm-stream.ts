@@ -1,3 +1,7 @@
+/**
+ * The model call used during ingest. It wraps the normal chat stream and adds
+ * one retry for thinking models that return only reasoning and no answer.
+ */
 import { streamChat } from "@/lib/llm-client"
 import type { RequestOverrides } from "@/lib/llm-providers"
 import type { LlmConfig } from "@/stores/wiki-store"

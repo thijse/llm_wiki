@@ -1,3 +1,4 @@
+/** Checks and cleans up the model service address that the user types in the settings. */
 import { isAzureOpenAiEndpoint } from "@/lib/azure-openai"
 
 /**
@@ -39,6 +40,10 @@ const ALWAYS_WRONG_TAILS = /\/+(chat\/completions|embeddings)\/?$/i
 // configured mode is chat_completions.
 const MESSAGES_TAIL = /\/+messages\/?$/i
 
+/**
+ * Cleans up an address for the given request style and returns the cleaned address with a warning
+ * for the user when something looks wrong. Badly formed addresses are returned with only the trailing slashes removed.
+ */
 export function normalizeEndpoint(raw: string, mode: EndpointMode): NormalizedEndpoint {
   const trimmed = (raw ?? "").trim()
   if (!trimmed) return { normalized: "", changed: false }

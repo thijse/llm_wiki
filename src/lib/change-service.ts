@@ -36,6 +36,7 @@ export interface ChangeReceipt {
   note?: string
 }
 
+/** Cleans up a page path and throws unless it points inside wiki/, so a change cannot reach other folders or the app's own .llm-wiki folder. */
 function assertWikiPagePath(relPath: string): string {
   const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "").trim()
   if (
@@ -47,6 +48,7 @@ function assertWikiPagePath(relPath: string): string {
   return norm
 }
 
+/** Tells whether a page blocks edits by this automated author, through a no-agents marker or its protected_from list. The user is never blocked. */
 function isProtectedFromAuthor(content: string, author: string): boolean {
   if (author === "user" || author === "external") return false
   if (isProtectedFromIngest(content) && /<!--\s*llm-wiki:no-agents\s*-->/i.test(content)) {
@@ -62,12 +64,14 @@ function isProtectedFromAuthor(content: string, author: string): boolean {
   })
 }
 
+/** Tells whether the author owns an owned section: llm-wiki sections belong to ingest, others to the plugin or librarian named in the key. */
 function authorOwnsSection(author: string, sectionKey: string): boolean {
   const owner = sectionKey.split(":")[0] ?? ""
   if (owner === "llm-wiki") return author === "ingest"
   return author === `plugin:${owner}` || author === `librarian:${owner}` || author === `maintenance:${owner}`
 }
 
+/** Returns the key of the first owned section that another author owns and that the new content does not keep unchanged, or null if there is none. */
 function modifiesForeignOwnedSection(
   existingContent: string,
   newContent: string,
@@ -82,6 +86,7 @@ function modifiesForeignOwnedSection(
   return null
 }
 
+/** Adds a suggestion or discussion item to the review queue and returns its id. A suggestion can carry the change the user may apply. */
 async function addReviewEntry(
   projectPath: string,
   type: "suggestion" | "discussion",
@@ -137,6 +142,7 @@ export async function applyProposedChange(projectPath: string, change: ProposedC
   await withWriteAuthor(who, () => writeFile(fullPath, change.content ?? ""))
 }
 
+/** Handles a list of page changes from one author: each is written, sent to review as a proposal or discussion, or only previewed, and a receipt is returned per change. */
 export async function submitChangeset(options: {
   projectPath: string
   author: string

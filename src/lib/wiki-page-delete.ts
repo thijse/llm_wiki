@@ -112,6 +112,7 @@ export async function cascadeDeleteWikiPage(
   }
 }
 
+/** Returns all markdown files in a file tree, including those in subfolders. */
 function flattenMd(nodes: readonly FileNode[]): FileNode[] {
   const out: FileNode[] = []
   function walk(ns: readonly FileNode[]): void {
@@ -134,6 +135,7 @@ export interface CascadeDeleteResult {
   rewrittenFiles: number
 }
 
+/** Removes deleted pages from review items. A failure only logs a warning, so it cannot stop the delete. */
 async function pruneDeletedPagesFromReviews(
   projectPath: string,
   deletedPaths: readonly string[],

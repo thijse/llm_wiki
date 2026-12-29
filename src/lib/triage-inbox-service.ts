@@ -1,3 +1,10 @@
+/**
+ * Settles items in the triage inbox, the list of imported items the triage
+ * step was unsure about. The user's choice is saved as a verdict that later
+ * runs reuse. A valuable work item is then added as a source, and a less
+ * valuable one goes to the triage digest page. It also reads and saves the
+ * exclusion rules file for the triage screen.
+ */
 import { loadSourceExclusions, readSourceExclusionsText, saveSourceExclusionsText } from "@/lib/source-exclusions"
 import { submitSourceBatch } from "@/lib/source-submission"
 import { appendToTriageDigest, digestSummary } from "@/lib/triage-digest"
@@ -15,10 +22,15 @@ import {
 
 export type TriageResolutionAction = "work-high" | "work-low" | "personal" | "skip"
 
+/** Returns the items waiting for the user's decision. */
 export async function getTriageInboxItems(projectPath: string): Promise<TriageInboxItem[]> {
   return loadTriageInbox(projectPath)
 }
 
+/**
+ * Saves the user's choice as a locked verdict and removes the item from the inbox. A high-value work item
+ * is submitted as a source, a low-value one is added to the digest; returns the items still waiting.
+ */
 export async function resolveTriageInboxItem(
   projectPath: string,
   pluginId: string,
@@ -102,6 +114,7 @@ export async function resolveTriageInboxItem(
   return remaining
 }
 
+/** Returns the exclusion file's text for editing together with the patterns it holds. */
 export async function getExcludeFileState(projectPath: string): Promise<{
   text: string
   patterns: string[]
@@ -113,6 +126,7 @@ export async function getExcludeFileState(projectPath: string): Promise<{
   return { text, patterns }
 }
 
+/** Saves the edited exclusion file and returns its final text and patterns. */
 export async function saveExcludeFileState(
   projectPath: string,
   text: string,

@@ -165,6 +165,7 @@ interface Section {
   headingPath: string
 }
 
+/** Cuts the page body at each Markdown heading outside code blocks and records each section's heading path and start position. */
 function splitIntoSections(body: string, bodyOffset: number): Section[] {
   const lines = body.split("\n")
   const sections: Section[] = []
@@ -293,6 +294,7 @@ interface Atom {
   kind: "code" | "table" | "paragraph" | "blank"
 }
 
+/** Splits a section into code blocks, tables, paragraphs and blank runs; code blocks and tables are marked as never to be split. */
 function tokenizeAtoms(text: string): Atom[] {
   const atoms: Atom[] = []
   const lines = text.split("\n")
@@ -584,6 +586,7 @@ function applyOverlap(pieces: Piece[], opts: ChunkingOptions): Piece[] {
   return out
 }
 
+/** Drops the start of the overlap text up to the first sentence end, or else the first space, so the overlap does not begin mid-word. */
 function snapOverlapHead(tail: string): string {
   // Walk FORWARD through `tail` to find the first clean start-of-unit
   // boundary (end of a sentence, newline, whitespace) and keep everything

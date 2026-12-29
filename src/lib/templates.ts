@@ -1,3 +1,7 @@
+/**
+ * The starting templates offered when the user creates a new wiki: research, reading, personal, business
+ * and general. Each one gives the first `schema.md` and `purpose.md` text and the extra folders to create.
+ */
 export interface WikiTemplate {
   id: string
   name: string
@@ -645,6 +649,7 @@ export const templates: WikiTemplate[] = [
   generalTemplate,
 ]
 
+/** The template with this id. Throws when there is no such template. */
 export function getTemplate(id: string): WikiTemplate {
   const found = templates.find((t) => t.id === id)
   if (!found) {

@@ -19,14 +19,17 @@ export interface TriageDigestEntry {
 
 type DigestStore = Record<string, Record<string, TriageDigestEntry>>
 
+/** The plugin id with characters that are unsafe in a file name replaced by `_`. */
 function safePluginId(pluginId: string): string {
   return pluginId.replace(/[^a-zA-Z0-9._-]/g, "_")
 }
 
+/** Where a plugin's saved digest lines are kept. */
 function storePath(projectPath: string, pluginId: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/triage-digests/${safePluginId(pluginId)}.json`
 }
 
+/** The ISO week of a date as `YYYY-wNN`; uses today when the date is missing or not valid. */
 export function isoWeekOf(date: string | undefined, now = new Date()): string {
   const parsed = date && /^\d{4}-\d{2}-\d{2}/.test(date) ? new Date(`${date.slice(0, 10)}T12:00:00Z`) : now
   const d = Number.isNaN(parsed.getTime()) ? now : parsed
@@ -49,6 +52,7 @@ export function digestSummary(knowledge: string | undefined, content: string): s
   return body.length > 200 ? `${body.slice(0, 200).trimEnd()}...` : body
 }
 
+/** Reads a plugin's saved digest lines by week; empty when the file is missing or broken. */
 async function loadStore(projectPath: string, pluginId: string): Promise<DigestStore> {
   try {
     const parsed: unknown = JSON.parse(await readFile(storePath(projectPath, pluginId)))
@@ -60,6 +64,10 @@ async function loadStore(projectPath: string, pluginId: string): Promise<DigestS
 
 const CLASS_RANK: Record<DataClass, number> = { public: 0, internal: 1, restricted: 2 }
 
+/**
+ * Writes one week's digest as a list sorted by date. The digest takes the strictest data class of its
+ * items, so it is never shared more freely than any of them.
+ */
 export function renderDigest(pluginId: string, week: string, entries: readonly TriageDigestEntry[]): {
   title: string
   content: string

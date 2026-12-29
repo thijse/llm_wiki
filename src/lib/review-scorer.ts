@@ -40,11 +40,13 @@ export function tierForItem(type: ReviewItem["type"], score: number): ReviewTier
   return "maybe"
 }
 
+/** Turns a score from the model into a whole number from 0 to 100, or null if it is not a number. */
 function validateScore(raw: unknown): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null
   return Math.max(0, Math.min(100, Math.round(raw)))
 }
 
+/** Returns the items the model placed in this tier, or all items for "all". */
 export function itemsInTier(items: ReviewItem[], tier: ReviewTier | "all"): ReviewItem[] {
   return tier === "all" ? items : items.filter((item) => item.aiTier === tier)
 }

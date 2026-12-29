@@ -1,3 +1,7 @@
+/**
+ * The app window's way to start a duplicate page scan. The scan runs in the
+ * background worker, and this file puts its state and result in the dedup scan store.
+ */
 import { workerCall } from "@/commands/worker"
 import type { DuplicateGroup } from "@/lib/dedup"
 import { pushSettingsToWorker } from "@/lib/worker-settings"

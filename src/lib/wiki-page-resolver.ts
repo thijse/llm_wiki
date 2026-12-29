@@ -1,3 +1,8 @@
+/**
+ * Turns the page names and source names written in a page's frontmatter into
+ * real file paths, so the app can open them. It looks them up in an index of
+ * the project's file tree, built once, by full path and by file name.
+ */
 import type { FileNode } from "@/types/wiki"
 
 export interface ProjectPathIndexEntry {
@@ -10,10 +15,12 @@ export interface ProjectPathIndex {
   filesByName: ReadonlyMap<string, readonly ProjectPathIndexEntry[]>
 }
 
+/** Returns an index with no files, for use before the project tree is loaded. */
 export function createEmptyProjectPathIndex(): ProjectPathIndex {
   return { byPath: new Map(), filesByName: new Map() }
 }
 
+/** Indexes every file and folder by path, and every file by name, in tree order; a path seen twice is indexed once. */
 export function buildProjectPathIndexFromTree(tree: FileNode[]): ProjectPathIndex {
   const byPath = new Map<string, ProjectPathIndexEntry>()
   const filesByName = new Map<string, ProjectPathIndexEntry[]>()
@@ -66,6 +73,7 @@ export type SourceReferenceResolution =
   | { kind: "local"; path: string }
   | { kind: "missing" }
 
+/** Treats a web address as an external link; otherwise looks for the source file in the project and reports it as missing when not found. */
 export function resolveSourceReference(
   index: ProjectPathIndex,
   ref: string,
@@ -192,11 +200,13 @@ export function resolveSourceName(
   return findInTreeByName(index, ref, `${sourcesRoot}/`)
 }
 
+/** Returns the path when exactly this path is in the index, otherwise null. */
 function findInTreeByPath(index: ProjectPathIndex, targetPath: string): string | null {
   const found = index.byPath.get(targetPath)
   return found?.path ?? null
 }
 
+/** Returns the cleaned address for an http or https URL with a host and no password; null for anything else. */
 function normalizeHttpUrl(ref: string): string | null {
   if (/[\u0000-\u001f\u007f]/u.test(ref)) return null
   try {

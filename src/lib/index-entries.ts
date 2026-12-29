@@ -24,10 +24,12 @@ const TOP_END = "<!-- index-entries:top:end -->"
 const MORE_START = "<!-- index-entries:more:start -->"
 const MORE_END = "<!-- index-entries:more:end -->"
 
+/** Squeezes text onto one line, breaks up `]]` so it cannot close a link early, and cuts it to `max` characters. */
 function oneLine(text: string, max: number): string {
   return text.replace(/\s+/g, " ").replace(/\]\]/g, "] ]").trim().slice(0, max)
 }
 
+/** True for a plain object, not null and not a list. */
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
 }
@@ -69,6 +71,10 @@ export function parseIndexEntries(raw: unknown): IndexEntry[] {
   return out
 }
 
+/**
+ * Collects the entries of all plugins for pages that still exist, keeps the highest priority entry per
+ * page, and sorts by priority and then by title.
+ */
 function sortEntries(store: IndexEntryStore, exists: (path: string) => boolean): IndexEntry[] {
   const all = Object.keys(store)
     .sort()
@@ -83,6 +89,7 @@ function sortEntries(store: IndexEntryStore, exists: (path: string) => boolean):
   return [...unique.values()].sort((a, b) => b.priority - a.priority || a.title.localeCompare(b.title))
 }
 
+/** One bullet line in `index.md`: a link to the page, its title and, when present, its description. */
 function entryLine(e: IndexEntry): string {
   const target = e.path.replace(/^wiki\//i, "").replace(/\.md$/i, "")
   return `- [[${target}]] — ${e.title}${e.description ? `: ${e.description}` : ""}`
@@ -99,6 +106,10 @@ export function splitIndexEntries(
   return { top, more: sorted.filter((e) => !topPaths.has(e.path)) }
 }
 
+/**
+ * Replaces the text from the start marker to the end marker with `block`, or removes it when `block` is null.
+ * Reports `found: false` and changes nothing when the markers are missing.
+ */
 function replaceBlock(text: string, start: string, end: string, block: string | null): { text: string; found: boolean } {
   const s = text.indexOf(start)
   const e = text.indexOf(end)
@@ -111,6 +122,7 @@ function replaceBlock(text: string, start: string, end: string, block: string | 
   return { text: `${before}${block}${after}`, found: true }
 }
 
+/** Inserts the block right after the page's first `#` heading, or after the front matter when there is no heading. */
 function insertAfterHeading(text: string, block: string): string {
   const fm = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)
   const fmEnd = fm ? fm[0].length : 0
@@ -121,6 +133,7 @@ function insertAfterHeading(text: string, block: string): string {
   return `${before}${block}\n${after ? `\n${after}` : ""}`
 }
 
+/** Inserts the block before the "Recently Updated" heading, or at the end when that heading is missing. */
 function insertBeforeRecent(text: string, block: string): string {
   const match = /^## Recently Updated\s*$/m.exec(text)
   if (!match) return `${text.trimEnd()}\n\n${block}\n`

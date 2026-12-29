@@ -1,3 +1,7 @@
+/**
+ * Sorts files into kinds such as markdown, code, image or document by their extension.
+ * The app uses the kind to decide how to show a file and whether it can be read as text.
+ */
 export type FileCategory =
   | "markdown"
   | "text"
@@ -137,6 +141,7 @@ const EXT_MAP: Record<string, FileCategory> = {
   ndjson: "data",
 }
 
+/** Returns the kind of a file from its extension, or from its whole name for files such as Dockerfile. Unknown types give "unknown". */
 export function getFileCategory(filePath: string): FileCategory {
   // Strip the directory first (like getFileExtension) so basename entries such as
   // "dockerfile"/"makefile" resolve; fall back to the basename when there's no dot.
@@ -145,6 +150,7 @@ export function getFileCategory(filePath: string): FileCategory {
   return EXT_MAP[ext] ?? "unknown"
 }
 
+/** Tells whether files of this kind can be shown as plain text. */
 export function isTextReadable(category: FileCategory): boolean {
   return ["markdown", "text", "code", "data"].includes(category)
 }
@@ -174,19 +180,23 @@ export const EXTRACTED_TEXT_PREVIEW_EXTENSIONS = new Set([
   "org",
 ])
 
+/** Returns the lowercase extension of the file name, or an empty string if it has none. */
 export function getFileExtension(filePath: string): string {
   const fileName = filePath.split(/[\\/]/).pop() ?? ""
   return fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() ?? "" : ""
 }
 
+/** Tells whether the file is a document, such as a PDF or Word file, whose preview shows its extracted text. */
 export function isExtractedTextPreviewFile(filePath: string): boolean {
   return EXTRACTED_TEXT_PREVIEW_EXTENSIONS.has(getFileExtension(filePath))
 }
 
+/** Tells whether files of this kind are binary and cannot be shown as text; unknown kinds count as binary. */
 export function isBinary(category: FileCategory): boolean {
   return ["image", "video", "audio", "document", "unknown"].includes(category)
 }
 
+/** Returns the language name used for syntax colouring, based on the file extension. */
 export function getCodeLanguage(filePath: string): string {
   const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
   const langMap: Record<string, string> = {

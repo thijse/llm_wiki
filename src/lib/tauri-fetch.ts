@@ -30,6 +30,7 @@ type PluginRequestInit = RequestInit & {
   }
 }
 
+/** Adds the option to accept invalid certificates to a request, but only when a proxy is in use and the user turned that option on for it. */
 export function withProxyTlsSettings(
   init: RequestInit | undefined,
   proxy: ProxyConfig,

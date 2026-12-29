@@ -1,3 +1,10 @@
+/**
+ * Search in local files through AnyTXT, a desktop program that indexes the text of files on this computer.
+ * The Rust core sends the actual request; this file fills in default settings and prepares the queries.
+ *
+ * AnyTXT works best with short keyword searches, so when a model is set up the queries are first
+ * rewritten into keywords by the model. Results from several queries are merged without duplicates.
+ */
 import { invoke } from "@/commands/host"
 import type { AnyTxtConfig, LlmConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
@@ -10,6 +17,10 @@ export const DEFAULT_ANYTXT_FILTER_EXT = "*"
 export const DEFAULT_ANYTXT_LIMIT = 20
 const ANYTXT_QUERY_LIMIT = 3
 
+/**
+ * Fills every AnyTXT setting with a usable value. Search counts as switched on when it was never
+ * set either way but an address is filled in.
+ */
 export function normalizeAnyTxtConfig(config?: AnyTxtConfig, _projectPath?: string): Required<AnyTxtConfig> {
   return {
     enabled: config?.enabled ?? Boolean(config?.endpoint?.trim()),
@@ -20,11 +31,13 @@ export function normalizeAnyTxtConfig(config?: AnyTxtConfig, _projectPath?: stri
   }
 }
 
+/** True when AnyTXT search is switched on and has an address to call. */
 export function hasConfiguredAnyTxt(config?: AnyTxtConfig): boolean {
   const resolved = normalizeAnyTxtConfig(config)
   return Boolean(resolved.enabled && resolved.endpoint.trim())
 }
 
+/** Runs one AnyTXT search through the Rust core; returns nothing for an empty query or when search is off. */
 export async function anyTxtSearch(
   query: string,
   config?: AnyTxtConfig,
@@ -41,6 +54,10 @@ export async function anyTxtSearch(
   })
 }
 
+/**
+ * Turns one or more topics into keyword queries, runs each one and merges the results, dropping
+ * duplicates. Stops as soon as `maxResults` results are collected.
+ */
 export async function anyTxtSearchSmart(
   query: string | string[],
   config?: AnyTxtConfig,
@@ -69,6 +86,10 @@ export async function anyTxtSearchSmart(
   return allResults
 }
 
+/**
+ * Cleans up the queries and, when a model is set up, puts the model's keyword versions first.
+ * If the model call fails, the original queries are used.
+ */
 export async function prepareAnyTxtQueries(queries: string[], llmConfig?: LlmConfig): Promise<string[]> {
   const cleanQueries = uniqueAnyTxtQueries(queries)
   if (cleanQueries.length === 0) return []
@@ -84,6 +105,7 @@ export async function prepareAnyTxtQueries(queries: string[], llmConfig?: LlmCon
   }
 }
 
+/** Asks the model to rewrite the topics as one to three keyword searches; keeps the originals when it gives none back. */
 export async function rewriteAnyTxtQueries(queries: string[], llmConfig: LlmConfig): Promise<string[]> {
   const cleanQueries = uniqueAnyTxtQueries(queries)
   if (cleanQueries.length === 0) return []
@@ -120,6 +142,10 @@ export async function rewriteAnyTxtQueries(queries: string[], llmConfig: LlmConf
   return rewritten.length > 0 ? rewritten : cleanQueries
 }
 
+/**
+ * Reads the model's answer as a JSON list of queries. When that fails, each line counts as one query,
+ * with bullets and numbering removed.
+ */
 export function parseAnyTxtQueryRewrite(output: string): string[] {
   const stripped = output
     .replace(/```(?:json)?/gi, "")
@@ -143,6 +169,7 @@ export function parseAnyTxtQueryRewrite(output: string): string[] {
     .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)]|QUERY:)\s*/i, "").trim()))
 }
 
+/** Trims quotes and spaces, drops empty and repeated queries (ignoring case), and keeps at most `limit`. */
 export function uniqueAnyTxtQueries(queries: string[], limit: number = ANYTXT_QUERY_LIMIT): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -158,18 +185,21 @@ export function uniqueAnyTxtQueries(queries: string[], limit: number = ANYTXT_QU
   return out
 }
 
+/** Uses the default local address when none is given, and adds `http://` when the address has no scheme. */
 function normalizeAnyTxtEndpoint(endpoint?: string): string {
   const trimmed = endpoint?.trim() || DEFAULT_ANYTXT_ENDPOINT
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   return `http://${trimmed}`
 }
 
+/** Turns the result limit into a whole number from 1 to 100; uses the default when it is not a number. */
 function clampAnyTxtLimit(limit: unknown): number {
   const parsed = typeof limit === "number" ? limit : Number(limit)
   if (!Number.isFinite(parsed)) return DEFAULT_ANYTXT_LIMIT
   return Math.min(100, Math.max(1, Math.floor(parsed)))
 }
 
+/** The folder filter to use when none is set: the root folder on Unix-like systems, empty on Windows. */
 function defaultAnyTxtFilterDir(projectPath?: string): string {
   const pp = projectPath ? normalizePath(projectPath) : ""
   // AnyTXT treats omitted filterDir differently across platforms. For

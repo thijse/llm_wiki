@@ -1,3 +1,7 @@
+/**
+ * Checks the structure of the wiki without a language model: pages nobody links to, links to pages
+ * that do not exist, and pages without any links. For broken links it suggests the most similar existing page.
+ */
 export interface StructuralLintPage {
   shortName: string
   slug: string
@@ -34,10 +38,12 @@ const SAME_BASENAME_SCORE = 0.96
 const CONTAINS_TARGET_SCORE = 0.82
 const MAX_SUGGESTION_CANDIDATES = 64
 
+/** Returns the last part of a path. */
 function fileName(path: string): string {
   return path.replace(/\\/g, "/").split("/").pop() ?? path
 }
 
+/** Turns a link target into a lowercase key without a leading wiki/ and without .md. */
 function normalizeTarget(target: string): string {
   return target.replace(/\\/g, "/")
     .replace(/^wiki\//i, "")
@@ -46,6 +52,7 @@ function normalizeTarget(target: string): string {
     .toLowerCase()
 }
 
+/** Counts the fewest single-letter changes that turn one text into the other (the edit distance). */
 function levenshtein(a: string, b: string): number {
   if (a === b) return 0
   if (!a) return b.length
@@ -63,6 +70,7 @@ function levenshtein(a: string, b: string): number {
   return previous[b.length]
 }
 
+/** Scores from 0 to 1 how alike two link targets are. Short names score 0 unless they match or one contains the other. */
 function stringSimilarity(a: string, b: string): number {
   const left = normalizeTarget(a)
   const right = normalizeTarget(b)
@@ -76,6 +84,7 @@ function stringSimilarity(a: string, b: string): number {
   return 1 - levenshtein(leftBase, rightBase) / Math.max(leftBase.length, rightBase.length)
 }
 
+/** Splits a target into its distinct pairs of neighbouring characters, used to find similar names quickly. */
 function fragments(value: string): string[] {
   const normalized = normalizeTarget(value).normalize("NFKC")
   const chars = Array.from(normalized)
@@ -85,12 +94,14 @@ function fragments(value: string): string[] {
   return Array.from(result)
 }
 
+/** Adds a page number to the list stored under the key. */
 function addToIndex(index: Map<string, number[]>, key: string, pageIndex: number): void {
   const values = index.get(key)
   if (values) values.push(pageIndex)
   else index.set(key, [pageIndex])
 }
 
+/** Returns the page numbers with the highest scores, leaving out one page and keeping at most 64. */
 function topCandidates(scores: Map<number, number>, excluded: number): number[] {
   return Array.from(scores.entries())
     .filter(([index]) => index !== excluded)
@@ -99,6 +110,7 @@ function topCandidates(scores: Map<number, number>, excluded: number): number[] 
     .map(([index]) => index)
 }
 
+/** Finds orphan pages, broken links and pages without links, with suggestions where it finds a close match. Reports progress as it goes. */
 export function computeStructuralLint(
   rawPages: StructuralLintPage[],
   onProgress?: (completed: number, total: number) => void,

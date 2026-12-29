@@ -42,6 +42,7 @@ const GREETING_PATTERNS: RegExp[] = [
   /^(hola|bonjour|salut|coucou|hallo|servus|hej|hejsan|ciao|saluton|ola|olá|privet|привет)$/,
 ]
 
+/** True when the whole message, without end punctuation, is a short greeting in one of the listed languages. */
 export function isGreeting(text: string): boolean {
   if (!text) return false
 

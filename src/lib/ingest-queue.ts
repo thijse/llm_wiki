@@ -1,3 +1,11 @@
+/**
+ * The ingest queue: the list of source files waiting to be turned into wiki pages by the AI model.
+ * It runs in the background worker, starts tasks up to the worker limit, retries failed tasks and
+ * pauses when the model provider reports a usage limit.
+ *
+ * The queue of the open project is saved to `.llm-wiki/ingest-queue.json` after every change, so
+ * work survives a restart. Projects that are not open only get their saved file updated.
+ */
 import { readFile, writeFileAtomic } from "@/commands/fs"
 import { withWriteAuthor } from "@/commands/write-context"
 import { autoIngest } from "./ingest"
@@ -31,6 +39,7 @@ let queue: IngestTask[] = []
 type QueueListener = (tasks: readonly IngestTask[]) => void
 const queueListeners = new Set<QueueListener>()
 
+/** Sends a copy of the queue to every subscriber; a subscriber that throws is only logged. */
 function notifyQueueListeners(): void {
   const snapshot = queue.map((task) => ({ ...task }))
   for (const listener of queueListeners) {
@@ -42,6 +51,7 @@ function notifyQueueListeners(): void {
   }
 }
 
+/** Registers a listener for queue changes and calls it right away. Returns a function that removes it. */
 export function subscribeIngestQueue(listener: QueueListener): () => void {
   queueListeners.add(listener)
   try {
@@ -113,15 +123,18 @@ const pendingActiveQueueWrites: QueueWriteRequest[] = []
 let activeQueueWriteRunning = false
 let activeQueueWriteEpoch = 0
 
+/** Resets the count of tasks finished since the queue was last idle. */
 function resetQueueAccounting(): void {
   completedSinceIdle = 0
 }
 
+/** Sets how many tasks may run at once (kept within the allowed range) and starts more work if possible. */
 export function setIngestWorkerLimit(limit: number): void {
   workerLimit = clampUserConcurrency(limit)
   if (currentProjectId && !paused) processNext(currentProjectId)
 }
 
+/** Returns how many tasks may run at the same time. */
 export function getIngestWorkerLimit(): number {
   return workerLimit
 }
@@ -132,6 +145,7 @@ function queueFilePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-queue.json`
 }
 
+/** Saves all unfinished tasks to the queue file and waits until that write is done. Writes happen one at a time, in order. */
 async function saveQueue(projectPath: string): Promise<void> {
   // A failed restore must not turn an unreadable queue into a new empty file.
   if (queueLoadError) throw queueLoadError
@@ -152,6 +166,10 @@ async function saveQueue(projectPath: string): Promise<void> {
   })
 }
 
+/**
+ * Writes the waiting queue snapshots one after another. After a write, finished tasks drop out of
+ * memory; after a failure, the queue pauses and shows the error.
+ */
 async function drainActiveQueueWrites(): Promise<void> {
   if (activeQueueWriteRunning) return
   const request = pendingActiveQueueWrites.shift()
@@ -189,11 +207,13 @@ async function drainActiveQueueWrites(): Promise<void> {
   }
 }
 
+/** Builds the error used when reading, parsing or saving the queue file fails. */
 function queuePersistenceError(action: string, path: string, error: unknown): QueuePersistenceError {
   const detail = error instanceof Error ? error.message : String(error)
   return new QueuePersistenceError(`Failed to ${action} ingest queue "${path}": ${detail}`)
 }
 
+/** Writes a queue file directly, turning a failure into a queue persistence error. */
 async function writeQueueSnapshot(path: string, snapshot: string): Promise<void> {
   try {
     await writeFileAtomic(path, snapshot)
@@ -204,6 +224,7 @@ async function writeQueueSnapshot(path: string, snapshot: string): Promise<void>
 
 type PersistedIngestTask = Omit<IngestTask, "projectId"> & { projectId?: string | null }
 
+/** Checks that a value read from the queue file has every task field with the right type. */
 function isPersistedTask(value: unknown): value is PersistedIngestTask {
   if (!value || typeof value !== "object") return false
   const task = value as Record<string, unknown>
@@ -217,6 +238,10 @@ function isPersistedTask(value: unknown): value is PersistedIngestTask {
     && typeof task.retryCount === "number" && Number.isInteger(task.retryCount) && task.retryCount >= 0
 }
 
+/**
+ * Reads a project's saved queue. A missing file gives an empty list; a file that cannot be read or
+ * holds invalid tasks throws, so it is never replaced by an empty queue.
+ */
 async function loadQueue(projectPath: string, projectId: string): Promise<IngestTask[]> {
   const path = queueFilePath(projectPath)
   let raw: string
@@ -255,6 +280,7 @@ function generateId(): string {
   return `ingest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** Turns a source path into the form stored in the queue: relative to the open project when it lies inside it. */
 function normalizeSourcePathForQueue(sourcePath: string): string {
   const normalized = normalizePath(sourcePath)
   if (currentProjectPath && normalized.startsWith(`${currentProjectPath}/`)) {
@@ -263,10 +289,12 @@ function normalizeSourcePathForQueue(sourcePath: string): string {
   return normalized
 }
 
+/** Tells whether two paths point to the same source file once both are normalized. */
 function sameQueuedSourcePath(a: string, b: string): boolean {
   return normalizeSourcePathForQueue(a) === normalizeSourcePathForQueue(b)
 }
 
+/** Tells whether a path is the wiki's index, log or overview page, which cleanup must never delete. */
 function isStructuralWikiPath(filePath: string): boolean {
   const normalized = normalizePath(filePath)
   return (
@@ -279,6 +307,10 @@ function isStructuralWikiPath(filePath: string): boolean {
   )
 }
 
+/**
+ * Adds a task for a source file, or reuses an existing one: a waiting or stopped task is reset to
+ * pending, and a file already being processed gets at most one extra pending task. Returns the task id.
+ */
 function upsertQueuedIngestTask(
   projectId: string,
   sourcePath: string,
@@ -592,6 +624,7 @@ export async function retryAllFailedTasks(): Promise<number> {
   return requeued
 }
 
+/** Puts every failed or cancelled task of the open project back in the queue and returns the count. */
 export async function retryAllStoppedTasks(): Promise<number> {
   return retryTasks(
     queue
@@ -1181,6 +1214,7 @@ const MAX_RETRIES = 3
 const USAGE_LIMIT_AUTO_RESUME_MS = 15 * 60 * 1000
 let usageLimitResumeTimer: ReturnType<typeof setTimeout> | null = null
 
+/** Cancels the timer that would resume the queue after a usage-limit pause. */
 function clearUsageLimitAutoResume(): void {
   if (usageLimitResumeTimer) {
     clearTimeout(usageLimitResumeTimer)
@@ -1188,10 +1222,12 @@ function clearUsageLimitAutoResume(): void {
   }
 }
 
+/** Tells whether an error message looks like a provider rate limit or quota error (for example HTTP 429). */
 function isUsageLimitError(message: string): boolean {
   return /\b429\b|rate[_\s-]*limit|usage\s+limit|quota|too many requests/i.test(message)
 }
 
+/** Resumes the paused queue after 15 minutes, unless a timer is already set or the user has switched projects. */
 function scheduleUsageLimitAutoResume(projectId: string): void {
   if (usageLimitResumeTimer) return
   usageLimitResumeTimer = setTimeout(() => {
@@ -1203,6 +1239,7 @@ function scheduleUsageLimitAutoResume(projectId: string): void {
   }, USAGE_LIMIT_AUTO_RESUME_MS)
 }
 
+/** Once the queue is empty after real work, runs the workspace's follow-up review step; it can be aborted by a project switch. */
 async function onQueueDrained(projectId: string, projectPath: string, epoch: number): Promise<void> {
   if (!processedSinceDrain) return
   // Stale-context guard — if we switched projects mid-drain, the sweep
@@ -1226,6 +1263,10 @@ async function onQueueDrained(projectId: string, projectPath: string, epoch: num
   }
 }
 
+/**
+ * Runs the ingest for one task and records the result: done, retried, failed, or paused on a usage limit.
+ * Pages already written by a cancelled run are kept, because they may be merges into existing pages.
+ */
 async function runTask(
   projectId: string,
   projectPath: string,
@@ -1338,6 +1379,10 @@ async function runTask(
   }
 }
 
+/**
+ * Marks a task as processing, saves the queue and starts its run without waiting for it.
+ * Returns false when no task should start now, such as after a project switch or with no usable model.
+ */
 async function startTask(projectId: string, task: IngestTask): Promise<boolean> {
   const startEpoch = queueEpoch
   const registryPath = await getProjectPathById(projectId)
@@ -1403,6 +1448,7 @@ async function startTask(projectId: string, task: IngestTask): Promise<boolean> 
   return true
 }
 
+/** Starts pending tasks until the worker limit is reached, and starts the drain step when nothing is left to do. */
 async function processNext(projectId: string): Promise<void> {
   if (scheduling || currentProjectId !== projectId) return
   if (paused || queueLoadError) return

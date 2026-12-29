@@ -84,15 +84,18 @@ export interface ProcessedAttachment {
   reason?: string
 }
 
+/** Where the cached result for an attachment is stored, named after a short hash of its key. */
 function attachmentCachePath(projectPath: string, key: string): string {
   const hash = createHash("sha256").update(key).digest("hex").slice(0, 20)
   return `${normalizePath(projectPath)}/.llm-wiki/staging/attachments/${hash}.json`
 }
 
+/** True when the file name suggests sensitive personnel or pay data, so the attachment is never read. */
 export function isBlockedSensitiveAttachmentName(fileName: string): boolean {
   return BLOCKED_FILENAME_RE.test(path.basename(fileName))
 }
 
+/** Removes `NaN` values and Windows line endings from table text such as CSV. */
 export function tidyTabularText(text: string): string {
   return text
     .replace(/\bNaN\b/g, "")
@@ -101,6 +104,10 @@ export function tidyTabularText(text: string): string {
     .trim()
 }
 
+/**
+ * Turns HTML into plain text: drops styles, scripts and tags, keeps line breaks at block ends,
+ * and decodes a few common character codes.
+ */
 export function stripHtmlToText(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -117,6 +124,10 @@ export function stripHtmlToText(html: string): string {
     .trim()
 }
 
+/**
+ * Decides whether an attachment is worth keeping and turns it into text. Images are described by
+ * the vision model (results are cached on disk); small or decorative images and empty files are skipped.
+ */
 export async function processAttachment(
   projectPath: string,
   att: AttachmentInput,

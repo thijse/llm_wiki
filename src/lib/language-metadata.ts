@@ -1,3 +1,7 @@
+/**
+ * Facts about each output language the app offers: the name to use in model prompts, the HTML language code,
+ * whether text runs left to right or right to left, and which writing system it uses.
+ */
 export type TextDirection = "ltr" | "rtl"
 
 interface LanguageMetadata {
@@ -76,6 +80,7 @@ const DEFAULT_METADATA: LanguageMetadata = {
   scriptFamily: "latin",
 }
 
+/** Returns the facts for a language. An unknown language gets the default facts, with its own name as the prompt name. */
 export function getLanguageMetadata(language: string): LanguageMetadata {
   return LANGUAGE_METADATA[language] ?? {
     ...DEFAULT_METADATA,
@@ -83,18 +88,22 @@ export function getLanguageMetadata(language: string): LanguageMetadata {
   }
 }
 
+/** Returns the language name to use when telling the model which language to write in. */
 export function getLanguagePromptName(language: string): string {
   return getLanguageMetadata(language).promptName
 }
 
+/** Returns whether the language is written left to right or right to left. */
 export function getTextDirection(language: string): TextDirection {
   return getLanguageMetadata(language).direction
 }
 
+/** Returns the code for the HTML lang attribute, or undefined if the language has none. */
 export function getHtmlLang(language: string): string | undefined {
   return getLanguageMetadata(language).htmlLang
 }
 
+/** Tells whether two languages use the same group of writing systems, such as Latin or Chinese, Japanese and Korean. */
 export function sameScriptFamily(a: string, b: string): boolean {
   return getLanguageMetadata(a).scriptFamily === getLanguageMetadata(b).scriptFamily
 }

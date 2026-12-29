@@ -1,3 +1,8 @@
+/**
+ * Keeps a readable Markdown copy of parsed documents such as PDF and Office
+ * files under `raw/parsed/`, next to the original under `raw/sources/`. It
+ * writes, removes and moves these copies when the original changes.
+ */
 import { createDirectory, deleteFile, readFile, writeFileAtomic } from "@/commands/fs"
 import { getFileName, getRelativePath, isAbsolutePath, normalizePath } from "@/lib/path-utils"
 
@@ -54,6 +59,7 @@ export function parsedMarkdownOutputPath(
   return `${project}/raw/parsed/${relative}.md`
 }
 
+/** Writes the parsed Markdown copy and returns its path; returns null when the source is outside `raw/sources` or not a parsed file type. */
 export async function persistParsedMarkdown(
   projectPath: string,
   sourcePath: string,

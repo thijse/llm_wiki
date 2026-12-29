@@ -99,6 +99,10 @@ export interface MergePageOptions {
   recentChanges?: string
 }
 
+/**
+ * Combines a newly generated page with the page already on disk. Usually the model merges the two bodies;
+ * when it fails or its result looks cut short, the new page is used with the old list fields kept.
+ */
 export async function mergePageContent(
   newContent: string,
   existingContent: string | null,
@@ -231,6 +235,7 @@ interface ReservedUrlMatch {
   end: number
 }
 
+/** Finds web addresses on the example.com, example.org and example.net placeholder domains. */
 function reservedExampleUrls(content: string): ReservedUrlMatch[] {
   const urls: ReservedUrlMatch[] = []
   for (const match of content.matchAll(HTTP_URL_RE)) {
@@ -254,6 +259,10 @@ function reservedExampleUrls(content: string): ReservedUrlMatch[] {
   return urls
 }
 
+/**
+ * Removes example-domain addresses that the model made up during the merge, keeping those that were
+ * already in either input. Code blocks are left alone; a link keeps its text.
+ */
 function removeIntroducedReservedExampleUrls(
   output: string,
   existing: string,
@@ -307,6 +316,10 @@ function removeIntroducedReservedExampleUrls(
   return `${prefix}${cleanedBody}`
 }
 
+/**
+ * Removes labels such as "(existing content)" or "Source: new version" that the model sometimes adds to
+ * headings and lines during a merge. Lines that were already in the inputs are kept.
+ */
 export function stripMergeScaffolding(
   content: string,
   protectedInputs: string[] = [],
@@ -377,6 +390,7 @@ export function stripBodyWikilinkPathPrefixes(content: string): string {
   return `${frontmatter[0]}${normalizedBody}`
 }
 
+/** Shortens folder paths in links line by line, skipping fenced and indented code blocks. */
 function normalizeWikilinksOutsideCode(body: string): string {
   let fence: { marker: "`" | "~"; length: number } | null = null
 
@@ -402,6 +416,7 @@ function normalizeWikilinksOutsideCode(body: string): string {
   })
 }
 
+/** Shortens folder paths in the links of one line, but not inside backticks. */
 function replaceOutsideInlineCode(text: string): string {
   let output = ""
   let cursor = 0
@@ -431,6 +446,7 @@ function replaceOutsideInlineCode(text: string): string {
 
 const PAGE_WIKILINK_RE = /\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g
 
+/** Rewrites `[[folder/page]]` links to `[[page]]`, keeping display names; leaves embeds and escaped links alone. */
 function replaceWikilinkPrefixes(text: string): string {
   return text.replace(
     PAGE_WIKILINK_RE,
@@ -449,6 +465,10 @@ function replaceWikilinkPrefixes(text: string): string {
   )
 }
 
+/**
+ * The last part of a link target, keeping any `#heading` part. Targets without a folder, web addresses
+ * and links to files other than `.md` are returned unchanged.
+ */
 function bareWikilinkTarget(target: string): string {
   if (!target || target.startsWith("#")) return target
   // URI-like targets are not wiki page paths.
@@ -470,6 +490,7 @@ function bareWikilinkTarget(target: string): string {
   return `${leaf}${fragment}`
 }
 
+/** Backs up the existing page when the caller gave a way to do so; a failed backup is only logged. */
 async function tryBackup(
   opts: MergePageOptions,
   existingContent: string,
@@ -484,6 +505,7 @@ async function tryBackup(
   }
 }
 
+/** Today's date in UTC as `YYYY-MM-DD`. */
 function defaultToday(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -525,6 +547,7 @@ function setFrontmatterScalar(
   return `${openDelim}${rewritten}${closeDelim}${content.slice(fmMatch[0].length)}`
 }
 
+/** Writes the value bare when YAML would read it back as the same text, otherwise in double quotes. */
 function yamlScalar(value: string): string {
   try {
     if (yaml.load(value, { schema: yaml.JSON_SCHEMA }) === value) return value

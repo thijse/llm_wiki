@@ -1,3 +1,8 @@
+/**
+ * Owned sections are parts of a wiki page between `<!-- owner:name:start -->` and `<!-- owner:name:end -->`
+ * comments that belong to one writer, such as a plugin. This file keeps them safe when a model rewrites
+ * the page, and tells whether a page asks automated writers to leave it alone.
+ */
 import { parseFrontmatter } from "./frontmatter"
 
 export interface ExtractedOwnedSection {
@@ -8,6 +13,7 @@ export interface ExtractedOwnedSection {
 
 const MARKER_COMMENT_RE = /<!--\s*([^>]+?)\s*-->/g
 
+/** Reads a marker comment's section name and whether it starts or ends the section; null for other comments. */
 function parseOwnedEdge(inner: string): { key: string; edge: "start" | "end" } | null {
   const trimmed = inner.trim()
   if (/^llm-wiki:recent-start$/i.test(trimmed)) return { key: "llm-wiki:recent", edge: "start" }

@@ -1,3 +1,9 @@
+/**
+ * Reads the YAML frontmatter block (the `---` fenced settings at the top of a
+ * wiki page) into simple text and text-list values. It is lenient with the
+ * small mistakes that model-written pages often contain, and it keeps the
+ * original block so callers can write the page back without changing it.
+ */
 import yaml from "js-yaml"
 
 export type FrontmatterValue = string | string[]
@@ -34,6 +40,10 @@ const FM_BLOCK_STRICT_RE = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/
 const FM_BLOCK_ANYWHERE_RE = /\n---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/
 const MAX_PREFIX_LINES_BEFORE_FRONTMATTER = 6
 
+/**
+ * Splits a page into frontmatter values, the raw frontmatter block and the body.
+ * Returns null frontmatter when no block is found or the YAML cannot be parsed even after repair.
+ */
 export function parseFrontmatter(content: string): FrontmatterParseResult {
   const located = locateFrontmatterBlock(content)
   if (!located) return { frontmatter: null, body: content, rawBlock: "" }
@@ -190,6 +200,7 @@ function normalize(parsed: unknown): Record<string, FrontmatterValue> | null {
   return out
 }
 
+/** Turns one YAML value into text: empty for null, YYYY-MM-DD for dates, JSON for objects. */
 function stringifyScalar(v: unknown): string {
   if (v === null || v === undefined) return ""
   if (typeof v === "string") return v

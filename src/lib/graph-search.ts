@@ -1,3 +1,4 @@
+/** Filters the wiki graph view down to the pages that match the words typed in its search box. */
 import type { GraphEdge, GraphNode } from "@/lib/wiki-graph"
 
 export interface GraphSearchResult {
@@ -6,6 +7,10 @@ export interface GraphSearchResult {
   matchedNodeIds: Set<string>
 }
 
+/**
+ * Keeps the pages whose title, id, type or path contain every search word, and the links between them.
+ * An empty search keeps the whole graph.
+ */
 export function applyGraphSearch(
   nodes: readonly GraphNode[],
   edges: readonly GraphEdge[],
