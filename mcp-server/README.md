@@ -8,10 +8,10 @@ It does **not** scan project folders directly and does **not** copy the app's se
 
 - Node.js 20+
 - LLM Wiki desktop app running
-- Settings → API + MCP → "Enable local HTTP API"
-- Settings → API + MCP → "Enable MCP access"
+- "Enable local HTTP API" in Settings, under API + MCP
+- "Enable MCP access" in Settings, under API + MCP
 - Either:
-  - Settings → API + MCP → "Allow access without a token", or
+  - "Allow access without a token" in Settings, under API + MCP, or
   - `LLM_WIKI_API_TOKEN` set to the configured API token
 
 Optional:
@@ -85,7 +85,7 @@ When the background worker is active, ingest queue tools talk directly to the wo
 The MCP server inherits the desktop API's security model:
 
 - It only talks to `127.0.0.1` by default.
-- It uses the same API token or unauthenticated setting as Settings → API + MCP.
+- It uses the same API token, or the same "without a token" setting, as the API + MCP page in Settings.
 - File reads go through the API path allow-list. Internal app state files are not exposed.
 - Review data is exposed only through the dedicated Review endpoint/tool, which defaults to unresolved items rather than opening internal state files directly.
 - Search and graph tools operate on projects known to the app; use `project_id: "current"` for the active project.
