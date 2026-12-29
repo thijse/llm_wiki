@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
 // Writes quality/report.html from the baseline, its git history and the local run log. Also used by run.mjs and check.mjs.
+// Usage: node scripts/quality/report.mjs [--out=FILE]   (CI writes CI-code-quality-report.html this way)
 import { spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { LIMITS, diffBaselines, renderReport, trimRunLog } from "./html-report.mjs"
 
@@ -69,7 +70,8 @@ export function recordRun(/** @type {Omit<import("./html-report.mjs").LintRun, "
   }
 }
 
-export function writeReport() {
+/** Writes the report to `out` (default quality/report.html) and returns the path. @param {string} [out] */
+export function writeReport(out = REPORT) {
   const log = join(stateDir(), "runs.jsonl")
   const runs = existsSync(log)
     ? trimRunLog(readFileSync(log, "utf8").split(/\r?\n/), LIMITS.runs * 5).flatMap((l) => {
@@ -88,10 +90,17 @@ export function writeReport() {
     history: baselineHistory(),
     runs,
   })
-  writeFileSync(REPORT, html)
-  return REPORT
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, html)
+  return out
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  console.log(`quality: report written to ${writeReport()}`)
+  const unknown = process.argv.slice(2).filter((a) => !a.startsWith("--out="))
+  const out = process.argv.slice(2).find((a) => a.startsWith("--out="))?.slice("--out=".length)
+  if (unknown.length > 0 || out === "") {
+    console.error(`quality: unknown argument ${unknown[0] ?? "--out= (needs a file name)"}; usage: node scripts/quality/report.mjs [--out=FILE]`)
+    process.exit(2)
+  }
+  console.log(`quality: report written to ${writeReport(out ? resolve(out) : undefined)}`)
 }

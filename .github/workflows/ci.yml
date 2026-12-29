@@ -66,3 +66,24 @@ jobs:
 
       - name: Checks (ci level, see quality/config.json)
         run: node scripts/quality/check.mjs --level=ci --all
+
+      # Also after a failed check: that is when the report is most useful.
+      - name: Write the code quality report
+        if: always()
+        run: node scripts/quality/report.mjs --out=CI-code-quality-report.html
+
+      - name: Upload the code quality report
+        id: report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CI-code-quality-report-${{ runner.os }}
+          path: CI-code-quality-report.html
+          if-no-files-found: warn
+
+      - name: Link the report in the run summary
+        if: always() && steps.report.outputs.artifact-url != ''
+        shell: bash
+        run: |
+          echo "### Code quality report (${{ runner.os }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "[CI-code-quality-report.html](${{ steps.report.outputs.artifact-url }}) (a zip file; open the HTML page inside it in a browser)" >> "$GITHUB_STEP_SUMMARY"

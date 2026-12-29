@@ -181,7 +181,9 @@ Measured on the developer's Windows machine:
 
 ## HTML report
 
-Every run of `run.mjs` and `check.mjs` (except with `--plan`) adds one line to `.git/quality-logs/runs.jsonl` and then rewrites the page `quality/report.html`. The log stays on your machine, is never committed, and keeps the newest 200 runs. The page itself is part of the repository: commit it together with your changes, so the latest results travel with the code. Because every run rewrites it, the check levels never count it as a change: a full run still counts as passed when only the report changed afterwards. To rewrite it by hand, run `node scripts/quality/report.mjs`.
+Every run of `run.mjs` and `check.mjs` (except with `--plan`) adds one line to `.git/quality-logs/runs.jsonl` and then rewrites the page `quality/report.html`. The log stays on your machine, is never committed, and keeps the newest 200 runs. The page is not stored in git (it is in `.gitignore`), because every run rewrites it and it would show up in every diff. To rewrite it by hand, run `node scripts/quality/report.mjs`; `--out=FILE` writes it somewhere else.
+
+CI writes the report after its checks, also when they failed, as `CI-code-quality-report.html`. It shows the runs of that CI job and the baseline history. CI uploads it as a download for each system, and the summary page of the CI run links to it. GitHub delivers it as a zip file; open the HTML page inside it in a browser.
 
 | Section | Where the data comes from | Maximum length |
 |---|---|---|
