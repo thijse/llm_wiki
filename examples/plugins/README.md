@@ -11,10 +11,10 @@ The `examples/plugins/` folder contains working plugins you can install directly
 - `meeting-notes-python` imports meeting notes from local folders and keeps a meeting index page, built with the Python SDK.
 - `semantic-linker-node` finds related pages through hybrid search, asks a small model to confirm each link, and writes an owned `See also` block.
 - `folder-importer-node` imports files from a local folder into `raw/sources/` and includes a custom HTML preview panel.
-- `documents-importer-node` imports local documents with authorship tiers and version-family grouping.
+- `documents-importer-node` imports local documents (text, Word, PowerPoint, Excel and PDF) with authorship tiers and version-family grouping.
 - `git-repo-importer-node` summarizes commits and repository structure across configured Git folders.
 - `ai-chats-importer-node` imports exported AI chat transcripts into dated `raw/sources/` files.
-- `azure-devops-node` imports Azure DevOps Features and child Stories/Tasks and builds an open-work snapshot.
+- `azure-devops-node` imports Azure DevOps Features and child Stories/Tasks, records state changes over time, and builds an open-work snapshot.
 - `teams-people-node` and `teams-chats-node` sync Microsoft Teams contacts, chats, channels, and meeting chats via `msteams-mcp` or offline exports.
 - `outlook-mail-csharp`, `outlook-meetings-csharp`, and `outlook-people-csharp` connect to a running Classic Outlook desktop app on Windows over COM.
 

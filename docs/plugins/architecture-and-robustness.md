@@ -32,6 +32,7 @@ When calling `sources.submit`:
 
 - **Use stable IDs.** A source record's `id` maps deterministically to its file path under `raw/sources/`. Re-submitting the same `id` with identical content is skipped at zero disk and AI cost.
 - **Cursor mode (`listingMode: "cursor"`):** Use this for growing feeds like email, chats, and meetings. Save the newest timestamp or cursor in `state.write` only after `sources.submit` succeeds.
+- **Rebuild whole files from the cache.** A cursor run sees only new items, but a source file is replaced as a whole. When a new message belongs in an existing thread or week file, build that file from all cached items that belong in it (`staging.list`), not from the new items alone, or the earlier part disappears. Offer a `re-render` command that rebuilds every file from the cache without contacting the outside service.
 - **Full-listing mode (`listingMode: "full"`):** Use this when scanning a finite folder or list where deleted items should also be removed from the wiki. Pass `completeListing: true` only when the full scan finished without errors or cancellation. If more than 10% of items (and at least 5 items) would be deleted at once, the host holds deletions until the user enables `confirmLargeDelete`.
 
 ## Robustness, cancellation, and reconnection

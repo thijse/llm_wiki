@@ -134,6 +134,8 @@ Important files in `.llm-wiki/`:
 | Plugin index entries and overviews | `index-entries.json`, `overviews.json` |
 | Project identity | `project.json` |
 | Watched folder and plugin imports | `file-snapshot.json`, `scheduled-import-db.json`, `staging/`, `importers/` |
+| Triage of incoming items | `triage-cache.json`, `triage-inbox.json`, `triage-digests/`, `exclude.txt` |
+| Data policy for restricted sources | `data-policy.json` |
 
 Each internal file has exactly one owner that writes it. For example, when the worker runs, only the worker writes `review.json` and `runs.json`; the window sends it changes instead.
 
@@ -193,7 +195,11 @@ Search runs in Rust (`src-tauri/src/commands/search.rs`). It combines word match
 
 ### Runs, Activity and Review
 
-Each piece of background work is recorded as a run and shown on the Activity page, where it can be started by hand, stopped, paused or retried. Findings that need a person (lint problems, possible duplicates, held writes, proposals from plugins) all go to the Review page. A proposal stores the change it suggests; applying it goes through the worker and the write gate.
+Each piece of background work is recorded as a run and shown on the Activity page, where it can be started by hand, stopped, paused or retried. Findings that need a person (lint problems, possible duplicates, held writes, proposals from plugins, problems found by the weekly hub page review) all go to the Review page. A proposal stores the change it suggests; applying it goes through the worker and the write gate.
+
+### Restricted data
+
+A source or page can carry `data_class: restricted` in its frontmatter. The project's `.llm-wiki/data-policy.json` says which model providers may see such content; by default only a local Ollama model may. The rule is checked in three places: plugin model calls (`generateWithModelRole` in `src/lib/platform-services.ts`), ingest (`assertContentAllowedForProvider`, which stops the ingest of that source with a message), and the chat agent (`src-tauri/src/agent/data_policy.rs`, which leaves restricted pages out of search results and refuses to read them).
 
 ### The index
 
@@ -207,6 +213,7 @@ Plugins add importers (bring in sources), librarians (maintain the wiki) and too
 - **Any language.** Node is the default, because the app ships Node. There are SDKs for TypeScript, Python (run with `python` or `uv`) and C#. Shared test cases keep the SDKs in step.
 - **Services, not file access.** Plugins never write wiki files directly. Anything that touches shared state, needs a secret or must be checked is a service the host offers: `wiki.read`, `wiki.search`, `changes.submit`, `sources.submit`, `index.register`, `models.generate` and others. One way in means one place to enforce the rules. Each service needs the matching capability in the plugin's manifest.
 - **Safe imports.** An importer that lists all its items can let the host delete sources that disappeared, but only when it marks the listing as complete. A large deletion is held until the user confirms it.
+- **Shared import steps.** Connectors keep what they fetched in a staging cache (`staging.*`), so files can be rebuilt without fetching again. A shared triage step (`sources.triage`) hides secrets, drops bulk mail, asks the light and medium models, and holds unclear items for the Triage tab; low-value items become lines in a weekly digest. Attachments are turned into text by `attachments.process`, which uses the same document reader as ingest.
 - **Settings from a schema.** Settings forms are generated from a JSON schema in the plugin. Custom screens are optional and run in a sandbox.
 - **Trust.** Protection is against mistakes, not malice. Plugins run with the user's rights, so install only plugins you trust.
 - **Plain code first.** The built-in librarians are rule-based. On real data, plain code fixed more problems than AI linking, at no model cost.
