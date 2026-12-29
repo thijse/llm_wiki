@@ -9,15 +9,17 @@
   LLM reads your documents, builds a structured wiki, and keeps it current.
 </p>
 
-> **About this fork.** LLM Wiki Frontier is a community fork of [LLM Wiki](https://github.com/nashsu/llm_wiki) by nash_su. It is more than one person's changes. It combines 37 pull requests that other contributors sent to the original project with new work such as plugins. It is a place to try the newest features early. It is **not** meant as an alternative to LLM Wiki. This version is less tested, things may break, and nobody promises support, so you use it at your own risk. If you want something stable and well tested, please use the [original LLM Wiki](https://github.com/nashsu/llm_wiki).
+> **About this fork.** LLM Wiki Frontier is a community fork of [LLM Wiki](https://github.com/nashsu/llm_wiki) by nash_su. It started with my own changes. Along the way I also took in [37 pull requests](#taken-from-pull-requests-to-the-original-project) that other people had sent to nash_su's original project.
+>
+> To be clear, this is **not** meant as an alternative to nash_su's version. At best, it is a place to try out new features early. This version is less tested, things may (and will) break, and nobody promises support, so you use it at your own risk. If you want something stable and well tested, that you can trust with your valuable knowledge, please use the [original LLM Wiki](https://github.com/nashsu/llm_wiki).
 
 <p align="center">
-  <a href="#what-is-this">What is this?</a> •
-  <a href="#plugins-bring-in-your-own-sources">Plugins</a> •
   <a href="#features">Features</a> •
+  <a href="#what-is-llm-wiki">What is LLM Wiki?</a> •
+  <a href="#credits">Credits</a> •
+  <a href="#plugins-bring-in-your-own-sources">Plugins</a> •
   <a href="#tech-stack">Tech Stack</a> •
   <a href="#installation">Installation</a> •
-  <a href="#credits">Credits</a> •
   <a href="#license">License</a>
 </p>
 
@@ -30,45 +32,6 @@
 <p align="center">
   <img src="assets/overview.jpg" width="100%" alt="Overview">
 </p>
-
-## Plugins: bring in your own sources
-
-LLM Wiki builds its pages from the sources you give it. But much of what you know is not in neat documents. It is spread over email, chat messages, meeting notes, task trackers, and folders on your computer. Plugins are small programs that bring that material into your wiki, or keep the wiki tidy, without you copying anything by hand.
-
-There are two main kinds of plugins:
-
-- **Connectors** read from another place, such as Outlook, Microsoft Teams, Azure DevOps, a folder of documents, or a Git code repository. They turn what they find into source files in your wiki. LLM Wiki then reads those files and writes wiki pages from them, the same way it does for a PDF you import yourself.
-- **Librarians** look after the pages that are already there. For example, one builds a page that lists every tag, and another suggests links between pages that talk about the same thing.
-
-You turn plugins on and set them up in **Settings**, under **Activity**. Each setting has a short hover explanation that says what it does and what happens if you leave it alone. A plugin can run when you press a button, on a timer (for example every hour), at a set time of day, or right after something else happens, such as new sources being processed. The **Activity** page shows what each plugin did and whether it needs your attention, for example because a folder is not chosen yet.
-
-Plugins are kept on a short leash. A plugin lists in advance what it is allowed to do, such as reading pages or adding sources. It never writes to your wiki folder directly. Every change goes through the app, which keeps a record of who changed what, will not overwrite a page that you changed in the meantime, and leaves alone any page marked as off limits. Passwords and keys that a plugin needs are kept in your computer's password store, not in plain text files.
-
-These plugins come with the app:
-
-| Plugin | What it does |
-|---|---|
-| Outlook Mail, Meetings and People | Reads email threads, calendar meetings, and colleague profiles with photos from the Classic Outlook app on Windows |
-| Teams Chats and Teams People | Reads chats, channels, meeting chats, and colleague profiles from Microsoft Teams, or from an exported folder |
-| Azure DevOps | Reads features, stories, and tasks, and keeps a list of open work |
-| Documents | Imports documents from folders and groups different versions of the same file |
-| Folder importer, Git repositories, AI chat exports | Import plain files, summaries of recent code changes, and saved conversations with AI chat tools |
-| Meeting notes (Python) | Imports meeting notes from folders and keeps a meeting list page. It doubles as an example of a plugin written in Python |
-| Tag index, Semantic linker, Reading stats | Librarians that build a tag list, suggest related pages, and count words and reading time |
-
-### Write your own plugin
-
-You can write a plugin in TypeScript, C#, or Python. Each language has a small library (an SDK) that handles the talking to the app for you, so your code only has to say what to read and what to write. The three libraries use the same names. Reading a page is `ctx.wiki.read(path)` in TypeScript and Python, and `context.Wiki.ReadAsync(path)` in C#. A test checks that the three libraries stay in step, so a guide written for one language also helps in the others.
-
-Start with the [plugin guide](docs/plugins/README.md). It walks you through:
-
-- [the `plugin.json` file](docs/plugins/manifest-and-hooks.md), which names your plugin, lists what it may do, and sets when it runs
-- [the SDKs for TypeScript, C#, and Python](docs/plugins/sdks-and-libraries.md), with a small example in each language
-- [everything a plugin can ask the app to do](docs/plugins/host-apis.md)
-- [settings screens and hover explanations](docs/plugins/settings-ui-and-tags.md)
-- [rules that keep plugins safe and reliable](docs/plugins/architecture-and-robustness.md), such as how to stop cleanly when the user presses Stop
-
-The working plugins in [examples/plugins](examples/plugins/README.md) are a good place to copy from. If you can read and write lines of text in a language, you can also write a plugin without any SDK. [reading-stats-python](examples/plugins/reading-stats-python/worker.py) shows how.
 
 ## Features
 
@@ -105,10 +68,55 @@ The working plugins in [examples/plugins](examples/plugins/README.md) are a good
 - **People and Triage tabs on the Review page**: settle unclear name matches and unclear sources once, and the app remembers your answer.
 - **Background worker and write gate**: a separate background program does ingest, folder watching, librarians, and plugins. Every automatic change checks that the page did not change in the meantime, keeps your own sections, and is recorded in a change history.
 - **Built-in librarians**: list builders, dated source links, people-name matching, and weekly and monthly activity lists.
-- **Pull requests sent to the original project** by other contributors, including: drag and drop of files and folders onto Sources, freely resizable side panels, a Clear queue button, section-by-section writing for long sources, support for Claude 5.x models and GLM thinking controls, instant switching of the app language, Hungarian as an output language, AI scoring of review items, duplicate detection, and pause, resume, and retry of ingest through the MCP server.
 - **Quality checks**: quick, standard, and full levels of tests and linters. See [scripts/quality/README.md](scripts/quality/README.md).
 
-## What is this?
+### Taken from pull requests to the original project
+
+Other contributors sent these pull requests to the original LLM Wiki. They are not merged there yet, so this fork took them in, added tests where they had none, and fixed what the review found. Each item names its author and links to the original pull request.
+
+- Drag and drop files and folders onto Sources (yujingz, [#661](https://github.com/nashsu/llm_wiki/pull/661))
+- Freely resizable side panels (StevenGuo42, [#835](https://github.com/nashsu/llm_wiki/pull/835))
+- A Clear queue button for the ingest queue (mehmeemow, [#690](https://github.com/nashsu/llm_wiki/pull/690))
+- Long sources are written section by section (StevenGuo42, [#846](https://github.com/nashsu/llm_wiki/pull/846))
+- When the model's answer is cut off during ingest, the analysis is done again in smaller parts (elementlo, [#798](https://github.com/nashsu/llm_wiki/pull/798))
+- Support for Claude 5.x models (guifioreze, [#852](https://github.com/nashsu/llm_wiki/pull/852)), with Claude Sonnet 5.5 as the default Anthropic model (Anandb71, [#850](https://github.com/nashsu/llm_wiki/pull/850))
+- Thinking controls for Zhipu GLM models (HUAN2022A, [#748](https://github.com/nashsu/llm_wiki/pull/748)), and one more try with thinking turned off when a model answers with reasoning only (HUAN2022A, [#755](https://github.com/nashsu/llm_wiki/pull/755))
+- The app language changes at once, and the rest of the screens are translated (james033872, [#869](https://github.com/nashsu/llm_wiki/pull/869))
+- Hungarian as an output language (zoli90, [#861](https://github.com/nashsu/llm_wiki/pull/861))
+- AI scoring of review items (bmdy5, [#742](https://github.com/nashsu/llm_wiki/pull/742))
+- Duplicate detection that shows how far the scan has got (bmdy5, [#741](https://github.com/nashsu/llm_wiki/pull/741))
+- MCP tools to check, pause, resume, and retry the ingest queue (Kinghammer1, [#656](https://github.com/nashsu/llm_wiki/pull/656))
+- A faster knowledge sidebar for large wikis (zhengyi73, [#859](https://github.com/nashsu/llm_wiki/pull/859))
+- Recent projects whose folder is gone are marked, and can be cleaned up (annieyii, [#865](https://github.com/nashsu/llm_wiki/pull/865))
+- Deep Research says what is missing before it can run (FlyAIBox, [#744](https://github.com/nashsu/llm_wiki/pull/744))
+
+<details>
+<summary>20 smaller fixes</summary>
+
+- The web clipper's local server refuses requests from other websites and will not write files outside the project (xkvrum1n, [#272](https://github.com/nashsu/llm_wiki/pull/272))
+- Frontmatter values that the model writes over several lines are put on one line (AndrewDongminYoo, [#561](https://github.com/nashsu/llm_wiki/pull/561))
+- Lint takes the type of a new page from its folder, and matches review items by title (HUAN2022A, [#753](https://github.com/nashsu/llm_wiki/pull/753))
+- Stopping one task can no longer stop another task because of a colon in its name (chuenchen309, [#586](https://github.com/nashsu/llm_wiki/pull/586))
+- Chat through the local API and MCP uses the model chosen for Chat (johnsonafool, [#730](https://github.com/nashsu/llm_wiki/pull/730))
+- Chinese, Japanese, and Korean date formats in Excel files are read correctly (kevin-hans, [#738](https://github.com/nashsu/llm_wiki/pull/738))
+- File names that contain `]` are no longer damaged when source lists are merged (wanderer-yk, [#797](https://github.com/nashsu/llm_wiki/pull/797))
+- Review items are kept even when the model forgets to close them (klm-1012, [#804](https://github.com/nashsu/llm_wiki/pull/804))
+- Building the search index for many pages at once gets more time (grandeplay, [#830](https://github.com/nashsu/llm_wiki/pull/830))
+- The ingest queue keeps its state when saving it fails (Zilvren, [#831](https://github.com/nashsu/llm_wiki/pull/831))
+- A `]` inside a quoted frontmatter list item is read correctly (StevenGuo42, [#834](https://github.com/nashsu/llm_wiki/pull/834))
+- Locked page titles stay valid when they are written back (StevenGuo42, [#836](https://github.com/nashsu/llm_wiki/pull/836))
+- Pages are merged instead of replaced when the source did not change (StevenGuo42, [#838](https://github.com/nashsu/llm_wiki/pull/838))
+- The model sees the pages that already exist for this source and for other sources (StevenGuo42, [#839](https://github.com/nashsu/llm_wiki/pull/839))
+- English pages that explain a term in Chinese are no longer dropped (StevenGuo42, [#842](https://github.com/nashsu/llm_wiki/pull/842))
+- Log entries no longer contain frontmatter (StevenGuo42, [#843](https://github.com/nashsu/llm_wiki/pull/843))
+- The model is told the exact link to the source page (StevenGuo42, [#844](https://github.com/nashsu/llm_wiki/pull/844))
+- Requests to MinerU Cloud no longer fail because of the app window's address (A2chitect, [#857](https://github.com/nashsu/llm_wiki/pull/857))
+- The MCP library is updated to version 1.32.0 for a security fix (skytale-bot, [#863](https://github.com/nashsu/llm_wiki/pull/863))
+- Search scores by meaning no longer change with the number of results you ask for (RamiNoodle733, [#868](https://github.com/nashsu/llm_wiki/pull/868))
+
+</details>
+
+## What is LLM Wiki?
 
 LLM Wiki is a cross-platform desktop application that turns your documents into an organized, interlinked knowledge base, automatically. Instead of traditional RAG (retrieve-and-answer from scratch every time), the LLM **incrementally builds and maintains a persistent wiki** from your sources. Knowledge is compiled once and kept current, not re-derived on every query.
 
@@ -144,6 +152,7 @@ The core architecture follows Karpathy's design faithfully:
 ### 1. From CLI to Desktop Application
 
 The original is an abstract pattern document designed to be copy-pasted to an LLM agent. We built it into a **full cross-platform desktop application** with:
+
 - **Three-column layout**: Knowledge Tree / File Tree (left) + Chat (center) + Preview (right)
 - **Icon sidebar** for switching between Wiki, Sources, Search, Graph, Lint, Review, Deep Research, Settings
 - **Custom resizable panels**: drag to resize the left and right panels, within a minimum and maximum width
@@ -154,6 +163,7 @@ The original is an abstract pattern document designed to be copy-pasted to an LL
 ### 2. Purpose.md: The Wiki's Soul
 
 The original has Schema (how the wiki works) but no formal place for **why** the wiki exists. We added `purpose.md`:
+
 - Defines goals, key questions, research scope, evolving thesis
 - LLM reads it during every ingest and query for context
 - LLM can suggest updates based on usage patterns
@@ -179,6 +189,7 @@ Step 2 (Generation): LLM takes analysis → generates wiki files
 ```
 
 Additional ingest enhancements beyond the original:
+
 - **SHA256 incremental cache**: before ingest, the app computes a fingerprint (hash) of each source file's content. Unchanged files are skipped automatically, which saves LLM tokens and time
 - **Persistent ingest queue**: items are processed one at a time, so LLM calls never overlap. The queue is saved to disk and survives an app restart. Failed tasks are retried automatically up to 3 times
 - **Folder import**: imports a folder and all its subfolders and keeps the folder structure. The folder path is passed to the LLM as a hint for sorting (for example, "papers > energy" helps it categorize the content)
@@ -200,14 +211,16 @@ Additional ingest enhancements beyond the original:
 The original mentions `[[wikilinks]]` for cross-references but has no graph analysis. We built a **full knowledge graph visualization and relevance engine**:
 
 **4-Signal Relevance Model:**
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| Direct link | ×3.0 | Pages linked via `[[wikilinks]]` |
-| Source overlap | ×4.0 | Pages sharing the same raw source (via frontmatter `sources[]`) |
-| Adamic-Adar | ×1.5 | Pages sharing common neighbors (weighted by neighbor degree) |
-| Type affinity | ×1.0 | Bonus for same page type (entity↔entity, concept↔concept) |
+
+| Signal         | Weight | Description                                                       |
+| -------------- | ------ | ----------------------------------------------------------------- |
+| Direct link    | ×3.0  | Pages linked via `[[wikilinks]]`                                |
+| Source overlap | ×4.0  | Pages sharing the same raw source (via frontmatter `sources[]`) |
+| Adamic-Adar    | ×1.5  | Pages sharing common neighbors (weighted by neighbor degree)      |
+| Type affinity  | ×1.0  | Bonus for same page type (entity↔entity, concept↔concept)       |
 
 **Graph Visualization (sigma.js + graphology + ForceAtlas2):**
+
 - Node colors by page type or community, sizes scaled by link count (√ scaling)
 - Edge thickness and color by relevance weight (green=strong, gray=weak)
 - Hover interaction: neighbors stay visible, non-neighbors dim, edges highlight with relevance score label
@@ -234,16 +247,19 @@ Not in the original. Automatic discovery of knowledge clusters using the **Louva
 Not in the original. The system **automatically analyzes graph structure** to surface actionable insights:
 
 **Surprising Connections:**
+
 - Detects unexpected relationships: cross-community edges, cross-type links, peripheral↔hub couplings
 - Composite surprise score ranks the most noteworthy connections
 - Dismissable: mark connections as reviewed so they don't reappear
 
 **Knowledge Gaps:**
+
 - **Isolated pages** (degree ≤ 1): pages with few or no connections to the rest of the wiki
 - **Sparse communities** (cohesion < 0.15, ≥ 3 pages): knowledge areas with weak internal cross-references
 - **Bridge nodes** (connecting 3+ clusters): key junction pages that hold multiple knowledge areas together
 
 **Interactive:**
+
 - Click any insight card to **highlight** corresponding nodes and edges in the graph; click again to deselect
 - Knowledge gaps and bridge nodes have a **Deep Research button**. It starts research with topics the LLM picks for your field (it reads overview.md and purpose.md for context)
 - Research topic shown in an **editable confirmation dialog** before starting, so the user can refine the topic and search queries
@@ -378,16 +394,16 @@ The original mentions Obsidian Web Clipper. We built a **dedicated Chrome Extens
 
 The original focuses on text/markdown. We support structured extraction preserving document semantics:
 
-| Format | Method |
-|--------|--------|
-| PDF | Built-in pdf-extract (Rust) with file caching; optional MinerU Cloud, Local API, or Pipeline parsing for complex layouts |
-| DOCX | docx-rs: turns headings, bold and italic text, lists, and tables into structured Markdown |
-| PPTX | ZIP + XML: extraction slide by slide, keeping headings and lists |
-| XLSX/XLS/ODS | calamine: correct cell types, support for several sheets, Markdown tables |
-| EPUB/MOBI | Turns electronic book metadata, chapters, and body text into content ready for ingest |
-| Images | Native preview (png, jpg, gif, webp, svg, etc.) |
-| Video/Audio | Built-in player |
-| Web clips | Readability.js and Turndown.js produce clean Markdown |
+| Format       | Method                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| PDF          | Built-in pdf-extract (Rust) with file caching; optional MinerU Cloud, Local API, or Pipeline parsing for complex layouts |
+| DOCX         | docx-rs: turns headings, bold and italic text, lists, and tables into structured Markdown                                |
+| PPTX         | ZIP + XML: extraction slide by slide, keeping headings and lists                                                         |
+| XLSX/XLS/ODS | calamine: correct cell types, support for several sheets, Markdown tables                                                |
+| EPUB/MOBI    | Turns electronic book metadata, chapters, and body text into content ready for ingest                                    |
+| Images       | Native preview (png, jpg, gif, webp, svg, etc.)                                                                          |
+| Video/Audio  | Built-in player                                                                                                          |
+| Web clips    | Readability.js and Turndown.js produce clean Markdown                                                                    |
 
 > MinerU is optional. Use MinerU Cloud, an official Local API endpoint, or Local Pipeline mode for complex PDFs. Local modes keep processing on your machine, and extracted images are stored in the project-managed `wiki/media` directory. If MinerU fails, LLM Wiki falls back to the built-in parser.
 
@@ -440,7 +456,7 @@ Long-running work runs in a separate background program (a Node.js worker) that 
 - Every automatic page change passes through a write gate. It checks that the page did not change in the meantime, records who wrote each change in `.llm-wiki/changes/`, and protects owned sections (`<!-- owner:section:start -->` to `<!-- owner:section:end -->`). Pages with `<!-- llm-wiki:no-agents -->` or `protected_from` in their frontmatter are left alone, and your own edits inside an owned section are kept.
 - Built-in librarians keep lists correct without sending whole pages through a language model. The list builder writes `wiki/lists/sources-inventory.md`, `wiki/lists/open-items.md`, `wiki/lists/pages-by-type.md`, and weekly and monthly activity lists. The source-list linker adds dated links back to the sources on topic and person pages. The people-name resolver links names, initials, and email addresses to person pages. When several people share a name, it looks at who usually works with whom and on what, asks a small model only when that is not enough, and puts the cases it is still unsure about on the **People** tab of the Review page. Your answers there are saved in `.llm-wiki/people-rules.json` and used from then on.
 - After pages change, the app also updates the search index for them, lists the most linked pages first in `wiki/index.md`, and checks changed overview pages for problems.
-- Plugins bring in sources from other tools or look after wiki pages. See [Plugins](#plugins-bring-in-your-own-sources) above and the [plugin guide](docs/plugins/README.md).
+- Plugins bring in sources from other tools or look after wiki pages. See [Plugins](#plugins-bring-in-your-own-sources) below and the [plugin guide](docs/plugins/README.md).
 
 ### 21. Activities and when they run
 
@@ -454,12 +470,12 @@ Some activities use rule files, such as the people rules or the lint settings. Y
 
 Not every task needs the same model. Sorting a hundred emails needs a fast, cheap model, while reviewing a long overview page is worth a slower, smarter one. In **Settings**, under **LLM Models** and then **Model roles**, you set up four roles:
 
-| Role | Meant for |
-|---|---|
-| Light | Fast sorting and short summaries |
+| Role   | Meant for                                              |
+| ------ | ------------------------------------------------------ |
+| Light  | Fast sorting and short summaries                       |
 | Medium | A second look at items the light model is unsure about |
-| Heavy | Deep analysis, such as reviewing overview pages |
-| Vision | Describing images and screenshots |
+| Heavy  | Deep analysis, such as reviewing overview pages        |
+| Vision | Describing images and screenshots                      |
 
 For each role you pick a saved provider, an optional model, and a thinking level (how long the model may reason before it answers). Chat and Ingest each use a role, and a project can choose its own. Plugins ask for a role by name, so they keep working when you switch to a different provider. When a company network gateway blocks a request because it contains HTML, the app tries once more with the HTML removed.
 
@@ -486,28 +502,68 @@ You can keep things out of your wiki on purpose. In **Settings**, under **Activi
 - **Code quality checks**: the repository has quick, standard, and full check levels with tests, linters, and checks for error handlers that hide errors. See [scripts/quality/README.md](scripts/quality/README.md).
 - **Weekly hub page review**: once a week the heavy model reads the project, organization, and person pages that changed, and puts old open actions, conflicting facts, or wrong names on the Review page.
 
+## Plugins: bring in your own sources
+
+LLM Wiki builds its pages from the sources you give it. But much of what you know is not in neat documents. It is spread over email, chat messages, meeting notes, task trackers, and folders on your computer. Plugins are small programs that bring that material into your wiki, or keep the wiki tidy, without you copying anything by hand.
+
+There are two main kinds of plugins:
+
+- **Connectors** read from another place, such as Outlook, Microsoft Teams, Azure DevOps, a folder of documents, or a Git code repository. They turn what they find into source files in your wiki. LLM Wiki then reads those files and writes wiki pages from them, the same way it does for a PDF you import yourself.
+- **Librarians** look after the pages that are already there. For example, one builds a page that lists every tag, and another suggests links between pages that talk about the same thing.
+
+You turn plugins on and set them up in **Settings**, under **Activity**. Each setting has a short hover explanation that says what it does and what happens if you leave it alone. A plugin can run when you press a button, on a timer (for example every hour), at a set time of day, or right after something else happens, such as new sources being processed. The **Activity** page shows what each plugin did and whether it needs your attention, for example because a folder is not chosen yet.
+
+Plugins are kept on a short leash. A plugin lists in advance what it is allowed to do, such as reading pages or adding sources. It never writes to your wiki folder directly. Every change goes through the app, which keeps a record of who changed what, will not overwrite a page that you changed in the meantime, and leaves alone any page marked as off limits. Passwords and keys that a plugin needs are kept in your computer's password store, not in plain text files.
+
+These plugins come with the app:
+
+| Plugin                                             | What it does                                                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Outlook Mail, Meetings and People                  | Reads email threads, calendar meetings, and colleague profiles with photos from the Classic Outlook app on Windows       |
+| Teams Chats and Teams People                       | Reads chats, channels, meeting chats, and colleague profiles from Microsoft Teams, or from an exported folder            |
+| Azure DevOps                                       | Reads features, stories, and tasks, and keeps a list of open work                                                        |
+| Documents                                          | Imports documents from folders and groups different versions of the same file                                            |
+| Folder importer, Git repositories, AI chat exports | Import plain files, summaries of recent code changes, and saved conversations with AI chat tools                         |
+| Meeting notes (Python)                             | Imports meeting notes from folders and keeps a meeting list page. It doubles as an example of a plugin written in Python |
+| Tag index, Semantic linker, Reading stats          | Librarians that build a tag list, suggest related pages, and count words and reading time                                |
+
+### Write your own plugin
+
+You can write a plugin in TypeScript, C#, or Python. Each language has a small library (an SDK) that handles the talking to the app for you, so your code only has to say what to read and what to write. The three libraries use the same names. Reading a page is `ctx.wiki.read(path)` in TypeScript and Python, and `context.Wiki.ReadAsync(path)` in C#. A test checks that the three libraries stay in step, so a guide written for one language also helps in the others.
+
+Start with the [plugin guide](docs/plugins/README.md). It walks you through:
+
+- [the `plugin.json` file](docs/plugins/manifest-and-hooks.md), which names your plugin, lists what it may do, and sets when it runs
+- [the SDKs for TypeScript, C#, and Python](docs/plugins/sdks-and-libraries.md), with a small example in each language
+- [everything a plugin can ask the app to do](docs/plugins/host-apis.md)
+- [settings screens and hover explanations](docs/plugins/settings-ui-and-tags.md)
+- [rules that keep plugins safe and reliable](docs/plugins/architecture-and-robustness.md), such as how to stop cleanly when the user presses Stop
+
+The working plugins in [examples/plugins](examples/plugins/README.md) are a good place to copy from. If you can read and write lines of text in a language, you can also write a plugin without any SDK. [reading-stats-python](examples/plugins/reading-stats-python/worker.py) shows how.
+
 ## Tech Stack
 
-| Layer | Technology |
-|-------|-----------|
-| Desktop | Tauri v2 (Rust backend) |
-| Frontend | React 19 + TypeScript + Vite |
-| UI | shadcn/ui + Tailwind CSS v4 |
-| Editor | Milkdown (ProseMirror-based WYSIWYG) |
-| Graph | sigma.js + graphology + ForceAtlas2 |
-| Search | Tokenized search + graph relevance + optional vector (LanceDB) |
-| Vector DB | LanceDB (Rust, embedded, optional) |
-| Documents | pdf-extract + MinerU Cloud/Local + docx-rs + calamine + EPUB/MOBI extraction |
-| i18n | react-i18next |
-| State | Zustand |
-| LLM | Streaming fetch (OpenAI, Anthropic, Google, Ollama, Custom) |
-| Web Search | Tavily, SerpApi, SearXNG JSON API |
+| Layer      | Technology                                                                   |
+| ---------- | ---------------------------------------------------------------------------- |
+| Desktop    | Tauri v2 (Rust backend)                                                      |
+| Frontend   | React 19 + TypeScript + Vite                                                 |
+| UI         | shadcn/ui + Tailwind CSS v4                                                  |
+| Editor     | Milkdown (ProseMirror-based WYSIWYG)                                         |
+| Graph      | sigma.js + graphology + ForceAtlas2                                          |
+| Search     | Tokenized search + graph relevance + optional vector (LanceDB)               |
+| Vector DB  | LanceDB (Rust, embedded, optional)                                           |
+| Documents  | pdf-extract + MinerU Cloud/Local + docx-rs + calamine + EPUB/MOBI extraction |
+| i18n       | react-i18next                                                                |
+| State      | Zustand                                                                      |
+| LLM        | Streaming fetch (OpenAI, Anthropic, Google, Ollama, Custom)                  |
+| Web Search | Tavily, SerpApi, SearXNG JSON API                                            |
 
 ## Installation
 
 ### Pre-built Binaries
 
 Download from [Releases](https://github.com/nashsu/llm_wiki/releases):
+
 - **macOS**: `.dmg` (Apple Silicon)
 - **Windows**: `.msi`
 - **Linux**: `.deb` / `.AppImage`
@@ -591,7 +647,7 @@ npx skills add https://github.com/nashsu/llm_wiki_skill.git --skill llm-wiki
 
 After install, the agent can answer prompts like "what does my LLM Wiki say about X", "search my 知识库 for Y", "show the neighborhood of node Z in my wiki graph", and "rescan my wiki sources" by talking to the app running on your computer. By default it only reads, and it cites wiki page paths so you can verify in-app.
 
-- **Skill repo**: <https://github.com/nashsu/llm_wiki_skill>
+- **Skill repo**: [https://github.com/nashsu/llm_wiki_skill](https://github.com/nashsu/llm_wiki_skill)
 - **Trigger discipline**: it intentionally does **not** trigger on generic "search my notes" / "check my Obsidian / Notion / Logseq". It triggers only when you explicitly name LLM Wiki / `my wiki` / `知识库`.
 
 ## Project Structure
@@ -617,16 +673,6 @@ my-wiki/
 ├── .obsidian/              # Obsidian vault config (auto-generated)
 └── .llm-wiki/              # App config, chat history, review items, change records, run log
 ```
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=nashsu%2Fllm_wiki&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=nashsu/llm_wiki&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=nashsu/llm_wiki&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=nashsu/llm_wiki&type=date&legend=top-left" />
- </picture>
-</a>
 
 ## License
 
