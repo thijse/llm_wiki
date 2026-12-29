@@ -515,18 +515,22 @@ Download from [Releases](https://github.com/nashsu/llm_wiki/releases):
 ### Build from Source
 
 ```bash
-# Prerequisites: Node.js 20+, Rust 1.88+, protoc
+# Prerequisites: Node.js 22, Rust 1.94+, protoc
 #   macOS:  brew install protobuf
 #   Linux:  sudo apt install protobuf-compiler
 #   Windows: choco install protoc
-git clone https://github.com/nashsu/llm_wiki.git
+git clone https://github.com/thijse/llm_wiki.git
 cd llm_wiki
 npm install
 npm --prefix mcp-server ci && npm run mcp:build   # mcp-server/dist is bundled as a Tauri resource
+npm run build:worker   # the background worker; the app does not start background work without it
 npm run build:plugins  # builds the bundled plugins (the C# ones need the .NET 10 SDK on Windows)
 npm run tauri dev      # Development
-npm run tauri build    # Production build
+npm run build:fast     # Local build without an installer (output in src-tauri/target/fast/)
+npm run tauri build    # Production build with installer
 ```
+
+If you want to change the code, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ### Chrome Extension
 

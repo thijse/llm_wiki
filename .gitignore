@@ -37,10 +37,11 @@ src-tauri/gen/
 
 # Internal docs (not shipped), except public plugin developer guides
 docs/*
+!docs/architecture.md
 !docs/plugins/
 !docs/plugins/**
 plans/
-AGENTS.md
+.github/instructions/local.instructions.md
 
 # Benchmark and test data (local only)
 /tests/
