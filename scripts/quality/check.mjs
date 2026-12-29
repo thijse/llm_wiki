@@ -99,7 +99,7 @@ function levelState(level) {
 }
 
 if (!options.plan && !options.verifyFull) {
-  const decision = skipDecision(checks, options.level, levelState(options.level), options.force)
+  const decision = skipDecision(checks, options.level, levelState(options.level), options.force || options.all)
   if (decision.skip) {
     console.log(`check ${options.level}: SKIPPED ${decision.message}.`)
     console.log(`next: this level was not run. To run it anyway: ${CLI} --level=${options.level} --force`)
@@ -113,7 +113,7 @@ function installed(program) {
   return spawnSync(finder, [program], { stdio: "ignore" }).status === 0
 }
 
-const planned = planSteps(checks, options.level, changed, installed)
+const planned = planSteps(checks, options.level, options.all ? null : changed, installed, process.platform)
 const advice = fullAdvice(checks, changed)
 /** @type {Record<string, { since: string, work: import("./checks.mjs").WorkDone | null }>} */
 const workByLevel = {}
@@ -151,6 +151,12 @@ function tail(logPath) {
   return lines.slice(-8).map((l) => `      ${l.slice(0, 300)}`).join("\n")
 }
 
+/** In GitHub Actions, pass on the annotations a step printed into its log, so they show on the pull request. @param {string} logPath */
+function forwardAnnotations(logPath) {
+  if (process.env.GITHUB_ACTIONS !== "true") return
+  for (const line of readFileSync(logPath, "utf8").split(/\r?\n/)) if (/^::(error|warning|notice)/.test(line)) console.log(line)
+}
+
 /** @type {StepResult[]} */
 const results = new Array(planned.length)
 let failed = false
@@ -178,6 +184,7 @@ async function runLane(indexes) {
     const started = Date.now()
     const code = await runLogged(command, logPath)
     const minutes = (Date.now() - started) / 60000
+    forwardAnnotations(logPath)
     if ((p.step.okExitCodes ?? [0]).includes(code)) {
       let detail
       if (p.step.report) {
@@ -191,6 +198,8 @@ async function runLane(indexes) {
     }
     else {
       failed = true
+      // The log file is gone when the CI machine stops, so print all of it there.
+      if (process.env.GITHUB_ACTIONS === "true") console.log(`::group::log of ${p.step.name}\n${readFileSync(logPath, "utf8")}\n::endgroup::`)
       results[i] = { name: p.step.name, status: "fail", minutes, detail: `exit ${code}, log ${logPath}\n${tail(logPath)}` }
     }
   }

@@ -3,19 +3,22 @@
 
 /**
  * @typedef {{ under: string, style: "rust-module" | "path" }} ChangedArgs
- * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, lane?: string, description?: string, requires?: string[], okExitCodes?: number[], report?: boolean }} Step
+ * @typedef {{ name: string, levels: string[], command: string[], when?: string[], changedArgs?: ChangedArgs, lane?: string, description?: string, requires?: string[], okExitCodes?: number[], report?: boolean, platforms?: string[] }} Step
  * @typedef {{ path: string, why: string }} FullTrigger
  * @typedef {{ commits?: number, files?: number, lines?: number, days?: number }} WorkLimits
  * @typedef {{ advise?: WorkLimits, skipBelow?: WorkLimits, why?: string }} LevelSchedule
  * @typedef {{ levels: string[], steps: Step[], fullLevel?: string, fullWhen?: FullTrigger[], fullSince?: string, cargoJobs?: "auto" | number, schedule?: Record<string, LevelSchedule> }} Checks
  * @typedef {{ commits: number, files: number, lines: number, days: number }} WorkDone
  * @typedef {{ level: string, since: string, reasons: string[] }} LevelAdvice
- * @typedef {{ level: string, plan: boolean, keepGoing: boolean, since: string | null, help: boolean, verifyFull: boolean, force: boolean }} CheckOptions
+ * @typedef {{ level: string, plan: boolean, keepGoing: boolean, since: string | null, help: boolean, verifyFull: boolean, force: boolean, all: boolean }} CheckOptions
  * @typedef {{ step: Step, run: boolean, why: string, args: string[] }} PlannedStep
  * @typedef {{ name: string, status: "ok" | "fail" | "skip" | "not-run", minutes?: number, detail?: string }} StepResult
  */
 
 export const CHECK_EXIT = { pass: 0, failed: 1, usage: 2 }
+
+/** Values of Node's `process.platform` that a step's "platforms" list may name. */
+const PLATFORMS = ["win32", "linux", "darwin"]
 
 /**
  * @param {string[]} argv
@@ -24,7 +27,7 @@ export const CHECK_EXIT = { pass: 0, failed: 1, usage: 2 }
  */
 export function parseCheckArgs(argv, checks) {
   /** @type {CheckOptions} */
-  const options = { level: checks.levels[0], plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false }
+  const options = { level: checks.levels[0], plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false, all: false }
   for (const arg of argv) {
     const [name, value] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, null]
     if (name === "--level" && value) options.level = value
@@ -33,6 +36,7 @@ export function parseCheckArgs(argv, checks) {
     else if (arg === "--keep-going") options.keepGoing = true
     else if (arg === "--verify-full") options.verifyFull = true
     else if (arg === "--force") options.force = true
+    else if (arg === "--all") options.all = true
     else if (arg === "--help") options.help = true
     else return { error: `unknown argument "${arg}" (see --help)` }
   }
@@ -76,6 +80,7 @@ export function validateChecks(checks) {
     if (step?.requires !== undefined && (!Array.isArray(step.requires) || step.requires.some((/** @type {unknown} */ r) => typeof r !== "string"))) problems.push(`${label}: "requires" must be a list of program names`)
     if (step?.okExitCodes !== undefined && (!Array.isArray(step.okExitCodes) || step.okExitCodes.some((/** @type {unknown} */ c) => !Number.isInteger(c)))) problems.push(`${label}: "okExitCodes" must be a list of whole numbers`)
     if (step?.report !== undefined && typeof step.report !== "boolean") problems.push(`${label}: "report" must be true or false`)
+    if (step?.platforms !== undefined && (!Array.isArray(step.platforms) || step.platforms.length === 0 || step.platforms.some((/** @type {unknown} */ p) => !PLATFORMS.includes(/** @type {string} */ (p))))) problems.push(`${label}: "platforms" must be a list of ${PLATFORMS.join(", ")}`)
   }
   const jobs = checks.cargoJobs
   if (jobs !== undefined && jobs !== "auto" && !(Number.isInteger(jobs) && jobs > 0)) problems.push('cargoJobs: use "auto" or a whole number above 0')
@@ -156,13 +161,15 @@ export function changedArgs(spec, changed) {
  * @param {string} level
  * @param {Set<string> | null} changed files changed since the base (null: unknown, run everything)
  * @param {(program: string) => boolean} [installed] whether a program in a step's "requires" can be started
+ * @param {string | null} [platform] the current `process.platform`; null runs steps for every platform
  * @returns {PlannedStep[]}
  */
-export function planSteps(checks, level, changed, installed = () => true) {
+export function planSteps(checks, level, changed, installed = () => true, platform = null) {
   const full = level === checks.fullLevel
   return checks.steps
     .filter((step) => step.levels.includes(level))
     .map((step) => {
+      if (platform && step.platforms && !step.platforms.includes(platform)) return { step, run: false, why: `only on ${step.platforms.join(", ")}`, args: [] }
       const missing = (step.requires ?? []).filter((program) => !installed(program))
       if (missing.length > 0) return { step, run: false, why: `${missing.join(", ")} not installed`, args: [] }
       const args = step.changedArgs && !full ? (changedArgs(step.changedArgs, changed) ?? []) : []
@@ -287,7 +294,7 @@ export function checkHelpText(checks, cli) {
     .join("\n")
   return `Runs the check steps of a level from quality/config.json ("checks"), stopping at the first failure.
 
-Usage: ${cli} [--level=${checks.levels.join("|")}] [--plan] [--keep-going] [--since=REF] [--force]
+Usage: ${cli} [--level=${checks.levels.join("|")}] [--plan] [--keep-going] [--since=REF] [--force] [--all]
 
 Levels (* = only when files under its "when" paths changed):
 ${levels}
@@ -298,6 +305,7 @@ ${levels}
   --verify-full exit 0 only if the full level passed on this exact commit with no uncommitted changes
                 (a gate for deploy and release scripts); runs nothing
   --force       run a heavy level even when hardly anything changed since it last passed
+  --all         run every step of the level, whatever changed (CI uses this: a fresh checkout has no history)
 
 Each step's output goes to a log file; a failure prints its last lines. The full level advice compares
 against the last passing full run. A lighter level also advises a heavier one when much work piled up

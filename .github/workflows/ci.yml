@@ -1,47 +1,23 @@
 name: CI
 
+# Runs the "ci" level of the check runner (scripts/quality/check.mjs, steps in quality/config.json),
+# so CI and the local checks share one list of steps. This file only installs the tools.
+# macOS runners are often busy, so macOS runs on pull requests, at night and by hand, not on every push.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 jobs:
-  frontend:
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Type check
-        run: npm run typecheck
-
-      - name: Lint and IPC contract (new findings only, see quality/baseline.json)
-        run: npm run lint -- --github-annotations
-
-      - name: Unit tests
-        run: npm run test:mocks -- --testTimeout=15000
-
-      - name: MCP server checks
-        run: |
-          npm --prefix mcp-server ci
-          npm --prefix mcp-server run typecheck
-          npm --prefix mcp-server test
-
   check:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, ubuntu-22.04, windows-latest]
+        platform: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-22.04", "windows-latest"]' || '["macos-latest", "ubuntu-22.04", "windows-latest"]') }}
 
     runs-on: ${{ matrix.platform }}
 
@@ -55,17 +31,17 @@ jobs:
           components: clippy
 
       - name: Install protoc (macOS)
-        if: matrix.platform == 'macos-latest'
+        if: runner.os == 'macOS'
         run: brew install protobuf
 
       - name: Install dependencies (Ubuntu)
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf protobuf-compiler
 
       - name: Install protoc (Windows)
-        if: matrix.platform == 'windows-latest'
+        if: runner.os == 'Windows'
         run: choco install protoc -y
 
       - name: Rust cache
@@ -79,28 +55,11 @@ jobs:
           node-version: 22
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Check frontend build
-        run: npx vite build
+      # The same command Tauri runs before a build, on a clean checkout: it makes every bundled file.
+      - name: Build the window and the bundled files
+        run: npm run build:desktop
 
-      - name: Prepare MCP server and background worker resources
-        run: |
-          npm --prefix mcp-server ci
-          npm run mcp:build
-          npm run build:worker
-          npm run build:plugins
-          npm run fetch:node
-
-      - name: Check Rust build
-        working-directory: src-tauri
-        run: cargo build
-
-      - name: Rust unit tests
-        working-directory: src-tauri
-        run: cargo test --lib
-
-      # The Clippy baseline is recorded on Windows; cfg(windows)/cfg(unix) code yields different findings elsewhere.
-      - name: Clippy (new findings only, see quality/baseline.json)
-        if: matrix.platform == 'windows-latest'
-        run: npm run lint:rust -- --github-annotations
+      - name: Checks (ci level, see quality/config.json)
+        run: node scripts/quality/check.mjs --level=ci --all

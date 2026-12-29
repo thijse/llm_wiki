@@ -46,6 +46,7 @@ The first line gives the result and the counts. Each finding starts with the fil
 | standard | `npm run quality` | Before each commit | The type check, the full linter and all mock tests. The MCP server checks, Clippy and the Rust tests (with the fast profile) only when their folder changed |
 | full | `npm run quality:full` | Before pushing, before deploying a release, or when the tool advises it | Everything, with no path filters. The Rust tests and the app build use the release profile, with LTO |
 | deep | `npm run quality:deep` | Every few weeks, or when the tool advises it, before a cleanup round | Reports on what to clean up: refactoring targets, copied code, files that keep changing together, and Rust import cycles. It changes nothing and never fails because of a finding |
+| ci | `node scripts/quality/check.mjs --level=ci --all` | In GitHub Actions, on every push and pull request (see below) | The steps of the standard level, plus a debug build of the app. Rust uses the debug profile, which a CI machine without a build cache compiles faster |
 
 The tool **advises** a full run (with a `full advised:` line, and in the `next:` line) when a file from the `fullWhen` list changed since the last full run that passed. Those files are the dependency lists, the build profiles, the build script, the Windows manifest, the Tauri settings and the permissions (`capabilities`). For those changes, the release build can behave differently from the fast build: LTO decides which code ends up in the program, and a manifest or permission change only shows in the real app. When a full run passes and there are no unsaved changes, the script stores the commit in `.git/quality-last-full`. Until that file exists, it compares with the point where the branch left `fullSince` (here `origin/main`).
 
@@ -64,7 +65,7 @@ full advised: src-tauri/Cargo.lock changed (dependency versions changed)
 next: run the full level before pushing or deploying: node scripts/quality/check.mjs --level=full
 ```
 
-Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. `--force` runs a heavy level even when the tool thinks it is not needed (see below). Exit codes: 0 means passed or skipped, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
+Options: `--plan` shows which steps would run and why, without running them. `--keep-going` continues with the next steps after a failure. `--since=REF` compares with another commit. `--verify-full` runs nothing: it exits with 0 only if the full level passed on exactly the current commit with no changes since, so deploy and release scripts can use it as a gate. `--force` runs a heavy level even when the tool thinks it is not needed (see below). `--all` runs every step of the level, whatever changed; CI uses it, because a fresh checkout has no record of earlier runs. Exit codes: 0 means passed or skipped, 1 means a step failed (or the gate is closed), 2 means wrong options or settings.
 
 ### Advice based on how much changed
 
@@ -126,6 +127,16 @@ Each step has a `lane`. Steps in the same lane run one after another; different 
 ### Running the checks automatically
 
 `npm run hooks:install` turns on the git hooks in `.githooks/` for your copy of the repository (it sets `core.hooksPath`). After that, every commit runs the quick level, and every push runs the standard level. You can skip a hook once with `git commit --no-verify`; coding agents must not. The hooks are opt-in: nothing changes until you run the install command.
+
+### CI: the same steps on a clean machine
+
+`.github/workflows/ci.yml` only installs the tools. It then runs `npm run build:desktop`, the command Tauri runs before every build, and the `ci` level of this runner. So a step added to `quality/config.json` runs in CI too; there is no second list to keep up to date.
+
+What CI adds to the local checks is a clean checkout. Your own copy still has the folders that earlier builds made, such as `dist-plugins/`, so a missing build step does not show there. The `resources` linter catches the most common case locally: it fails when a file listed under `bundle.resources` in a `tauri*.conf.json` is neither in git nor made by a step of the build command. When you bundle a new generated file, add its build step to the list in `check-resources.mjs`.
+
+Windows and Linux run on every push to `main`. macOS runs on pull requests, every night and by hand (`workflow_dispatch`), because GitHub's macOS machines are often busy. The release build and the release tests stay local (the full level): on a CI machine without a build cache they take hours.
+
+A step with `"platforms": ["win32"]` runs only on those systems (the values of Node's `process.platform`: `win32`, `linux`, `darwin`). Clippy uses it, because its baseline was recorded on Windows and code for one system gives different findings on another. In GitHub Actions the runner prints the full log of a failed step and passes on the annotations the tools print, so findings show on the pull request.
 
 ### Only test what the change touched
 
@@ -369,6 +380,7 @@ The second command took about 3 minutes for 60 changes. Do not add it to a check
 | `findings.mjs` | The core logic: matching, outcomes, expiry dates, building and cleaning up baselines. |
 | `adapters.mjs` | Converts each tool format to findings, and detects tool failures. |
 | `check-ipc.mjs`, `ipc-contract.mjs` | A custom check that compares Tauri command names and arguments with the frontend calls, in the `findings-json` format. |
+| `check-resources.mjs`, `bundled-resources.mjs` | A custom check that every file the Tauri configs bundle with the app is in git or made by the build command, in the `findings-json` format. |
 | `check-silent-catch.mjs`, `silent-catch.mjs` | A custom check that finds error handlers that drop the error, in the `findings-json` format. |
 | `change-coupling.mjs`, `coupling.mjs` | The change-coupling report of the deep level: pairs of files that keep changing in the same commits. |
 | `check.mjs` | The command-line program for the check levels: chooses the steps, runs them with logs, remembers the last full run. |

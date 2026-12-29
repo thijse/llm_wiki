@@ -20,7 +20,8 @@ const checks: Checks = {
 
 describe("parseCheckArgs", () => {
   it("defaults to the first level and rejects unknown levels and flags", () => {
-    expect(parseCheckArgs([], checks)).toEqual({ options: { level: "quick", plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false } })
+    expect(parseCheckArgs([], checks)).toEqual({ options: { level: "quick", plan: false, keepGoing: false, since: null, help: false, verifyFull: false, force: false, all: false } })
+    expect(parseCheckArgs(["--all"], checks)).toMatchObject({ options: { all: true } })
     expect(parseCheckArgs(["--level=full", "--force"], checks)).toMatchObject({ options: { level: "full", force: true } })
     expect(parseCheckArgs(["--verify-full"], checks)).toMatchObject({ options: { verifyFull: true } })
     expect(parseCheckArgs(["--level=standard", "--plan", "--since=HEAD~2"], checks)).toMatchObject({ options: { level: "standard", plan: true, since: "HEAD~2" } })
@@ -242,6 +243,21 @@ describe("formatCheckReport", () => {
     const text = formatCheckReport({ level: "full", results: [], advice: [{ path: "src-tauri/Cargo.lock", why: "x" }], base: "HEAD", checks, cli, plan: false })
     expect(text).not.toContain("full advised")
     expect(text).toContain("next: none")
+  })
+})
+
+describe("planSteps with platforms", () => {
+  const onWindows: Checks = { levels: ["standard"], steps: [{ name: "clippy", levels: ["standard"], platforms: ["win32"], command: ["npm", "run", "lint:rust"] }] }
+
+  it("skips a step on other platforms and says where it runs", () => {
+    expect(planSteps(onWindows, "standard", null, () => true, "linux")[0]).toMatchObject({ run: false, why: "only on win32" })
+    expect(planSteps(onWindows, "standard", null, () => true, "win32")[0]).toMatchObject({ run: true })
+    expect(planSteps(onWindows, "standard", null)[0]).toMatchObject({ run: true })
+  })
+
+  it("rejects unknown platform names", () => {
+    const bad = { levels: ["standard"], steps: [{ name: "a", levels: ["standard"], platforms: ["windows"], command: ["x"] }] }
+    expect(validateChecks(bad)).toEqual(['step "a": "platforms" must be a list of win32, linux, darwin'])
   })
 })
 

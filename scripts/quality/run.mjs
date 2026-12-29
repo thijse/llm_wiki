@@ -126,6 +126,6 @@ recordRun({
   failures,
   durationsMs,
 })
-if (options.githubAnnotations) console.log(githubAnnotations(decision, failures).join("\n"))
+if (options.githubAnnotations || process.env.GITHUB_ACTIONS === "true") console.log(githubAnnotations(decision, failures).join("\n"))
 console.log(options.json ? JSON.stringify(report, null, 2) : formatText(decision, failures, options, CLI))
 process.exit(decision.exitCode)

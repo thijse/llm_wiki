@@ -56,6 +56,8 @@ Read the first line of the output (the result) and the `next:` line. Exit code 3
 
 To run these automatically, install the git hooks once with `npm run hooks:install`. Then a commit runs the quick level and a push runs the standard level.
 
+GitHub Actions runs the same steps (the `ci` level in `quality/config.json`) on a clean checkout, on Windows and Linux for every push, and also on macOS for pull requests and every night. The release build stays local, because it takes hours without a build cache.
+
 Some useful smaller commands:
 
 - `npm run test:mocks -- src/lib/some-file.test.ts` runs one TypeScript test file.
