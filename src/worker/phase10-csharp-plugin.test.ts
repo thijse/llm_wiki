@@ -65,6 +65,8 @@ describe("Phase 10 C# Outlook Mail Connector plugin", () => {
   let projectDir = ""
 
   beforeAll(async () => {
+    // The manifests start bin/LlmWiki.OutlookConnector.exe and the connector needs Outlook, so it runs only on Windows.
+    if (process.platform !== "win32") return
     const exists = await fs.access(CSHARP_EXE).then(() => true).catch(() => false)
     if (exists) {
       dotnetAvailable = true
