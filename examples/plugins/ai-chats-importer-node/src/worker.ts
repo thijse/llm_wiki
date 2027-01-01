@@ -25,7 +25,35 @@ interface ParsedAiConversation {
   id: string
   title: string
   dateOnly: string
+  /** When the conversation started (ISO time), when the export says so. */
+  startedIso?: string
   turns: ChatTurn[]
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+/**
+ * The short text triage judges an AI chat by: the title, the start day and hour as a hint of work or
+ * private time, and your questions (the assistant's answers are left out), at most 2,000 characters.
+ */
+function aiChatTriageText(conv: ParsedAiConversation): string {
+  const lines = [`Title: ${conv.title}`]
+  const started = conv.startedIso ? new Date(conv.startedIso) : null
+  if (started && !Number.isNaN(started.getTime())) {
+    lines.push(`Started: ${WEEKDAYS[started.getUTCDay()]} ${conv.startedIso?.slice(0, 16).replace("T", " ")} UTC`)
+  }
+  let used = lines.join("\n").length
+  for (const turn of conv.turns.filter((t) => t.role === "user")) {
+    const line = `Question: ${turn.text.replace(/\s+/g, " ").trim()}`
+    if (used + line.length + 1 > 2_000) {
+      const room = 2_000 - used - 4
+      if (room > 20) lines.push(`${line.slice(0, room).trimEnd()}...`)
+      break
+    }
+    lines.push(line)
+    used += line.length + 1
+  }
+  return lines.join("\n")
 }
 
 function extractChatGptMappingTurns(mapping: Record<string, unknown>): ChatTurn[] {
@@ -72,10 +100,13 @@ function parseConversationsJson(raw: unknown): ParsedAiConversation[] {
         : "AI Conversation"
 
     let dateOnly = "2026-01-01"
+    let startedIso: string | undefined
     if (typeof item.create_time === "number" && item.create_time > 0) {
-      dateOnly = new Date(item.create_time * 1_000).toISOString().slice(0, 10)
+      startedIso = new Date(item.create_time * 1_000).toISOString()
+      dateOnly = startedIso.slice(0, 10)
     } else if (typeof item.created_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.created_at)) {
       dateOnly = item.created_at.slice(0, 10)
+      if (/T\d{2}:\d{2}/.test(item.created_at)) startedIso = item.created_at
     }
 
     let turns: ChatTurn[] = []
@@ -102,7 +133,7 @@ function parseConversationsJson(raw: unknown): ParsedAiConversation[] {
     }
 
     if (turns.length > 0) {
-      out.push({ id, title, dateOnly, turns })
+      out.push({ id, title, dateOnly, startedIso, turns })
     }
   }
   return out
@@ -160,10 +191,7 @@ async function syncAiChats(ctx: PluginRunContext) {
     }
     const id = `ai-chat:${conv.dateOnly}:${hash}`
     // Triage judges the chat by what you asked; the assistant's answers say little about relevance.
-    triageTextById.set(
-      id,
-      [`Title: ${conv.title}`, ...conv.turns.filter((t) => t.role === "user").map((t) => `Question: ${t.text}`)].join("\n"),
-    )
+    triageTextById.set(id, aiChatTriageText(conv))
     records.push({
       id,
       title: conv.title,
@@ -177,8 +205,12 @@ async function syncAiChats(ctx: PluginRunContext) {
 
   let kept2 = records
   if (records.length > 0 && !ctx.dryRun) {
+    // An AI chat's value is hard to judge from the questions, so triage only asks work or personal;
+    // every work conversation is kept.
     const triage = await ctx.sources.triage({
       useAi: common.useAiTriage,
+      promptId: "triage",
+      mode: "scope-only",
       candidates: records.map((r) => ({
         id: r.id,
         title: r.title,

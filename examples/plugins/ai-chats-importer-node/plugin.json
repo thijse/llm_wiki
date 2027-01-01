@@ -51,5 +51,14 @@
       "modelRole": "light",
       "dataClass": "internal"
     }
-  }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "AI chat triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used when Filter items with AI is on: decides per conversation only whether it is about work or private life. Work conversations are kept. It can use the shared parts owner, projects, hr-material and notes."
+    }
+  ]
 }

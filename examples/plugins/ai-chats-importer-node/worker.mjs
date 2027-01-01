@@ -2675,6 +2675,36 @@ async function submitConnectorBatch(ctx, options) {
 function isRecord(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+var WEEKDAYS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+/**
+* The short text triage judges an AI chat by: the title, the start day and hour as a hint of work or
+* private time, and your questions (the assistant's answers are left out), at most 2,000 characters.
+*/
+function aiChatTriageText(conv) {
+	const lines = [`Title: ${conv.title}`];
+	const started = conv.startedIso ? new Date(conv.startedIso) : null;
+	if (started && !Number.isNaN(started.getTime())) lines.push(`Started: ${WEEKDAYS[started.getUTCDay()]} ${conv.startedIso?.slice(0, 16).replace("T", " ")} UTC`);
+	let used = lines.join("\n").length;
+	for (const turn of conv.turns.filter((t) => t.role === "user")) {
+		const line = `Question: ${turn.text.replace(/\s+/g, " ").trim()}`;
+		if (used + line.length + 1 > 2e3) {
+			const room = 2e3 - used - 4;
+			if (room > 20) lines.push(`${line.slice(0, room).trimEnd()}...`);
+			break;
+		}
+		lines.push(line);
+		used += line.length + 1;
+	}
+	return lines.join("\n");
+}
 function extractChatGptMappingTurns(mapping) {
 	const nodes = [];
 	for (const nodeVal of Object.values(mapping)) {
@@ -2707,8 +2737,14 @@ function parseConversationsJson(raw) {
 		if (!id) continue;
 		const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : typeof item.name === "string" && item.name.trim() ? item.name.trim() : "AI Conversation";
 		let dateOnly = "2026-01-01";
-		if (typeof item.create_time === "number" && item.create_time > 0) dateOnly = (/* @__PURE__ */ new Date(item.create_time * 1e3)).toISOString().slice(0, 10);
-		else if (typeof item.created_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.created_at)) dateOnly = item.created_at.slice(0, 10);
+		let startedIso;
+		if (typeof item.create_time === "number" && item.create_time > 0) {
+			startedIso = (/* @__PURE__ */ new Date(item.create_time * 1e3)).toISOString();
+			dateOnly = startedIso.slice(0, 10);
+		} else if (typeof item.created_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.created_at)) {
+			dateOnly = item.created_at.slice(0, 10);
+			if (/T\d{2}:\d{2}/.test(item.created_at)) startedIso = item.created_at;
+		}
 		let turns = [];
 		if (isRecord(item.mapping)) turns = extractChatGptMappingTurns(item.mapping);
 		else if (Array.isArray(item.chat_messages) || Array.isArray(item.messages)) {
@@ -2728,6 +2764,7 @@ function parseConversationsJson(raw) {
 			id,
 			title,
 			dateOnly,
+			startedIso,
 			turns
 		});
 	}
@@ -2774,7 +2811,7 @@ async function syncAiChats(ctx) {
 		];
 		for (const turn of conv.turns) lines.push(`## ${turn.role === "user" ? "User" : "Assistant"}`, "", turn.text, "");
 		const id = `ai-chat:${conv.dateOnly}:${hash}`;
-		triageTextById.set(id, [`Title: ${conv.title}`, ...conv.turns.filter((t) => t.role === "user").map((t) => `Question: ${t.text}`)].join("\n"));
+		triageTextById.set(id, aiChatTriageText(conv));
 		records.push({
 			id,
 			title: conv.title,
@@ -2789,6 +2826,8 @@ async function syncAiChats(ctx) {
 	if (records.length > 0 && !ctx.dryRun) {
 		const triage = await ctx.sources.triage({
 			useAi: common.useAiTriage,
+			promptId: "triage",
+			mode: "scope-only",
 			candidates: records.map((r) => ({
 				id: r.id,
 				title: r.title,

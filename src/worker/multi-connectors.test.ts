@@ -697,7 +697,7 @@ rl.on("line", (line) => {
     expect(reloaded.isEnabledForProject("tag-index", otherProject)).toBe(false)
   })
 
-  it("triages AI chats by the questions only and moves low-value chats into a weekly digest", async () => {
+  it("triages AI chats by the questions only, with the plugin's prompt, and asks only work or personal", async () => {
     mockGenerate.mockReset()
     mockGenerate.mockResolvedValue({
       text: JSON.stringify({ scope: "work", value: "low", knowledge: "Asked about waveform libraries." }),
@@ -720,14 +720,15 @@ rl.on("line", (line) => {
     const prompt = String(mockGenerate.mock.calls[0]?.[0]?.userPrompt ?? "")
     expect(prompt).toContain("Question: Which lightweight libraries")
     expect(prompt).not.toContain("lumped-parameter state machine")
+    const system = String(mockGenerate.mock.calls[0]?.[0]?.systemPrompt ?? "")
+    expect(system).toContain("conversations with an AI assistant")
+    expect(system).not.toContain('"value"')
 
+    // Scope-only: a work conversation is kept as a file of its own, whatever value the model mentions.
     const ownFile = await fs.readdir(path.join(projectDir, "raw/sources/ai-chats")).catch(() => [])
-    expect(ownFile).toEqual([])
-    const digest = await fs.readFile(
-      path.join(projectDir, "raw/sources/digests/ai-chats-importer/ai-chats-importer-digest-2026-w41.md"),
-      "utf8",
-    )
-    expect(digest).toContain("Streaming Signal Generator: Asked about waveform libraries.")
+    expect(ownFile).toHaveLength(1)
+    const kept = await fs.readFile(path.join(projectDir, "raw/sources/ai-chats", ownFile[0]), "utf8")
+    expect(kept).toContain("**In short:** Asked about waveform libraries.")
   })
 
   it("runs azure-devops and documents-importer connectors with version-family grouping", async () => {
