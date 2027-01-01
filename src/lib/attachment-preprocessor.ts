@@ -18,6 +18,7 @@ import {
   writeFileAtomic,
   writeFileBase64,
 } from "@/commands/fs"
+import { DEFAULT_IMAGE_PROMPT, loadAttachmentRules, matchesAnyPattern } from "@/lib/attachment-rules"
 import { normalizePath } from "@/lib/path-utils"
 import { describeImageWithModelRole, type DataClass } from "@/lib/platform-services"
 
@@ -132,7 +133,9 @@ export async function processAttachment(
   projectPath: string,
   att: AttachmentInput,
 ): Promise<ProcessedAttachment> {
-  if (isBlockedSensitiveAttachmentName(att.name)) {
+  const rules = await loadAttachmentRules(projectPath)
+  const baseName = path.basename(att.name)
+  if (isBlockedSensitiveAttachmentName(att.name) || matchesAnyPattern(baseName, rules.blockedNamePatterns)) {
     return {
       name: att.name,
       keep: false,
@@ -148,6 +151,9 @@ export async function processAttachment(
     if (!att.base64) {
       return { name: att.name, keep: false, kind: "skipped", reason: "No image bytes" }
     }
+    if (matchesAnyPattern(baseName, rules.decorativeNamePatterns)) {
+      return { name: att.name, keep: false, kind: "skipped", reason: "Decorative image by its file name" }
+    }
     const cleanB64 = att.base64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "")
     const estimatedBytes = att.sizeBytes ?? Math.floor((cleanB64.length * 3) / 4)
     if (estimatedBytes < MIN_MEANINGFUL_IMAGE_BYTES) {
@@ -159,7 +165,11 @@ export async function processAttachment(
       }
     }
 
-    const cacheKey = createHash("sha256").update(cleanB64).digest("hex")
+    // A changed prompt is part of the key, so the image is described again; with the default prompt the key
+    // stays as before, so descriptions cached by earlier versions are still used.
+    const keyHash = createHash("sha256")
+    if (rules.imagePrompt !== DEFAULT_IMAGE_PROMPT) keyHash.update(rules.imagePrompt)
+    const cacheKey = keyHash.update(cleanB64).digest("hex")
     const cacheFile = attachmentCachePath(projectPath, cacheKey)
     if (await fileExists(cacheFile).catch(() => false)) {
       try {
@@ -176,6 +186,7 @@ export async function processAttachment(
         projectPath,
         imageBase64: cleanB64,
         mimeType: att.mimeType ?? (ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : "image/png"),
+        prompt: rules.imagePrompt,
         dataClass: att.dataClass ?? "internal",
       })
       if (/^DECORATIVE\b/i.test(desc.text.trim())) {

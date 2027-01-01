@@ -6,6 +6,7 @@
  */
 import { fileExists, readFile } from "@/commands/fs"
 import { invoke } from "@/commands/host"
+import { DEFAULT_IMAGE_PROMPT } from "@/lib/attachment-rules"
 import { parseFrontmatter } from "@/lib/frontmatter"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
@@ -322,8 +323,7 @@ export async function describeImageWithModelRole(
   const mime = req.mimeType && req.mimeType.startsWith("image/") ? req.mimeType : "image/png"
   const cleanB64 = req.imageBase64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "")
   const promptText =
-    req.prompt?.trim() ||
-    "Describe what this image shows in 1-2 concise factual sentences. If it is purely a decorative logo, email signature banner, social icon, or divider, reply with exactly: DECORATIVE"
+    req.prompt?.trim() || DEFAULT_IMAGE_PROMPT
 
   const messages: ChatMessage[] = [
     {

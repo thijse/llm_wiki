@@ -19,6 +19,7 @@ import {
   saveSourceExclusionsText,
 } from "@/lib/source-exclusions"
 import { readTriagePromptPartsText, saveTriagePromptPartsText } from "@/lib/triage-prompts"
+import { readAttachmentRulesText, saveAttachmentRulesText } from "@/lib/attachment-rules"
 import {
   DEDUP_WHITELIST_FILE_HEADER,
   readNotDuplicatesFileText,
@@ -1294,6 +1295,14 @@ export function ActivitySettingsSection({
                     hoverHelp={t("settings.sections.plugins.triagePartsEditorHover")}
                     loadFile={() => readTriagePromptPartsText(project.path)}
                     saveFile={(nextText) => saveTriagePromptPartsText(project.path, nextText)}
+                  />
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.attachmentRulesEditorTitle")}
+                    filePathLabel=".llm-wiki/attachment-rules.json"
+                    description={t("settings.sections.plugins.attachmentRulesEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.attachmentRulesEditorHover")}
+                    loadFile={() => readAttachmentRulesText(project.path)}
+                    saveFile={(nextText) => saveAttachmentRulesText(project.path, nextText)}
                   />
                 </div>
               )}
