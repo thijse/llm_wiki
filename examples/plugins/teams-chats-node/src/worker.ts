@@ -7,12 +7,15 @@ import {
   type PluginRunContext,
 } from "@/plugin-sdk"
 import {
+  applyTeamsRules,
   buildChatSourceRecords,
   mergeConversation,
+  type ChatTriageInfo,
   parseTeamsChatsArray,
   processSharedFiles,
   selectTouchedWeeks,
   readTeamsChatsFromFolder,
+  readTeamsPeopleFromFolder,
   type TeamsConversation,
 } from "../../shared/teams-base"
 import { readTeamsChatsViaMcp } from "../../shared/teams-mcp-client"
@@ -99,26 +102,55 @@ async function syncTeamsChats(ctx: PluginRunContext) {
     }
   }
 
-  const rawRecords = await buildChatSourceRecords(renderChats, {
-    selfName,
-    digestMaxMessages,
-    dataClass: common.dataClass,
-  })
+  // Triage, step 1: rules without a model. System chats, call logs and messages sharing a password or code
+  // are removed; weeks of only small talk are left out below.
+  const ruled = applyTeamsRules(renderChats)
+  if (ruled.removedMessages > 0 || ruled.skippedChats > 0) {
+    ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log or credential message(s)`)
+  }
+  // Job titles from the export folder's people file, when there is one, help the model judge who said what.
+  const roles = new Map<string, string>()
+  if (exportFolder && common.useAiTriage) {
+    for (const p of await readTeamsPeopleFromFolder(exportFolder).catch(() => {
+      // No readable people file: the triage text lists names without roles.
+      return []
+    })) {
+      if (p.jobTitle) roles.set(p.displayName.toLowerCase(), p.jobTitle)
+    }
+  }
+  const triageInfo = new Map<string, ChatTriageInfo>()
+  const skipTrivial = ctx.config.skipTrivialWeeks !== false
+  const rawRecords = (
+    await buildChatSourceRecords(ruled.chats, {
+      selfName,
+      digestMaxMessages,
+      dataClass: common.dataClass,
+      roles,
+      triageInfo,
+    })
+  ).filter((r) => !(skipTrivial && triageInfo.get(r.id)?.trivial))
 
-  const triageRes = await ctx.sources.triage({
-    useAi: common.useAiTriage,
-    candidates: rawRecords.map((r) => ({
-      id: r.id,
-      title: r.title,
-      content: r.content,
-      date: r.date,
-      relativePath: r.relativePath,
-      dataClass: r.dataClass,
-      tags: r.tags,
-      people: r.people,
-      projects: r.projects,
-    })),
-  })
+  // Triage, step 2: the host, with this plugin's prompt. The plugin's own digests are already short, so they skip it.
+  const toTriage = rawRecords.filter((r) => triageInfo.has(r.id))
+  const triageRes = toTriage.length === 0 || ctx.dryRun
+    ? { decisions: [] }
+    : await ctx.sources.triage({
+        useAi: common.useAiTriage,
+        promptId: "triage",
+        candidates: toTriage.map((r) => ({
+          id: r.id,
+          title: r.title,
+          content: r.content,
+          triageText: triageInfo.get(r.id)?.triageText,
+          group: triageInfo.get(r.id)?.group,
+          date: r.date,
+          relativePath: r.relativePath,
+          dataClass: r.dataClass,
+          tags: r.tags,
+          people: r.people,
+          projects: r.projects,
+        })),
+      })
   const decisionById = new Map(triageRes.decisions.map((d) => [d.id, d]))
   const records = rawRecords.flatMap((rec) => {
     const dec = decisionById.get(rec.id)

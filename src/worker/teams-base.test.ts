@@ -3,7 +3,11 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import {
+  applyTeamsRules,
   buildChatSourceRecords,
+  chatTriageText,
+  isSmallTalk,
+  type ChatTriageInfo,
   mergeConversation,
   parseTeamsChatsArray,
   processSharedFiles,
@@ -106,5 +110,54 @@ describe("teams-base cache merge", () => {
     const old: TeamsConversation = { ...cached, id: "c2", messages: [msg("9", "2026-10-05T09:00:00Z", "Old week")] }
     const render = selectTouchedWeeks([mergeConversation(cached, fresh), old], [fresh])
     expect(render.map((c) => c.id)).toEqual(["c1"])
+  })
+})
+
+describe("teams-base triage rules", () => {
+  it("leaves out system chats, call logs and credential messages", () => {
+    const chats: TeamsConversation[] = [
+      { id: "48:notes", chatType: "oneOnOne", participants: [], messages: [msg("s1", "2026-11-02T09:00:00Z", "Note to self")] },
+      {
+        id: "19:chat",
+        chatType: "group",
+        participants: ["Sara Lind", "Jan Jansen"],
+        messages: [
+          msg("a", "2026-11-02T09:00:00Z", "Call started"),
+          msg("b", "2026-11-02T09:01:00Z", "The password is Secret123!"),
+          msg("c", "2026-11-02T09:02:00Z", "We agreed to ship the release on Friday."),
+        ],
+      },
+    ]
+    const out = applyTeamsRules(chats)
+    expect(out.skippedChats).toBe(1)
+    expect(out.removedMessages).toBe(2)
+    expect(out.chats).toHaveLength(1)
+    expect(out.chats[0].messages.map((m) => m.id)).toEqual(["c"])
+  })
+
+  it("marks a week of only greetings as trivial and builds a short triage text", async () => {
+    expect(isSmallTalk("Thanks! 👍", 6)).toBe(true)
+    expect(isSmallTalk("ok", 6)).toBe(true)
+    expect(isSmallTalk("Can you review the plan today?", 6)).toBe(false)
+
+    const chat: TeamsConversation = {
+      id: "19:small",
+      chatType: "oneOnOne",
+      participants: ["Sara Lind", "Jan Jansen"],
+      messages: [
+        msg("a", "2026-11-03T09:00:00Z", "Hi"),
+        msg("b", "2026-11-03T09:01:00Z", "Thanks!"),
+        msg("c", "2026-11-03T09:02:00Z", "ok"),
+      ],
+    }
+    const info = new Map<string, ChatTriageInfo>()
+    const [record] = await buildChatSourceRecords([chat], { digestMaxMessages: 0, dataClass: "internal", triageInfo: info })
+    expect(info.get(record.id)?.trivial).toBe(true)
+    expect(info.get(record.id)?.group).toBe("19:small")
+
+    const text = chatTriageText("Planning", [msg("x", "2026-11-03T10:00:00Z", "Ship it Friday")], ["Sara Lind"], new Map([["sara lind", "Product owner"]]))
+    expect(text).toBe("Chat: Planning\nPeople: Sara Lind (Product owner)\n\nSara Lind: Ship it Friday")
+    const long = chatTriageText("Long", [msg("y", "2026-11-03T10:00:00Z", "word ".repeat(2_000))], [])
+    expect(long.length).toBeLessThanOrEqual(3_100)
   })
 })

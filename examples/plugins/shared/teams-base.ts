@@ -715,12 +715,153 @@ export async function syncDirectoryProfilesToWiki(
   return { pagesChanged, photosWritten }
 }
 
+// Teams system conversations (ids starting "48:", such as notes to self, calls and notifications) hold no chat.
+const SYSTEM_CHAT_RE = /^48:/
+// Call-log and meeting system lines that Teams adds as messages.
+const CALL_LOG_RE = /^(?:call started|call ended|started a call|missed call|meeting started|meeting ended|recording (?:started|stopped)|transcription (?:started|stopped))\b/i
+// A message that shares a password, code or key; it is removed before anything is stored or sent to a model.
+const CREDENTIAL_RE = /\b(?:password|passwd|pwd|passcode|pin|wachtwoord|otp|one[- ]time code|api[ _-]?key|secret|token)\b\s*(?:is|:|=)?\s*\S{4,}/i
+// Words that make a short message a greeting or thanks with no content.
+const SMALL_TALK_RE = /^(?:hi|hello|hey|morning|good (?:morning|afternoon|evening)|thanks|thank you|thx|ty|ok|okay|k|sure|yes|no|np|great|nice|cool|noted|perfect|bye|see you|cheers|lol|ha+|:\)|:-\)|\p{Extended_Pictographic})[\s!.,?]*/iu
+
+/** The rules-only part of Teams triage: what to leave out and what to clean before anything else. */
+export interface TeamsTriageRules {
+  /** Leave out Teams system conversations (ids starting "48:"). */
+  skipSystemChats: boolean
+  /** Remove call-log lines ("Call started", "Recording stopped"). */
+  dropCallLogs: boolean
+  /** Remove messages that share a password, code or key. */
+  dropCredentialMessages: boolean
+  /** A week in which every message is at most this many words of greeting or thanks, with no files, is left out. */
+  trivialWordLimit: number
+}
+
+export const DEFAULT_TEAMS_TRIAGE_RULES: TeamsTriageRules = {
+  skipSystemChats: true,
+  dropCallLogs: true,
+  dropCredentialMessages: true,
+  trivialWordLimit: 6,
+}
+
+/** True when the message is only a greeting, thanks or short acknowledgement within the word limit. */
+export function isSmallTalk(body: string, wordLimit: number): boolean {
+  const text = body.trim()
+  if (!text) return true
+  if (text.split(/\s+/).length > wordLimit) return false
+  // Remove every small-talk word; if nothing of substance is left, the message is small talk.
+  let rest = text
+  for (let i = 0; i < wordLimit && rest; i += 1) {
+    const next = rest.replace(SMALL_TALK_RE, "").trim()
+    if (next === rest) break
+    rest = next
+  }
+  return rest === "" || /^[\s\p{P}\p{Emoji_Presentation}]*$/u.test(rest)
+}
+
+/**
+ * Applies the Teams rules to conversations before they are grouped: leaves out system chats and removes
+ * call-log and credential messages. Returns the cleaned conversations and how many messages were removed.
+ */
+export function applyTeamsRules(
+  chats: readonly TeamsConversation[],
+  rules: TeamsTriageRules = DEFAULT_TEAMS_TRIAGE_RULES,
+): { chats: TeamsConversation[]; removedMessages: number; skippedChats: number } {
+  let removedMessages = 0
+  let skippedChats = 0
+  const out: TeamsConversation[] = []
+  for (const chat of chats) {
+    if (rules.skipSystemChats && SYSTEM_CHAT_RE.test(chat.id)) {
+      skippedChats += 1
+      continue
+    }
+    const keep = (m: TeamsChatMessage): boolean => {
+      const text = m.body.trim()
+      if (rules.dropCallLogs && CALL_LOG_RE.test(text)) return false
+      if (rules.dropCredentialMessages && CREDENTIAL_RE.test(text)) return false
+      return true
+    }
+    const messages = chat.messages
+      .filter((m) => {
+        const k = keep(m)
+        if (!k) removedMessages += 1
+        return k
+      })
+      .map((m) => (m.replies ? { ...m, replies: m.replies.filter(keep) } : m))
+    if (messages.length > 0) out.push({ ...chat, messages })
+    else skippedChats += 1
+  }
+  return { chats: out, removedMessages, skippedChats }
+}
+
+/** True when every message of the week is small talk and no files were shared, so the week is not worth keeping. */
+export function isTrivialWeek(messages: readonly TeamsChatMessage[], wordLimit: number): boolean {
+  return messages.every(
+    (m) =>
+      !(m.attachments && m.attachments.length > 0) &&
+      isSmallTalk(m.body, wordLimit) &&
+      (m.replies ?? []).every((r) => isSmallTalk(r.body, wordLimit)),
+  )
+}
+
+/**
+ * A short view of one chat week for the triage model: the people with their job titles when known, then one
+ * "Sender: text" line per message (each cut to 2,000 characters, all to 3,000) and the names of shared files.
+ */
+export function chatTriageText(
+  label: string,
+  messages: readonly TeamsChatMessage[],
+  people: readonly string[],
+  roles: ReadonlyMap<string, string> = new Map(),
+): string {
+  const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 3).trimEnd()}...`)
+  const lines = [`Chat: ${label}`]
+  lines.push(
+    `People: ${people.map((p) => (roles.get(p.toLowerCase()) ? `${p} (${roles.get(p.toLowerCase())})` : p)).join(", ")}`,
+    "",
+  )
+  let used = lines.join("\n").length
+  const files = new Set<string>()
+  for (const m of messages) {
+    for (const a of m.attachments ?? []) files.add(a.name)
+    const parts = [m, ...(m.replies ?? [])]
+    for (const p of parts) {
+      const line = `${p.senderName}: ${cut(p.body.replace(/\s+/g, " ").trim(), 2_000)}`
+      if (used + line.length > 3_000) {
+        lines.push(cut(line, Math.max(0, 3_000 - used)))
+        used = 3_000
+        break
+      }
+      lines.push(line)
+      used += line.length + 1
+    }
+    if (used >= 3_000) break
+  }
+  if (files.size > 0) lines.push(`Shared files: ${Array.from(files).join(", ")}`)
+  return lines.join("\n").trim()
+}
+
+/** What the record builder returns for each chat week besides the record: what triage needs. */
+export interface ChatTriageInfo {
+  /** The short text for the triage model. */
+  triageText: string
+  /** The chat's id, used as the triage group so earlier decisions on the same chat guide the model. */
+  group: string
+  /** True when the week held only small talk and no files. */
+  trivial: boolean
+}
+
 export async function buildChatSourceRecords(
   chats: readonly TeamsConversation[],
   options: {
     selfName?: string
     digestMaxMessages: number
     dataClass: "public" | "internal" | "restricted"
+    /** Job titles by lower-case display name, shown to the triage model. */
+    roles?: ReadonlyMap<string, string>
+    /** Filled with triage information per record id when given. */
+    triageInfo?: Map<string, ChatTriageInfo>
+    /** Word limit for a trivial week; defaults to the Teams rules default. */
+    trivialWordLimit?: number
   },
 ): Promise<PluginSourceRecord[]> {
   const selfNorm = options.selfName ? normalizeDisplayName(options.selfName).toLowerCase() : ""
@@ -822,6 +963,11 @@ export async function buildChatSourceRecords(
       }
     }
 
+    options.triageInfo?.set(`teams:${bucket.weekKey}:${hash}`, {
+      triageText: chatTriageText(label, ordered, people, options.roles),
+      group: bucket.chat.id,
+      trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit),
+    })
     records.push({
       id: `teams:${bucket.weekKey}:${hash}`,
       title: `${label} (${bucket.weekKey.toUpperCase()})`,

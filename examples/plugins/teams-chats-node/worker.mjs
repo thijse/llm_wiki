@@ -2711,6 +2711,120 @@ function isoWeekKey(isoDateStr) {
 		dateOnly
 	};
 }
+var PHOTO_EXTENSIONS = [
+	".jpg",
+	".jpeg",
+	".png",
+	".webp",
+	".gif",
+	".svg"
+];
+async function readTeamsPeopleFromFolder(exportFolder) {
+	const candidates = [
+		"profiles.json",
+		"people.json",
+		"users.json",
+		"directory.json"
+	];
+	let profiles = [];
+	for (const fileName of candidates) {
+		const full = path.join(exportFolder, fileName);
+		const text = await fs.readFile(full, "utf8").catch(() => null);
+		if (!text) continue;
+		const parsed = JSON.parse(text);
+		profiles = parseTeamsPeopleArray(Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.value) ? parsed.value : isRecord(parsed) && Array.isArray(parsed.profiles) ? parsed.profiles : []);
+		break;
+	}
+	for (const profile of profiles) {
+		if (profile.photoBytesBase64) continue;
+		const loaded = await resolvePhotoFromFolder(exportFolder, profile);
+		if (loaded) {
+			profile.photoBytesBase64 = loaded.base64;
+			profile.photoExt = loaded.ext;
+		}
+	}
+	return profiles;
+}
+async function resolvePhotoFromFolder(exportFolder, profile) {
+	const rootResolved = path.resolve(exportFolder);
+	const slug = personSlug(profile.displayName);
+	const emailStem = profile.email ? profile.email.toLowerCase().trim() : "";
+	const candidateRelPaths = [];
+	if (profile.photoPath) candidateRelPaths.push(profile.photoPath);
+	for (const ext of PHOTO_EXTENSIONS) {
+		candidateRelPaths.push(`photos/${slug}${ext}`);
+		if (emailStem) {
+			candidateRelPaths.push(`photos/${emailStem}${ext}`);
+			candidateRelPaths.push(`photos/${emailStem.split("@")[0]}${ext}`);
+		}
+		candidateRelPaths.push(`${slug}${ext}`);
+		if (emailStem) candidateRelPaths.push(`${emailStem}${ext}`);
+	}
+	for (const rel of candidateRelPaths) {
+		const cleanRel = rel.replace(/^[/\\]+/, "");
+		const full = path.resolve(exportFolder, cleanRel);
+		if (!full.startsWith(rootResolved + path.sep) && full !== rootResolved) continue;
+		const ext = path.extname(full).toLowerCase();
+		if (!PHOTO_EXTENSIONS.includes(ext)) continue;
+		const bytes = await fs.readFile(full).catch(() => null);
+		if (bytes && bytes.length > 0) return {
+			base64: bytes.toString("base64"),
+			ext
+		};
+	}
+	return null;
+}
+function parseDataUriPhoto(raw) {
+	const m = /^data:image\/(jpeg|jpg|png|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw.trim());
+	if (!m) return null;
+	const subtype = m[1].toLowerCase();
+	const ext = subtype === "png" ? ".png" : subtype === "webp" ? ".webp" : subtype === "gif" ? ".gif" : subtype === "svg+xml" ? ".svg" : ".jpg";
+	return {
+		base64: m[2].replace(/\s+/g, ""),
+		ext
+	};
+}
+function parseTeamsPeopleArray(arr) {
+	const out = [];
+	for (const item of arr) {
+		if (!isRecord(item)) continue;
+		const rawName = typeof item.displayName === "string" ? item.displayName : typeof item.name === "string" ? item.name : "";
+		const email = typeof item.mail === "string" ? item.mail.trim() : typeof item.userPrincipalName === "string" ? item.userPrincipalName.trim() : typeof item.email === "string" ? item.email.trim() : "";
+		if (!rawName && !email) continue;
+		const displayName = normalizeDisplayName(rawName || email.split("@")[0]);
+		const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : email || slugify(displayName);
+		const jobTitle = typeof item.jobTitle === "string" ? item.jobTitle.trim() : typeof item.title === "string" ? item.title.trim() : void 0;
+		const officeLocation = typeof item.officeLocation === "string" ? item.officeLocation.trim() : typeof item.office === "string" ? item.office.trim() : void 0;
+		const managerObj = isRecord(item.manager) ? item.manager : null;
+		const managerEmail = typeof item.managerEmail === "string" ? item.managerEmail.trim() : managerObj && typeof managerObj.mail === "string" ? managerObj.mail.trim() : managerObj && typeof managerObj.email === "string" ? managerObj.email.trim() : void 0;
+		const managerName = typeof item.managerName === "string" ? normalizeDisplayName(item.managerName) : managerObj && typeof managerObj.displayName === "string" ? normalizeDisplayName(managerObj.displayName) : void 0;
+		let photoPath;
+		let photoBytesBase64 = typeof item.photoBytesBase64 === "string" && item.photoBytesBase64.trim() ? item.photoBytesBase64.trim() : void 0;
+		let photoExt = typeof item.photoExt === "string" && item.photoExt.trim() ? item.photoExt.trim().toLowerCase() : void 0;
+		const rawPhoto = typeof item.photo === "string" ? item.photo.trim() : typeof item.photoPath === "string" ? item.photoPath.trim() : "";
+		if (rawPhoto) {
+			const inline = parseDataUriPhoto(rawPhoto);
+			if (inline) {
+				photoBytesBase64 = inline.base64;
+				photoExt = inline.ext;
+			} else photoPath = rawPhoto;
+		}
+		out.push({
+			id,
+			displayName,
+			email,
+			jobTitle: jobTitle || void 0,
+			department: typeof item.department === "string" && item.department.trim() ? item.department.trim() : void 0,
+			officeLocation: officeLocation || void 0,
+			managerEmail: managerEmail || void 0,
+			managerName: managerName || void 0,
+			photoPath,
+			photoBytesBase64,
+			photoExt
+		});
+	}
+	return out;
+}
 async function readTeamsChatsFromFolder(exportFolder) {
 	const chatsFile = path.join(exportFolder, "chats.json");
 	const text = await fs.readFile(chatsFile, "utf8").catch(() => null);
@@ -2903,6 +3017,100 @@ function selectTouchedWeeks(merged, fresh) {
 	}
 	return out;
 }
+var SYSTEM_CHAT_RE = /^48:/;
+var CALL_LOG_RE = /^(?:call started|call ended|started a call|missed call|meeting started|meeting ended|recording (?:started|stopped)|transcription (?:started|stopped))\b/i;
+var CREDENTIAL_RE = /\b(?:password|passwd|pwd|passcode|pin|wachtwoord|otp|one[- ]time code|api[ _-]?key|secret|token)\b\s*(?:is|:|=)?\s*\S{4,}/i;
+var SMALL_TALK_RE = /^(?:hi|hello|hey|morning|good (?:morning|afternoon|evening)|thanks|thank you|thx|ty|ok|okay|k|sure|yes|no|np|great|nice|cool|noted|perfect|bye|see you|cheers|lol|ha+|:\)|:-\)|\p{Extended_Pictographic})[\s!.,?]*/iu;
+var DEFAULT_TEAMS_TRIAGE_RULES = {
+	skipSystemChats: true,
+	dropCallLogs: true,
+	dropCredentialMessages: true,
+	trivialWordLimit: 6
+};
+/** True when the message is only a greeting, thanks or short acknowledgement within the word limit. */
+function isSmallTalk(body, wordLimit) {
+	const text = body.trim();
+	if (!text) return true;
+	if (text.split(/\s+/).length > wordLimit) return false;
+	let rest = text;
+	for (let i = 0; i < wordLimit && rest; i += 1) {
+		const next = rest.replace(SMALL_TALK_RE, "").trim();
+		if (next === rest) break;
+		rest = next;
+	}
+	return rest === "" || /^[\s\p{P}\p{Emoji_Presentation}]*$/u.test(rest);
+}
+/**
+* Applies the Teams rules to conversations before they are grouped: leaves out system chats and removes
+* call-log and credential messages. Returns the cleaned conversations and how many messages were removed.
+*/
+function applyTeamsRules(chats, rules = DEFAULT_TEAMS_TRIAGE_RULES) {
+	let removedMessages = 0;
+	let skippedChats = 0;
+	const out = [];
+	for (const chat of chats) {
+		if (rules.skipSystemChats && SYSTEM_CHAT_RE.test(chat.id)) {
+			skippedChats += 1;
+			continue;
+		}
+		const keep = (m) => {
+			const text = m.body.trim();
+			if (rules.dropCallLogs && CALL_LOG_RE.test(text)) return false;
+			if (rules.dropCredentialMessages && CREDENTIAL_RE.test(text)) return false;
+			return true;
+		};
+		const messages = chat.messages.filter((m) => {
+			const k = keep(m);
+			if (!k) removedMessages += 1;
+			return k;
+		}).map((m) => m.replies ? {
+			...m,
+			replies: m.replies.filter(keep)
+		} : m);
+		if (messages.length > 0) out.push({
+			...chat,
+			messages
+		});
+		else skippedChats += 1;
+	}
+	return {
+		chats: out,
+		removedMessages,
+		skippedChats
+	};
+}
+/** True when every message of the week is small talk and no files were shared, so the week is not worth keeping. */
+function isTrivialWeek(messages, wordLimit) {
+	return messages.every((m) => !(m.attachments && m.attachments.length > 0) && isSmallTalk(m.body, wordLimit) && (m.replies ?? []).every((r) => isSmallTalk(r.body, wordLimit)));
+}
+/**
+* A short view of one chat week for the triage model: the people with their job titles when known, then one
+* "Sender: text" line per message (each cut to 2,000 characters, all to 3,000) and the names of shared files.
+*/
+function chatTriageText(label, messages, people, roles = /* @__PURE__ */ new Map()) {
+	const cut = (s, n) => s.length <= n ? s : `${s.slice(0, n - 3).trimEnd()}...`;
+	const lines = [`Chat: ${label}`];
+	lines.push(`People: ${people.map((p) => roles.get(p.toLowerCase()) ? `${p} (${roles.get(p.toLowerCase())})` : p).join(", ")}`, "");
+	let used = lines.join("\n").length;
+	const files = /* @__PURE__ */ new Set();
+	for (const m of messages) {
+		for (const a of m.attachments ?? []) files.add(a.name);
+		const parts = [m, ...m.replies ?? []];
+		for (const p of parts) {
+			const line = `${p.senderName}: ${cut(p.body.replace(/\s+/g, " ").trim(), 2e3)}`;
+			if (used + line.length > 3e3) {
+				lines.push(cut(line, Math.max(0, 3e3 - used)));
+				used = 3e3;
+				break;
+			}
+			lines.push(line);
+			used += line.length + 1;
+		}
+		if (used >= 3e3) break;
+	}
+	if (files.size > 0) lines.push(`Shared files: ${Array.from(files).join(", ")}`);
+	return lines.join("\n").trim();
+}
 async function buildChatSourceRecords(chats, options) {
 	const selfNorm = options.selfName ? normalizeDisplayName(options.selfName).toLowerCase() : "";
 	const records = [];
@@ -2981,6 +3189,11 @@ async function buildChatSourceRecords(chats, options) {
 				lines.push("");
 			}
 		}
+		options.triageInfo?.set(`teams:${bucket.weekKey}:${hash}`, {
+			triageText: chatTriageText(label, ordered, people, options.roles),
+			group: bucket.chat.id,
+			trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit)
+		});
 		records.push({
 			id: `teams:${bucket.weekKey}:${hash}`,
 			title: `${label} (${bucket.weekKey.toUpperCase()})`,
@@ -3426,17 +3639,33 @@ async function syncTeamsChats(ctx) {
 			data: chat
 		});
 	}
-	const rawRecords = await buildChatSourceRecords(renderChats, {
+	const ruled = applyTeamsRules(renderChats);
+	if (ruled.removedMessages > 0 || ruled.skippedChats > 0) ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log or credential message(s)`);
+	const roles = /* @__PURE__ */ new Map();
+	if (exportFolder && common.useAiTriage) {
+		for (const p of await readTeamsPeopleFromFolder(exportFolder).catch(() => {
+			return [];
+		})) if (p.jobTitle) roles.set(p.displayName.toLowerCase(), p.jobTitle);
+	}
+	const triageInfo = /* @__PURE__ */ new Map();
+	const skipTrivial = ctx.config.skipTrivialWeeks !== false;
+	const rawRecords = (await buildChatSourceRecords(ruled.chats, {
 		selfName,
 		digestMaxMessages,
-		dataClass: common.dataClass
-	});
-	const triageRes = await ctx.sources.triage({
+		dataClass: common.dataClass,
+		roles,
+		triageInfo
+	})).filter((r) => !(skipTrivial && triageInfo.get(r.id)?.trivial));
+	const toTriage = rawRecords.filter((r) => triageInfo.has(r.id));
+	const triageRes = toTriage.length === 0 || ctx.dryRun ? { decisions: [] } : await ctx.sources.triage({
 		useAi: common.useAiTriage,
-		candidates: rawRecords.map((r) => ({
+		promptId: "triage",
+		candidates: toTriage.map((r) => ({
 			id: r.id,
 			title: r.title,
 			content: r.content,
+			triageText: triageInfo.get(r.id)?.triageText,
+			group: triageInfo.get(r.id)?.group,
 			date: r.date,
 			relativePath: r.relativePath,
 			dataClass: r.dataClass,

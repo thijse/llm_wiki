@@ -61,7 +61,17 @@
       "sharedFilesFolder": "",
       "useAiTriage": false,
       "modelRole": "light",
-      "dataClass": "internal"
+      "dataClass": "internal",
+      "skipTrivialWeeks": true
     }
-  }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "Teams chat triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used when Filter items with AI is on: decides per chat week whether it is work or personal and whether it is worth a page, a digest line or nothing. It can use the shared parts owner, projects, hr-material and notes."
+    }
+  ]
 }

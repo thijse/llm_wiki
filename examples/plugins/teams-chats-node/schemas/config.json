@@ -47,6 +47,13 @@
       "default": 2,
       "minimum": 0,
       "maximum": 20
+    },
+    "skipTrivialWeeks": {
+      "type": "boolean",
+      "title": "Leave out small-talk weeks",
+      "description": "Leave out a chat week when every message is a short greeting, thanks or OK and no files were shared.",
+      "help": "When on (the default), a chat week in which every message is six words or fewer of greetings, thanks or acknowledgements, with no shared files, is left out without asking an AI model. Teams system chats, call logs and messages that share a password or code are always left out.",
+      "default": true
     }
   }
 }
