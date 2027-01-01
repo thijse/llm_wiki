@@ -70,9 +70,28 @@ Every host service request requires the matching permission string in `capabilit
   - `listingMode` is `"cursor"` (incremental sync of new items since a checkpoint) or `"full"` (complete snapshot of all current items).
   - Returns `{ receipts, checkpoint, deletedPaths, heldDeletions, warnings }`.
 - `sources.status` (capability: `"sources.status"`): Takes `{ pathOrId }` and returns `{ path, accepted, queueStatus, processed, searchable }`.
-- `sources.triage` (capability: `"sources.triage"` or `"sources.submit"`): Takes `{ candidates, useAi }`. Runs deterministic sensitive-text redaction, bulk/noise pre-filtering, growth-aware triage caching (`.llm-wiki/triage-cache.json`), user-precedent lookup, and optional Stage 1/2 AI classification, escalating uncertain items to `.llm-wiki/triage-inbox.json`. Returns `{ decisions }` where each decision includes `id`, `action` (`"high"`, `"low"`, `"skip"`, or `"inbox"`), `redactedContent`, `inShortBlock`, and `verdict`.
+- `sources.triage` (capability: `"sources.triage"` or `"sources.submit"`): Takes `{ candidates, useAi, promptId, instructions, mode, role, onModelFailure }`; only `candidates` is required. It hides secrets and phone numbers, drops obvious noise, reuses saved verdicts (`.llm-wiki/triage-cache.json`), shows the model earlier verdicts on similar items, and, when `useAi` is true, asks a model. Items the model is unsure about wait in `.llm-wiki/triage-inbox.json` for the user. Returns `{ decisions }` where each decision includes `id`, `action` (`"high"`, `"low"`, `"skip"`, or `"inbox"`), `redactedContent`, `inShortBlock`, and `verdict`.
   - Only `"high"` items should become sources of their own. The app already adds each `"low"` item as one line to a weekly digest (`raw/sources/digests/<plugin-id>/`), so the plugin should not submit it again.
-  - To help the rules and the model, send what you know: `headers` (for example `List-Unsubscribe`), `recipientCount`, `messageCount`, `attachmentCount`, `attachmentNames`, and `triageText` when only part of the item says what it is about (for an AI chat, the questions you asked).
+  - See [Triage in a connector](#triage-in-a-connector) for the options and how to design the step.
+
+### Triage in a connector
+
+Triage is optional. A connector that imports a lot of small items (mail, chat, meetings) can use it to keep only what is worth a page. The step has two parts: rules in the connector, then a model in the host.
+
+1. **Rules in the connector (no model, no cost).** Leave out what you know is noise: automatic notices, calendar replies, system feeds. Clean the text: remove quoted history, disclaimers, footers and invisible characters. Build a short `triageText` that holds only what says what the item is about, for example `Sender: text` lines of a chat, or the questions of an AI chat. Keep the rules in a file the user can edit (`managedFiles`), so they can add a pattern without a new version of the plugin.
+2. **The host's triage.** Send the remaining items with what you know about them:
+   - `headers` (for example `List-Unsubscribe`, `List-Id`, `Precedence`, `Auto-Submitted`), `recipientCount`, `messageCount`, `attachmentCount` and `attachmentNames`;
+   - `facts`: short sentences your rules found, such as `"Sent to a mailing list"`; the model gets them as given;
+   - `group`: a key for related items, such as the sender or the chat, so the user's earlier decisions in that group guide the model;
+   - `triageText`: the short text from step 1.
+3. **Your own prompt.** Add a prompt file to `prompts` in `plugin.json` (the user can edit it in Settings) and pass its id as `promptId`. It becomes the system prompt. It can use the shared parts `{{owner}}`, `{{hr-material}}`, `{{notes}}` (from `.llm-wiki/triage-prompt-parts.json`, editable in Settings), `{{projects}}` (project names and aliases from `purpose.md`), `{{json-only}}` and `{{verdict-format}}` (the answer format the host expects). Without `promptId` the host uses its own general prompt. `instructions` adds a few lines for one call.
+4. **Options.**
+   - `mode: "scope-only"` only asks whether an item is work or personal; every work item is kept. Use it when value is hard to judge from the text, as with AI chats.
+   - `role` picks the model for the first look (`"light"`, `"medium"` or `"heavy"`); it defaults to the connector's `modelRole` setting. Items the model is unsure about, or where it says `doubt: true`, get a second look from a stronger model.
+   - `onModelFailure: "leave-out"` skips items the model could not judge in this run instead of keeping them; they are judged again next time. The default is `"keep"`.
+5. **Use the answer.** Besides `scope` and `value`, the verdict can hold `category`, `massMail`, `doubt`, `knowledge` and `people` (names the model found, for example to add to a people directory). Put `inShortBlock` at the top of a kept item.
+
+When the prompt changes, the host judges items again instead of reusing the old verdict. Verdicts the user made in the triage inbox are never replaced.
 
 ### Staging cache and attachment preprocessing
 

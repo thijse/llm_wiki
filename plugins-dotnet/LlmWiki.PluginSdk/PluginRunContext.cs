@@ -323,12 +323,19 @@ public sealed class PluginSourcesService
         return reply.Clone();
     }
 
-    public async Task<IReadOnlyList<PluginTriageDecision>> TriageAsync(
+    /// <summary>Triages candidates with the host prompt; see the overload with a request for the other options.</summary>
+    public Task<IReadOnlyList<PluginTriageDecision>> TriageAsync(
         IReadOnlyList<PluginTriageCandidate> candidates,
         bool useAi = false,
+        CancellationToken ct = default) =>
+        TriageAsync(new PluginTriageRequest(candidates, useAi), ct);
+
+    /// <summary>Asks the host to triage the candidates with the rules, saved verdicts and, when asked, the model.</summary>
+    public async Task<IReadOnlyList<PluginTriageDecision>> TriageAsync(
+        PluginTriageRequest request,
         CancellationToken ct = default)
     {
-        var reply = await _request("sources.triage", new { candidates, useAi }, ct).ConfigureAwait(false);
+        var reply = await _request("sources.triage", request, ct).ConfigureAwait(false);
         if (reply.ValueKind == JsonValueKind.Object &&
             reply.TryGetProperty("decisions", out var arr) &&
             arr.ValueKind == JsonValueKind.Array)

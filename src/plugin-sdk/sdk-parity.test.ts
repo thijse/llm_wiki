@@ -119,6 +119,7 @@ const SHARED_TYPE_NAMES = [
   "PluginSourceReceipt",
   "PluginTriageCandidate",
   "PluginTriageDecision",
+  "PluginTriageRequest",
   "PluginTriageVerdict",
   "PluginStagingItem",
   "PluginAttachmentResult",

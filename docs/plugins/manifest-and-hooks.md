@@ -141,5 +141,5 @@ When a plugin reads or shares a JSON rulebook or configuration file (such as `.l
 
 ## Prompt templates and schema addendum
 
-- `prompts`: Lists Markdown prompt files packaged with the plugin. Each entry specifies `id`, `title`, `file`, `role` (`"light"`, `"medium"`, `"heavy"`, or `"vision"`), and optional `description`. Users can edit these prompts in Settings and restore the built-in text at any time. Before sending prompts to the plugin in `run.start`, the host replaces `{{project}}`, `{{projectPath}}`, `{{today}}`, and `{{language}}`.
+- `prompts`: Lists Markdown prompt files packaged with the plugin. Each entry specifies `id`, `title`, `file`, `role` (`"light"`, `"medium"`, `"heavy"`, or `"vision"`), and optional `description`. Users can edit these prompts in Settings and restore the built-in text at any time. Before sending prompts to the plugin in `run.start`, the host replaces `{{project}}`, `{{projectPath}}`, `{{today}}`, and `{{language}}`. A prompt used for triage (`promptId` in `sources.triage`) can also use the shared triage parts described in [Triage in a connector](host-apis.md#triage-in-a-connector).
 - `schemaAddendum`: Optional relative path to a Markdown file whose contents can supplement the project's `schema.md` guidance when the plugin is active.

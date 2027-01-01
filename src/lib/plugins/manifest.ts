@@ -412,6 +412,13 @@ export const KNOWN_PROMPT_PLACEHOLDERS = [
   "projectPath",
   "today",
   "language",
+  // Filled only in triage prompts (see src/lib/triage-prompts.ts).
+  "owner",
+  "hr-material",
+  "notes",
+  "projects",
+  "json-only",
+  "verdict-format",
 ] as const
 
 /** Returns the trimmed text value of a field, and throws when it is missing or empty. */

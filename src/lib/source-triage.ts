@@ -10,6 +10,10 @@
  * Stage 2: `medium` model second-look on `unsure` items.
  * Stage 3: Triage Inbox (`.llm-wiki/triage-inbox.json`) holding still-unsure items out of
  *          `raw/sources/` until the user resolves them in Review -> Triage.
+ *
+ * Each connector can pass its own system prompt (see `triage-prompts.ts`), a model role, a mode that only asks
+ * "work or personal", and a group key per item so earlier verdicts for the same sender or chat teach the model.
+ * A changed prompt gives a new fingerprint, so items are judged again instead of reusing the old verdict.
  */
 import { createDirectory, fileExists, readFile, writeFileAtomic } from "@/commands/fs"
 import {
@@ -18,7 +22,8 @@ import {
   stringifyCommentedJson,
 } from "@/lib/commented-json"
 import { normalizePath } from "@/lib/path-utils"
-import { generateWithModelRole, type DataClass } from "@/lib/platform-services"
+import { generateWithModelRole, type DataClass, type ModelRole } from "@/lib/platform-services"
+import { buildTriageSystemPrompt, textFingerprint, type TriageMode } from "@/lib/triage-prompts"
 import { isRecord } from "@/rpc/params"
 
 export type TriageScope = "work" | "personal" | "unsure"
@@ -45,6 +50,18 @@ export interface TriageVerdict {
   peopleRoles?: Record<string, string>
   attachmentNotes?: Array<{ name: string; keep: boolean; gist?: string }>
   participants?: string[]
+  /** A short label from the model, such as "decision", "status update" or "newsletter". */
+  category?: string
+  /** True when the model judged the item to be sent to many people at once. */
+  massMail?: boolean
+  /** True when the model said it was not sure; such items get a second look by a stronger model. */
+  doubt?: boolean
+  /** People the model found in the item, for the people directory. */
+  people?: string[]
+  /** The connector's group key (for example the sender or the chat), used to find similar earlier verdicts. */
+  group?: string
+  /** Fingerprint of the prompt that made this verdict; a changed prompt makes the item be judged again. */
+  promptHash?: string
   by: TriageAuthor
   reason?: string
   updatedAt: string
@@ -67,6 +84,7 @@ export interface TriageInboxItem {
   suggestedScope: TriageScope
   suggestedValue: TriageValue
   knowledge?: string
+  category?: string
   reason?: string
   createdAt: string
 }
@@ -88,8 +106,31 @@ export interface TriageCandidateInput {
   messageCount?: number
   attachmentCount?: number
   attachmentNames?: string[]
-  /** When true, skip Stage 1/2 LLM calls and use deterministic rules + cache only. */
+  /** Groups related items, such as one sender or one chat, so earlier verdicts in the group guide the model. */
+  group?: string
+  /** Facts the connector found with its own rules, such as "has a List-Id header"; shown to the model as given. */
+  facts?: string[]
+  /** Overrides the run's `useAi` for this item. */
   useAi?: boolean
+}
+
+/** What to do with an item when the model cannot be reached or gives no usable answer. */
+export type TriageModelFailure = "keep" | "leave-out"
+
+/** Settings for one triage call; all are optional. */
+export interface TriageRunOptions {
+  /** Ask the model; when false only the rules and saved verdicts are used and the rest is kept. */
+  useAi?: boolean
+  /** The connector's own system prompt (already rendered); the host prompt is used when empty. */
+  systemPrompt?: string
+  /** Extra lines added to the system prompt for this call. */
+  instructions?: string
+  /** `"value"` (default) asks scope and value; `"scope-only"` only asks whether the item is work or personal. */
+  mode?: TriageMode
+  /** Model role for the first look; the second look uses `medium` or a stronger role. */
+  role?: ModelRole
+  /** `"keep"` (default) keeps items the model could not judge; `"leave-out"` skips them for this run. */
+  onModelFailure?: TriageModelFailure
 }
 
 export interface TriageCandidateDecision {
@@ -275,9 +316,10 @@ function cacheKey(pluginId: string, id: string): string {
  */
 export function selectPrecedents(
   cache: Readonly<Record<string, TriageVerdict>>,
-  item: { id: string; title: string; participants?: readonly string[] },
+  item: { id: string; title: string; participants?: readonly string[]; group?: string },
   limit = 6,
 ): TriageVerdict[] {
+  const group = item.group?.trim().toLowerCase()
   const titleWords = new Set(
     item.title
       .toLowerCase()
@@ -300,6 +342,8 @@ export function selectPrecedents(
       participants.has(p.toLowerCase()),
     ).length
     score += pOverlap * 4
+    // The same sender or chat is the strongest hint of how the user wants the item handled.
+    if (group && verdict.group?.toLowerCase() === group) score += 8
     if (score > 1) scored.push({ score, verdict })
   }
 
@@ -375,7 +419,7 @@ export async function triageSourceCandidates(
   projectPath: string,
   pluginId: string,
   candidates: readonly TriageCandidateInput[],
-  options?: { useAi?: boolean },
+  options: TriageRunOptions = {},
 ): Promise<TriageCandidateDecision[]> {
   const cache = await loadTriageCache(projectPath)
   const inbox = await loadTriageInbox(projectPath)
@@ -385,6 +429,23 @@ export async function triageSourceCandidates(
   const decisions: TriageCandidateDecision[] = []
 
   const purposeText = await readFile(`${normalizePath(projectPath)}/purpose.md`).catch(() => "")
+  const mode: TriageMode = options.mode === "scope-only" ? "scope-only" : "value"
+  const firstRole: ModelRole = options.role ?? "light"
+  const secondRole: ModelRole = firstRole === "heavy" ? "heavy" : "medium"
+  let systemPrompt: string | null = null
+  let promptHash = ""
+  // The prompt is built once per call, and only when an item really needs the model.
+  const ensurePrompt = async (): Promise<string> => {
+    if (systemPrompt === null) {
+      const base = await buildTriageSystemPrompt(projectPath, options.systemPrompt, mode)
+      systemPrompt = options.instructions?.trim() ? `${base}\n\n${options.instructions.trim()}` : base
+      promptHash = textFingerprint(`${mode}\n${firstRole}\n${systemPrompt}`)
+    }
+    return systemPrompt
+  }
+  // With AI on, a verdict from an older prompt is no longer trusted; without AI there is nothing to compare.
+  const anyAi = options.useAi === true || candidates.some((c) => c.useAi === true)
+  if (anyAi) await ensurePrompt()
 
   for (const item of candidates) {
     const redactedContent = redactSensitiveText(item.content)
@@ -416,12 +477,16 @@ export async function triageSourceCandidates(
       continue
     }
 
+    const useAi = item.useAi ?? options.useAi ?? false
     const key = cacheKey(pluginId, item.id)
     const cached = cache[key]
+    // A verdict stays valid while the item has not grown and, when the model is asked, the prompt is the same.
+    // Verdicts made by rules or without a fingerprint (older versions) are not judged again for a new prompt.
+    const samePrompt = !useAi || !cached?.promptHash || cached.promptHash === promptHash
     const unchanged =
       cached &&
       (cached.by === "user" ||
-        (cached.messageCount === msgCount && cached.attachmentCount === attCount))
+        (cached.messageCount === msgCount && cached.attachmentCount === attCount && samePrompt))
 
     if (unchanged) {
       const action = actionFromVerdict(cached)
@@ -435,7 +500,6 @@ export async function triageSourceCandidates(
       continue
     }
 
-    const useAi = item.useAi ?? options?.useAi ?? false
     if (!useAi) {
       const fallback: TriageVerdict = {
         id: item.id,
@@ -457,31 +521,10 @@ export async function triageSourceCandidates(
       id: item.id,
       title: item.title,
       participants: item.people,
+      group: item.group,
     })
-    const precedentBlock = precedents.length > 0
-      ? `Earlier decisions for reference:\n${precedents
-          .map((p) => `- "${p.title}" -> scope=${p.scope}, value=${p.value} (by ${p.by}${p.reason ? `: ${p.reason}` : ""})`)
-          .join("\n")}\n\n`
-      : ""
-
-    const triageBody = (item.triageText ?? redactedContent).slice(0, 6_000)
-    const prompt = [
-      "Classify this source item for a work knowledge base and distill key facts.",
-      purposeText ? `Project purpose:\n${purposeText.slice(0, 800)}\n` : "",
-      precedentBlock,
-      `Title: ${item.title}`,
-      item.people?.length ? `Participants: ${item.people.join(", ")}` : "",
-      item.attachmentNames?.length ? `Attachments: ${item.attachmentNames.join(", ")}` : "",
-      "Content:",
-      triageBody,
-      "",
-      'Reply with JSON only: {"scope":"work"|"personal"|"unsure","value":"high"|"low"|"none"|"unsure","knowledge":"one concise sentence","asks":[{"from":"","to":"","what":"","due":""}],"peopleRoles":{"Name":"Role"},"attachments":[{"name":"","keep":true,"gist":"one sentence"}],"reason":"short reason"}',
-      item.attachmentNames?.length
-        ? "For each attachment, say whether it is worth keeping and what it is about in one sentence."
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n")
+    const userPrompt = buildTriageUserPrompt(item, redactedContent, precedents, purposeText, mode)
+    const system = await ensurePrompt()
 
     let verdict: TriageVerdict = {
       id: item.id,
@@ -492,42 +535,59 @@ export async function triageSourceCandidates(
       messageCount: msgCount,
       attachmentCount: attCount,
       participants: item.people,
+      group: item.group,
+      promptHash,
       by: "light",
       updatedAt: new Date().toISOString(),
     }
 
+    let answered = false
     try {
       const stage1 = await generateWithModelRole({
         projectPath,
-        role: "light",
-        userPrompt: prompt,
+        role: firstRole,
+        systemPrompt: system,
+        userPrompt,
         dataClass: item.dataClass ?? "internal",
-        maxTokens: 450,
+        maxTokens: 500,
       })
       const parsed1 = parseJsonObjectFromModel(stage1.text)
       if (parsed1) {
-        verdict = mergeModelTriageResult(verdict, parsed1, "light")
+        verdict = mergeModelTriageResult(verdict, parsed1, "light", mode)
+        answered = true
       }
 
-      // Stage 2: medium model second-look for unsure items.
-      if (verdict.scope === "unsure" || verdict.value === "unsure") {
+      // Stage 2: a stronger model takes a second look when the first was unsure or said it had doubts.
+      if (!answered || verdict.doubt || verdict.scope === "unsure" || verdict.value === "unsure") {
         const stage2 = await generateWithModelRole({
           projectPath,
-          role: "medium",
-          userPrompt: `${prompt}\n\nStage 1 was unsure (${verdict.reason ?? "ambiguous"}). Make a careful decision.`,
+          role: secondRole,
+          systemPrompt: system,
+          userPrompt: `${userPrompt}\n\nA first look was unsure (${verdict.reason ?? "no clear answer"}). Make a careful decision.`,
           dataClass: item.dataClass ?? "internal",
-          maxTokens: 500,
+          maxTokens: 600,
         })
         const parsed2 = parseJsonObjectFromModel(stage2.text)
         if (parsed2) {
-          verdict = mergeModelTriageResult(verdict, parsed2, "medium")
+          verdict = mergeModelTriageResult(verdict, parsed2, "medium", mode)
+          answered = true
         }
       }
     } catch {
-      // If no model is configured or offline, keep item instead of dropping it.
-      verdict.by = "deterministic"
-      verdict.scope = "work"
-      verdict.value = "high"
+      // No model configured, offline, or refused by the data policy: handled below like an unusable answer.
+    }
+
+    if (!answered) {
+      if (options.onModelFailure === "leave-out") {
+        // Not saved, so the next run asks the model again.
+        verdict = { ...verdict, value: "none", by: "deterministic", reason: "The model gave no usable answer; left out for now" }
+        decisions.push({ id: item.id, action: "skip", verdict, redactedContent })
+        continue
+      }
+      // Keep the item rather than lose it, and do not save the verdict, so a later run can still judge it.
+      verdict = { ...verdict, scope: "work", value: "high", by: "deterministic", reason: "The model gave no usable answer; kept" }
+      decisions.push({ id: item.id, action: "high", verdict, redactedContent })
+      continue
     }
 
     cache[key] = verdict
@@ -552,6 +612,7 @@ export async function triageSourceCandidates(
         suggestedScope: verdict.scope,
         suggestedValue: verdict.value,
         knowledge: verdict.knowledge,
+        category: verdict.category,
         reason: verdict.reason,
         createdAt: new Date().toISOString(),
       })
@@ -579,6 +640,7 @@ function mergeModelTriageResult(
   base: TriageVerdict,
   parsed: Record<string, unknown>,
   by: "light" | "medium",
+  mode: TriageMode = "value",
 ): TriageVerdict {
   const scopeRaw = parsed.scope
   const scope: TriageScope =
@@ -586,10 +648,18 @@ function mergeModelTriageResult(
       ? scopeRaw
       : base.scope
   const valueRaw = parsed.value
+  // In scope-only mode the model is not asked for a value: work is kept, personal is left out.
   const value: TriageValue =
-    valueRaw === "low" || valueRaw === "none" || valueRaw === "unsure" || valueRaw === "high"
-      ? valueRaw
-      : base.value
+    mode === "scope-only"
+      ? scope === "work" ? "high" : scope === "personal" ? "none" : "unsure"
+      : valueRaw === "low" || valueRaw === "none" || valueRaw === "unsure" || valueRaw === "high"
+        ? valueRaw
+        : base.value
+  const text = (raw: unknown, fallback: string | undefined): string | undefined =>
+    typeof raw === "string" && raw.trim() ? raw.trim() : fallback
+  const people = Array.isArray(parsed.people)
+    ? parsed.people.filter((p): p is string => typeof p === "string" && p.trim() !== "").map((p) => p.trim())
+    : []
 
   const asks: TriageAskItem[] = []
   if (Array.isArray(parsed.asks)) {
@@ -631,10 +701,50 @@ function mergeModelTriageResult(
     asks: asks.length > 0 ? asks : base.asks,
     peopleRoles: Object.keys(peopleRoles).length > 0 ? peopleRoles : base.peopleRoles,
     attachmentNotes: attachmentNotes.length > 0 ? attachmentNotes : base.attachmentNotes,
+    category: text(parsed.category, base.category),
+    massMail: typeof parsed.massMail === "boolean" ? parsed.massMail : base.massMail,
+    doubt: typeof parsed.doubt === "boolean" ? parsed.doubt : base.doubt,
+    people: people.length > 0 ? people : base.people,
     reason: typeof parsed.reason === "string" ? parsed.reason.trim() : base.reason,
     by,
     updatedAt: new Date().toISOString(),
   }
+}
+
+/**
+ * Builds the user message for one item: earlier verdicts that look alike, the connector's facts, the people,
+ * the attachments and the text to judge (the connector's short `triageText` when it sent one).
+ */
+export function buildTriageUserPrompt(
+  item: TriageCandidateInput,
+  redactedContent: string,
+  precedents: readonly TriageVerdict[],
+  purposeText: string,
+  mode: TriageMode = "value",
+): string {
+  const precedentLines = precedents.map((p) => {
+    const outcome = mode === "scope-only" ? `scope=${p.scope}` : `scope=${p.scope}, value=${p.value}`
+    const who = p.by === "user" ? "decided by the user" : `by ${p.by}`
+    return `- "${p.title}": ${outcome} (${who}${p.reason ? `: ${p.reason}` : ""})`
+  })
+  // The connector's text may already be compact; it is still cut so one item cannot fill the model's context.
+  const body = item.triageText ? redactSensitiveText(item.triageText) : redactedContent
+  return [
+    purposeText.trim() ? `What this wiki is for:\n${purposeText.trim().slice(0, 800)}\n` : "",
+    precedentLines.length > 0 ? `Earlier decisions on similar items:\n${precedentLines.join("\n")}\n` : "",
+    `Title: ${item.title}`,
+    item.date ? `Date: ${item.date}` : "",
+    item.people?.length ? `People: ${item.people.join(", ")}` : "",
+    item.recipientCount !== undefined ? `Recipients: ${item.recipientCount}` : "",
+    item.facts?.length ? `Facts found by rules:\n${item.facts.map((f) => `- ${f}`).join("\n")}` : "",
+    item.attachmentNames?.length
+      ? `Attachments: ${item.attachmentNames.join(", ")}. Say for each whether it is worth keeping.`
+      : "",
+    "Content:",
+    body.slice(0, 6_000),
+  ]
+    .filter(Boolean)
+    .join("\n")
 }
 
 /** Returns the cache file text for editing, with the explanation header added; an empty cache when the file is missing. */

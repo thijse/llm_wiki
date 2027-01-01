@@ -47,6 +47,7 @@ from .plugin_models import (
     PluginStagingItem,
     PluginTriageCandidate,
     PluginTriageDecision,
+    PluginTriageRequest,
     PluginTriageVerdict,
 )
 from .plugin_run_context import PluginRunContext

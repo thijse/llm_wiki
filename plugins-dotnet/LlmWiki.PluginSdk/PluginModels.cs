@@ -153,14 +153,33 @@ public sealed record PluginTriageCandidate(
     int? RecipientCount = null,
     int? MessageCount = null,
     int? AttachmentCount = null,
-    IReadOnlyList<string>? AttachmentNames = null);
+    IReadOnlyList<string>? AttachmentNames = null,
+    string? Group = null,
+    IReadOnlyList<string>? Facts = null);
 
 public sealed record PluginTriageVerdict(
     string Scope,
     string Value,
     string By,
     string? Knowledge = null,
-    string? Reason = null);
+    string? Reason = null,
+    string? Category = null,
+    bool? MassMail = null,
+    bool? Doubt = null,
+    IReadOnlyList<string>? People = null);
+
+/// <summary>
+/// Options for <c>context.Sources.TriageAsync</c>. <c>PromptId</c> names one of the plugin's prompts;
+/// <c>Mode</c> is "value" or "scope-only"; <c>OnModelFailure</c> is "keep" or "leave-out".
+/// </summary>
+public sealed record PluginTriageRequest(
+    IReadOnlyList<PluginTriageCandidate> Candidates,
+    bool UseAi = false,
+    string? PromptId = null,
+    string? Instructions = null,
+    string? Mode = null,
+    string? Role = null,
+    string? OnModelFailure = null);
 
 public sealed record PluginTriageDecision(
     string Id,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import datetime as _dt
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from .plugin_models import (
     PluginAttachmentResult,
@@ -26,6 +26,7 @@ from .plugin_models import (
     PluginStagingItem,
     PluginTriageCandidate,
     PluginTriageDecision,
+    PluginTriageRequest,
     from_wire,
     to_wire,
 )
@@ -173,8 +174,14 @@ class PluginSourcesService:
     def status(self, path_or_id: str) -> Any:
         return self._request("sources.status", {"path": path_or_id})
 
-    def triage(self, candidates: List[PluginTriageCandidate], use_ai: bool = False) -> List[PluginTriageDecision]:
-        reply = self._request("sources.triage", {"candidates": to_wire(candidates), "useAi": use_ai}) or {}
+    def triage(
+        self,
+        candidates: Union[List[PluginTriageCandidate], PluginTriageRequest],
+        use_ai: bool = False,
+    ) -> List[PluginTriageDecision]:
+        """Asks the host to triage the candidates; pass a PluginTriageRequest for a prompt, mode or role."""
+        request = candidates if isinstance(candidates, PluginTriageRequest) else PluginTriageRequest(candidates, use_ai)
+        reply = self._request("sources.triage", to_wire(request)) or {}
         return [PluginTriageDecision.from_wire(d) for d in reply.get("decisions") or [] if isinstance(d, dict)]
 
 

@@ -185,6 +185,8 @@ class PluginTriageCandidate:
     message_count: Optional[int] = None
     attachment_count: Optional[int] = None
     attachment_names: Optional[List[str]] = None
+    group: Optional[str] = None
+    facts: Optional[List[str]] = None
 
 
 @dataclass
@@ -194,6 +196,24 @@ class PluginTriageVerdict:
     by: str
     knowledge: Optional[str] = None
     reason: Optional[str] = None
+    category: Optional[str] = None
+    mass_mail: Optional[bool] = None
+    doubt: Optional[bool] = None
+    people: Optional[List[str]] = None
+
+
+@dataclass
+class PluginTriageRequest:
+    """Options for ctx.sources.triage: prompt_id names one of the plugin's prompts, mode is "value" or
+    "scope-only", on_model_failure is "keep" or "leave-out"."""
+
+    candidates: List[PluginTriageCandidate]
+    use_ai: bool = False
+    prompt_id: Optional[str] = None
+    instructions: Optional[str] = None
+    mode: Optional[str] = None
+    role: Optional[str] = None
+    on_model_failure: Optional[str] = None
 
 
 @dataclass

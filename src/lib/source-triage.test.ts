@@ -232,4 +232,93 @@ describe("raw staging cache, triage engine, exclusions, and alias catalog", () =
       "Project Atlas",
     ])
   })
+
+  it("uses the connector's prompt with shared parts, its role, and judges again after a prompt change", async () => {
+    await fs.writeFile(
+      path.join(projectDir, "purpose.md"),
+      "- **Project Atlas** (aliases: Atlas, PA; domain: atlas.example.org)\n",
+    )
+    await fs.writeFile(
+      path.join(projectDir, ".llm-wiki", "triage-prompt-parts.json"),
+      '// parts\n{ "owner": "Sam Example", "notes": "Budget items always matter.", }\n',
+    )
+    mockGenerateWithModelRole.mockResolvedValue({
+      text: '```json\n{"scope":"work","value":"low","category":"status update","people":["Kim Lee"],"knowledge":"Weekly status."}\n```',
+      role: "medium",
+      provider: "openai",
+      model: "m",
+    })
+    const candidate = {
+      id: "mail-1",
+      title: "Status",
+      content: "The status is green.",
+      group: "kim@example.org",
+      facts: ["Has a List-Id header"],
+      messageCount: 1,
+    }
+    const first = await triageSourceCandidates(projectDir, "mail", [candidate], {
+      useAi: true,
+      systemPrompt: "Sort mail for {{owner}}.\n{{projects}}\n{{notes}}\n{{json-only}}\n{{verdict-format}}",
+      role: "medium",
+    })
+    expect(first[0].action).toBe("low")
+    expect(first[0].verdict.category).toBe("status update")
+    expect(first[0].verdict.people).toEqual(["Kim Lee"])
+    const call = mockGenerateWithModelRole.mock.calls[0][0] as { role: string; systemPrompt: string; userPrompt: string }
+    expect(call.role).toBe("medium")
+    expect(call.systemPrompt).toContain("Sort mail for Sam Example.")
+    expect(call.systemPrompt).toContain("Project Atlas (also called Atlas, PA)")
+    expect(call.systemPrompt).toContain("Budget items always matter.")
+    expect(call.systemPrompt).not.toContain("{{")
+    expect(call.userPrompt).toContain("- Has a List-Id header")
+
+    // Same prompt: the saved verdict is used. A changed prompt: the item is judged again.
+    await triageSourceCandidates(projectDir, "mail", [candidate], { useAi: true, systemPrompt: "Sort mail for {{owner}}.", role: "medium" })
+    const callsAfterChange = mockGenerateWithModelRole.mock.calls.length
+    await triageSourceCandidates(projectDir, "mail", [candidate], { useAi: true, systemPrompt: "Sort mail for {{owner}}.", role: "medium" })
+    expect(mockGenerateWithModelRole.mock.calls.length).toBe(callsAfterChange)
+    expect(callsAfterChange).toBe(2)
+
+    // Earlier verdicts in the same group are shown to the model.
+    const other = await triageSourceCandidates(projectDir, "mail", [{ ...candidate, id: "mail-2", title: "Other" }], {
+      useAi: true,
+      systemPrompt: "Sort mail for {{owner}}.",
+      role: "medium",
+    })
+    expect(other[0].action).toBe("low")
+    const calls = mockGenerateWithModelRole.mock.calls
+    const lastCall = calls[calls.length - 1][0] as { userPrompt: string }
+    expect(lastCall.userPrompt).toContain('"Status": scope=work, value=low')
+  })
+
+  it("asks only work or personal in scope-only mode, and can leave items out when the model fails", async () => {
+    mockGenerateWithModelRole.mockResolvedValueOnce({ text: '{"scope":"personal","reason":"holiday"}', role: "light", provider: "p", model: "m" })
+    const scoped = await triageSourceCandidates(
+      projectDir,
+      "ai-chats",
+      [{ id: "c1", title: "Trip ideas", content: "Where should I go on holiday?" }],
+      { useAi: true, mode: "scope-only" },
+    )
+    expect(scoped[0].action).toBe("skip")
+    const system = (mockGenerateWithModelRole.mock.calls[0][0] as { systemPrompt: string }).systemPrompt
+    expect(system).not.toContain('"value"')
+
+    mockGenerateWithModelRole.mockRejectedValue(new Error("offline"))
+    const failed = await triageSourceCandidates(
+      projectDir,
+      "mail",
+      [{ id: "m9", title: "Plan", content: "The plan for next week." }],
+      { useAi: true, onModelFailure: "leave-out" },
+    )
+    expect(failed[0].action).toBe("skip")
+    const kept = await triageSourceCandidates(
+      projectDir,
+      "mail",
+      [{ id: "m9", title: "Plan", content: "The plan for next week." }],
+      { useAi: true },
+    )
+    expect(kept[0].action).toBe("high")
+    // Neither failure was saved, so a later run with a working model judges the item.
+    expect((await loadTriageCache(projectDir))["mail::m9"]).toBeUndefined()
+  })
 })

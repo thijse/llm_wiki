@@ -38,7 +38,7 @@ If setup is incomplete (for example, a required folder is empty), throw `new Plu
 - `ctx.changes`: `submit(changes, defaultMode)`.
 - `ctx.index`: `register(entries)` to list the plugin's pages in `index.md` and `overview.md` (capability `"index.register"`).
 - `ctx.trigger`: why the run started (`"manual"`, `"preview"` or an event label), for example to retry failed work at once when the user starts a run by hand.
-- `ctx.sources`: `submit(batch)`, `status(pathOrId)`, and `triage({ candidates, useAi })`.
+- `ctx.sources`: `submit(batch)`, `status(pathOrId)`, and `triage({ candidates, useAi, promptId, mode, role, onModelFailure })`.
 - `ctx.staging`: `read(id)`, `write({ id, messageCount, attachmentCount, latestIso, data })`, and `list()`.
 - `ctx.attachments`: `process({ name, mimeType, base64, textContent, sizeBytes, dataClass })`.
 - `ctx.files`: `read<T>(id)` and `write(id, data)` for comment-preserving JSON files declared in `managedFiles`.
@@ -98,7 +98,7 @@ The C# and Python SDKs use the same names as the TypeScript SDK. Only the letter
 | Cancellation | `ctx.signal` (AbortSignal) | `CancellationToken` argument | `ctx.signal` (threading.Event) |
 | Package | `@/plugin-sdk` | `LlmWiki.PluginSdk` | `llm_wiki_plugin_sdk` |
 
-The types shared by all three are `PluginRunContext`, `PluginCommandOutput`, `PluginHealthStatus`, `PluginSourceRecord`, `PluginSourceBatchRequest`, `PluginSourceBatchResult`, `PluginChange`, `PluginPageRead`, `PluginTriageCandidate`, `PluginTriageDecision`, `PluginStagingItem`, `PluginManagedFile`, `PluginFolderEntry`, and `CommonConnectorConfig`. The C# setup error ends in `Exception` because that is the .NET rule for error types.
+The types shared by all three are `PluginRunContext`, `PluginCommandOutput`, `PluginHealthStatus`, `PluginSourceRecord`, `PluginSourceBatchRequest`, `PluginSourceBatchResult`, `PluginChange`, `PluginPageRead`, `PluginTriageCandidate`, `PluginTriageRequest`, `PluginTriageDecision`, `PluginStagingItem`, `PluginManagedFile`, `PluginFolderEntry`, and `CommonConnectorConfig`. The C# setup error ends in `Exception` because that is the .NET rule for error types.
 
 `src/plugin-sdk/sdk-parity.test.ts` checks these rules. It also runs the Python text and commented-JSON helpers on the same inputs as the TypeScript ones and compares the results. So a new method, type, or helper added to one SDK fails the tests until it is added to the others (or listed there with a reason).
 
@@ -111,7 +111,7 @@ The types shared by all three are `PluginRunContext`, `PluginCommandOutput`, `Pl
 - `context.Models`: `GenerateAsync` and `DescribeImageAsync`, which return a `PluginModelResult`.
 - `context.Changes`: `SubmitAsync`.
 - `context.Index`: `RegisterAsync`.
-- `context.Sources`: `SubmitAsync`, `StatusAsync`, and `TriageAsync`.
+- `context.Sources`: `SubmitAsync`, `StatusAsync`, and `TriageAsync` (pass a `PluginTriageRequest` for a prompt, mode or role).
 - `context.Staging`: `ReadAsync`, `WriteAsync`, and `ListAsync`.
 - `context.Attachments`: `ProcessAsync`.
 - `context.Files`: `ReadAsync` and `WriteAsync`.
@@ -157,7 +157,7 @@ In `plugin.json`, start the plugin with `"runtime": { "kind": "python", "executa
 ### Members
 
 - `ctx.wiki`: `list`, `read`, `search`, `graph`, `readiness`, and `write_media`.
-- `ctx.models`: `generate` and `describe_image`. `ctx.changes`: `submit`. `ctx.index`: `register`. `ctx.sources`: `submit`, `status`, and `triage`. `ctx.trigger` says why the run started.
+- `ctx.models`: `generate` and `describe_image`. `ctx.changes`: `submit`. `ctx.index`: `register`. `ctx.sources`: `submit`, `status`, and `triage` (pass a `PluginTriageRequest` for a prompt, mode or role). `ctx.trigger` says why the run started.
 - `ctx.staging`: `read`, `write`, and `list`. `ctx.attachments`: `process`. `ctx.files`: `read` and `write`. `ctx.state`: `read` and `write`.
 - Helpers: `read_common_connector_config`, `read_configured_folders`, `require_configured_folders`, `require_configured_folder`, `normalize_folder_entries`, `discover_folders_matching`, `split_csv_list`, `parse_source_submit_counts`, `submit_connector_batch`, `slugify`, `content_version_hex`, `upsert_owned_section`, `upsert_header_owned_section`, `strip_owned_section_markers`, and the commented-JSON functions (`parse_commented_json`, `stringify_commented_json`, `extract_json_comments`, `strip_json_comments`, `format_comment_block`, `ensure_comment_header_on_raw_json`).
 

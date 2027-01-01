@@ -277,6 +277,10 @@ export interface PluginTriageCandidate {
   messageCount?: number
   attachmentCount?: number
   attachmentNames?: string[]
+  /** Groups related items (one sender, one chat) so earlier verdicts in the group guide the model. */
+  group?: string
+  /** Facts your own rules found, such as "sent to a mailing list"; the model gets them as given. */
+  facts?: string[]
 }
 
 export interface PluginTriageVerdict {
@@ -285,6 +289,27 @@ export interface PluginTriageVerdict {
   by: string
   knowledge?: string
   reason?: string
+  category?: string
+  massMail?: boolean
+  doubt?: boolean
+  people?: string[]
+}
+
+/** Options for `ctx.sources.triage`; only `candidates` is required. */
+export interface PluginTriageRequest {
+  candidates: PluginTriageCandidate[]
+  /** Ask the model; usually the connector's "Filter items with AI" setting. */
+  useAi?: boolean
+  /** Id of one of this plugin's `prompts` to use as the triage prompt; the host prompt is used when left out. */
+  promptId?: string
+  /** Extra lines added to the prompt for this call. */
+  instructions?: string
+  /** `"value"` (default) asks scope and value; `"scope-only"` only asks whether an item is work or personal. */
+  mode?: "value" | "scope-only"
+  /** Model role for the first look; defaults to the connector's `modelRole` setting. */
+  role?: "light" | "medium" | "heavy"
+  /** `"keep"` (default) keeps items the model could not judge; `"leave-out"` skips them until the next run. */
+  onModelFailure?: "keep" | "leave-out"
 }
 
 export interface PluginTriageDecision {
@@ -380,10 +405,7 @@ export interface PluginRunContext {
   sources: {
     submit(batch: PluginSourceBatchRequest): Promise<PluginSourceBatchResult>
     status(pathOrId: string): Promise<unknown>
-    triage(options: {
-      useAi?: boolean
-      candidates: PluginTriageCandidate[]
-    }): Promise<{ decisions: PluginTriageDecision[] }>
+    triage(options: PluginTriageRequest): Promise<{ decisions: PluginTriageDecision[] }>
   }
   staging: {
     read<T = unknown>(id: string): Promise<PluginStagingItem<T> | null>

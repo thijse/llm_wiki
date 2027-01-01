@@ -818,6 +818,8 @@ export class PluginRunner {
                 ? item.attachmentNames.filter((x): x is string => typeof x === "string")
                 : undefined,
               recipientCount: typeof item.recipientCount === "number" ? item.recipientCount : undefined,
+              group: typeof item.group === "string" && item.group.trim() ? item.group : undefined,
+              facts: Array.isArray(item.facts) ? item.facts.filter((x): x is string => typeof x === "string") : undefined,
               headers: isRecord(item.headers)
                 ? Object.fromEntries(
                     Object.entries(item.headers).filter((e): e is [string, string] => typeof e[1] === "string"),
@@ -825,8 +827,20 @@ export class PluginRunner {
                 : undefined,
               useAi: typeof item.useAi === "boolean" ? item.useAi : undefined,
             }))
+          // The connector names one of its own prompts; the user may have edited it in Settings.
+          const promptId = typeof p.promptId === "string" ? p.promptId : undefined
+          if (promptId !== undefined && renderedPrompts[promptId] === undefined) {
+            throw new RpcError(RpcErrorCode.InvalidRequest, `sources.triage: unknown prompt "${promptId}"`)
+          }
+          // The role comes from the call, or else from the connector's "AI model role" setting.
+          const roleRaw = p.role ?? settingsSnap.effective.modelRole
           const decisions = await triageSourceCandidates(projectPath, summary.manifest.id, candidates, {
             useAi: p.useAi === true,
+            systemPrompt: promptId !== undefined ? renderedPrompts[promptId] : undefined,
+            instructions: typeof p.instructions === "string" ? p.instructions : undefined,
+            mode: p.mode === "scope-only" ? "scope-only" : "value",
+            role: roleRaw === "medium" || roleRaw === "heavy" ? roleRaw : "light",
+            onModelFailure: p.onModelFailure === "leave-out" ? "leave-out" : "keep",
           })
           if (!dryRun) {
             const byId = new Map(candidates.map((c) => [c.id, c]))

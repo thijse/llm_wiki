@@ -18,6 +18,7 @@ import {
   readSourceExclusionsText,
   saveSourceExclusionsText,
 } from "@/lib/source-exclusions"
+import { readTriagePromptPartsText, saveTriagePromptPartsText } from "@/lib/triage-prompts"
 import {
   DEDUP_WHITELIST_FILE_HEADER,
   readNotDuplicatesFileText,
@@ -1285,6 +1286,14 @@ export function ActivitySettingsSection({
                       await writeFileAtomic(`${pp}/.llm-wiki/data-policy.json`, formattedText)
                       return { text: formattedText }
                     }}
+                  />
+                  <CommentedJsonFileEditor
+                    title={t("settings.sections.plugins.triagePartsEditorTitle")}
+                    filePathLabel=".llm-wiki/triage-prompt-parts.json"
+                    description={t("settings.sections.plugins.triagePartsEditorDesc")}
+                    hoverHelp={t("settings.sections.plugins.triagePartsEditorHover")}
+                    loadFile={() => readTriagePromptPartsText(project.path)}
+                    saveFile={(nextText) => saveTriagePromptPartsText(project.path, nextText)}
                   />
                 </div>
               )}
