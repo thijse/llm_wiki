@@ -731,6 +731,47 @@ rl.on("line", (line) => {
     expect(kept).toContain("**In short:** Asked about waveform libraries.")
   })
 
+  it("runs the connector template: rules, the AI filter with its own prompt, and the AI rewrite", async () => {
+    const notesDir = path.join(tempRoot, "notes")
+    await fs.mkdir(notesDir, { recursive: true })
+    await fs.writeFile(path.join(notesDir, "draft ideas.md"), "Half an idea.", "utf8")
+    await fs.writeFile(path.join(notesDir, "2026-11-03 release plan.md"), "Ship on Friday.\n-- \nSam Example\nCompany footer", "utf8")
+    await fs.writeFile(path.join(notesDir, "lunch.txt"), "Pizza on Tuesday.", "utf8")
+
+    mockGenerate.mockReset()
+    mockGenerate.mockImplementation(async (req: { systemPrompt?: string; userPrompt: string }) => {
+      if (req.systemPrompt?.includes("Write a short summary")) {
+        return { text: "**Summary:** Release on Friday.", role: "medium", provider: "p", model: "m" }
+      }
+      const value = req.userPrompt.includes("Pizza") ? "none" : "high"
+      return { text: JSON.stringify({ scope: "work", value, knowledge: "A note." }), role: "light", provider: "p", model: "m" }
+    })
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    await registry.saveSettings({
+      pluginId: "triage-template",
+      scope: "project",
+      projectPath: projectDir,
+      values: { sourceFolder: notesDir, useAiTriage: true, rewriteWithAi: true, dataClass: "internal" },
+    })
+    const runner = new PluginRunner(registry, noopBridge)
+    const res = await runner.run({ pluginId: "triage-template", projectPath: projectDir, trigger: "manual" })
+    expect(res.state).toBe("done")
+
+    // The rules left the draft out before any model call, and removed the signature block.
+    const triageCalls = mockGenerate.mock.calls.filter((c) => String(c[0]?.systemPrompt ?? "").includes("You sort notes"))
+    expect(triageCalls).toHaveLength(2)
+    expect(triageCalls.some((c) => String(c[0].userPrompt).includes("Half an idea"))).toBe(false)
+
+    const files = await fs.readdir(path.join(projectDir, "raw/sources/notes"))
+    expect(files).toEqual(["2026-11-03 release plan.md"])
+    const saved = await fs.readFile(path.join(projectDir, "raw/sources/notes", files[0]), "utf8")
+    expect(saved).toContain("**Summary:** Release on Friday.")
+    expect(saved).toContain("Ship on Friday.")
+    expect(saved).not.toContain("Company footer")
+  })
+
   it("runs azure-devops and documents-importer connectors with version-family grouping", async () => {
     const portBundle = createWorkerPorts(() => {}, createReviewService(() => {}), () => {}, createRunStops())
     installWorkflowPorts(portBundle.ports)

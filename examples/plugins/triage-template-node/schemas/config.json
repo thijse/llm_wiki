@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "rewriteWithAi": {
+      "type": "boolean",
+      "title": "Rewrite kept items with AI",
+      "description": "Add a short structured summary, written by an AI model, above each kept note.",
+      "help": "When on, each note that passes the filters is sent to the model role of the Rewrite prompt, which writes a short summary with the main points and open questions. The summary is placed above the original text, which is kept unchanged. Off by default, because it costs one model call per kept note.",
+      "default": false
+    }
+  }
+}

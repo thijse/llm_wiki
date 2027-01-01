@@ -1,0 +1,98 @@
+{
+  "manifestVersion": 1,
+  "id": "triage-template",
+  "name": "Connector Template with Triage",
+  "version": "0.1.0",
+  "description": "A template for connectors: imports note files from a folder and shows the optional triage step with rules, an AI filter and an AI rewrite.",
+  "protocolVersion": 1,
+  "kinds": ["importer"],
+  "tags": ["connector"],
+  "runtime": {
+    "kind": "node",
+    "entry": "worker.mjs",
+    "nodeVersion": ">=22.0.0"
+  },
+  "resources": ["triage-template:{{project}}"],
+  "capabilities": [
+    "sources.submit",
+    "models.generate",
+    "files.read",
+    "state.read",
+    "state.write"
+  ],
+  "managedFiles": [
+    {
+      "id": "rules",
+      "title": "Template triage rules",
+      "path": ".llm-wiki/triage-template-rules.json",
+      "scope": "project",
+      "description": "Rules that leave out items, clean their text, or tell the AI filter what to keep, before any model is asked.",
+      "help": "Each rule matches a regular expression against an item's title or text. \"skip\" leaves the item out, \"keep\" tells the AI filter the user wants it kept, and \"remove\" deletes the matching text (for example a footer) from every item. Rules run before any AI model, so they cost nothing. Comments (// or /* ... */) are kept.",
+      "defaultHeader": [
+        "Template triage rules (.llm-wiki/triage-template-rules.json)",
+        "Each rule: { \"field\": \"title\" or \"text\", \"pattern\": regular expression (ignoring case), \"action\": \"skip\", \"keep\" or \"remove\", \"note\": why }.",
+        "  skip:   leave the item out.",
+        "  keep:   tell the AI filter the user wants this kept; the note is shown to the model.",
+        "  remove: delete the matching text from the item, for example a standard footer.",
+        "Comments and trailing commas are allowed."
+      ],
+      "defaultContent": {
+        "rules": [
+          { "field": "title", "pattern": "^(draft|scratch|tmp)\\b", "action": "skip", "note": "Drafts and scratch notes" },
+          { "field": "text", "pattern": "\\n-- \\n[\\s\\S]*$", "action": "remove", "note": "Signature block at the end" }
+        ]
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "run",
+      "title": "Import notes",
+      "description": "Read note files from the folder, filter them and submit the ones worth keeping.",
+      "supportsCancel": true
+    },
+    {
+      "id": "preview",
+      "title": "Preview notes",
+      "description": "Count the notes the rules would keep, without importing.",
+      "supportsCancel": true,
+      "preview": true
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "periodic-notes-sync",
+      "events": ["timer.fired"],
+      "command": "run",
+      "everySeconds": 3600,
+      "enabledByDefault": true
+    }
+  ],
+  "configuration": {
+    "presets": ["connector-common", "folder-source", "ai-triage"],
+    "schema": "schemas/config.json",
+    "defaults": {
+      "sourceFolder": "",
+      "useAiTriage": false,
+      "modelRole": "light",
+      "rewriteWithAi": false,
+      "dataClass": "internal"
+    }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "Triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used by the AI filter to decide whether a note is work or personal and worth a page, a digest line or nothing."
+    },
+    {
+      "id": "rewrite",
+      "title": "Rewrite prompt",
+      "file": "prompts/rewrite.md",
+      "role": "medium",
+      "description": "Used when Rewrite kept items with AI is on: turns a kept note into a short structured summary placed above the original text."
+    }
+  ]
+}

@@ -4,7 +4,7 @@ SDK reference: the TypeScript section of `docs/plugins/sdks-and-libraries.md`. T
 
 ## Starting point
 
-- Importer: `examples/plugins/folder-importer-node`. Librarian: `examples/plugins/tag-index-node`.
+- Importer: `examples/plugins/folder-importer-node`. Importer with the optional triage step (rules, AI filter, AI rewrite): `examples/plugins/triage-template-node`. Librarian: `examples/plugins/tag-index-node`.
 - Layout: `plugin.json`, `src/worker.ts` (the source), `worker.mjs` (the built bundle), `schemas/config.json`, optional `ui/panel.html`.
 - Runtime in `plugin.json`: `{ "kind": "node", "entry": "worker.mjs", "nodeVersion": ">=22.0.0" }`.
 

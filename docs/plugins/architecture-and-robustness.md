@@ -35,6 +35,16 @@ When calling `sources.submit`:
 - **Rebuild whole files from the cache.** A cursor run sees only new items, but a source file is replaced as a whole. When a new message belongs in an existing thread or week file, build that file from all cached items that belong in it (`staging.list`), not from the new items alone, or the earlier part disappears. Offer a `re-render` command that rebuilds every file from the cache without contacting the outside service.
 - **Full-listing mode (`listingMode: "full"`):** Use this when scanning a finite folder or list where deleted items should also be removed from the wiki. Pass `completeListing: true` only when the full scan finished without errors or cancellation. If more than 10% of items (and at least 5 items) would be deleted at once, the host holds deletions until the user enables `confirmLargeDelete`.
 
+## Filtering what a connector imports (triage)
+
+A connector that imports many small items should filter them in this order, so the cheap and visible steps come first:
+
+1. **Rules without a model.** Keep them in a `managedFiles` rules file with sensible defaults, so the user can add a pattern without a new plugin version. Leave out known noise, clean the text (quoted history, footers, invisible characters), and collect facts for the model.
+2. **The host's triage** (`sources.triage`) with the plugin's own editable prompt and a short `triageText`. Send only what says what the item is about; the host also hides secrets before any model sees the text.
+3. **An optional AI rewrite** of the kept items, with a second prompt. Keep the original text below the rewrite, and keep the item unchanged when the model call fails.
+
+The AI steps stay off until the user turns them on, and the connector must work without a model. Verdicts the user makes in Review, Triage are never overwritten. See [Triage in a connector](host-apis.md#triage-in-a-connector) and the `triage-template-node` example.
+
 ## Robustness, cancellation, and reconnection
 
 1. **Check cancellation frequently.** Check `ctx.signal.aborted` (TypeScript) or `cancellationToken.IsCancellationRequested` (C#) inside loops before starting expensive network, COM, or model calls. Stop cleanly when cancelled.

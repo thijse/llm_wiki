@@ -17,6 +17,7 @@ const pluginFolders = [
   "examples/plugins/ai-chats-importer-node",
   "examples/plugins/azure-devops-node",
   "examples/plugins/documents-importer-node",
+  "examples/plugins/triage-template-node",
 ]
 
 for (const rel of pluginFolders) {

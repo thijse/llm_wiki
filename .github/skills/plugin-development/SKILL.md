@@ -42,6 +42,12 @@ Load only the reference you need.
 
 - Decide between cursor mode (keep a cursor in `state`) and full-listing mode. In full-listing mode, pass `completeListing: true` only when the whole scan finished without errors or cancellation; only then may the host remove sources that disappeared.
 - Use only made-up data in examples, tests and screenshots: invented names, placeholder IDs, `example.com` addresses.
+- A connector that imports many small items (mail, chat, meetings) should add the optional triage step. Start from `examples/plugins/triage-template-node` and read "Triage in a connector" in `docs/plugins/host-apis.md`. In short:
+  1. Rules first, in a `managedFiles` rules file the user can edit: leave out known noise, clean the text, and collect facts. They cost nothing and the user can see why an item was left out.
+  2. Then `ctx.sources.triage` with the plugin's own prompt (`promptId`), a short `triageText`, `facts`, a `group` key and a `digestLine`. The prompt ends with `{{json-only}}` and `{{verdict-format}}`. Use `mode: "scope-only"` when value is hard to judge.
+  3. Optionally an AI rewrite of kept items with `ctx.models.generate` and a second prompt; keep the original text and keep the item when the call fails.
+  4. Skip triage for the plugin's own digest records, and leave out attachments whose `attachmentNotes` say `keep: false`.
+  5. AI steps are off until the user turns them on; the connector must work without a model.
 
 ## Keeping the SDKs in step
 

@@ -47,6 +47,7 @@ Look at the working examples in `examples/plugins/` before starting a new plugin
 - `examples/plugins/overview-builder-node`: A Node.js librarian that keeps overview pages in `wiki/overviews/` up to date (a table computed from frontmatter, an optional AI summary), refreshes them only when their pages change, and lists them in `index.md` with `index.register`.
 - `examples/plugins/folder-importer-node`, `documents-importer-node`, `git-repo-importer-node`, `ai-chats-importer-node`, and `azure-devops-node`: Node.js importers for local folders, versioned documents, Git repositories, AI chat exports, and Azure DevOps work items.
 - `examples/plugins/teams-people-node` and `examples/plugins/teams-chats-node`: Node.js Microsoft Teams connectors that share helpers from `examples/plugins/shared/`.
+- `examples/plugins/triage-template-node`: a template for a new connector. It shows the optional triage step: rules in a file the user can edit, the AI filter with the plugin's own prompt, and an AI rewrite of kept items.
 - `examples/plugins/outlook-mail-csharp`, `outlook-meetings-csharp`, and `outlook-people-csharp`: C# Classic Outlook COM connectors using `plugins-dotnet/LlmWiki.PluginSdk`.
 - `examples/plugins/meeting-notes-python`: A Python connector built with the Python SDK in `plugins-python/`.
 - `examples/plugins/reading-stats-python`: A standalone Python plugin with no SDK, speaking the protocol directly.

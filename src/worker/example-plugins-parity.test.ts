@@ -27,6 +27,7 @@ const EXAMPLE_TEST_COVERAGE: Record<string, string> = {
   "tag-index-node": "src/worker/plugin-host.test.ts",
   "teams-chats-node": "src/worker/multi-connectors.test.ts",
   "teams-people-node": "src/worker/multi-connectors.test.ts",
+  "triage-template-node": "src/worker/multi-connectors.test.ts",
 }
 
 describe("Example plugins test-suite coverage and build parity", () => {
