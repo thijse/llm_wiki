@@ -17,7 +17,7 @@ describe("activity-settings-section helpers", () => {
 
   it("groups by origin and sorts each group by type, then name, without changing input", () => {
     const original = [...navigation]
-    expect(groupActivityNavigation(navigation, "origin", "type", "en").map((group) => ({
+    expect(groupActivityNavigation(navigation, "origin", "en").map((group) => ({
       id: group.id,
       ids: group.items.map((item) => item.id),
     }))).toEqual([
@@ -27,25 +27,23 @@ describe("activity-settings-section helpers", () => {
     expect(navigation).toEqual(original)
   })
 
-  it("groups built-in and plugin activities together by type without empty groups", () => {
-    const groups = groupActivityNavigation(navigation, "type", "type", "en")
+  it("groups by type, built-in first in each group, without empty groups", () => {
+    const groups = groupActivityNavigation(navigation, "type", "en")
     expect(groups.map((group) => group.id)).toEqual(["connector", "librarian", "maintenance"])
     expect(groups[0].items.map((item) => item.id)).toEqual([
-      "plugin:beta", "scheduled-import", "plugin:zeta",
+      "scheduled-import", "plugin:beta", "plugin:zeta",
     ])
     expect(groups.flatMap((group) => group.items)).toHaveLength(navigation.length)
   })
 
-  it("allows name sorting independently of grouping, with numeric name order", () => {
-    expect(groupActivityNavigation(navigation, "origin", "name", "en")[1].items.map((item) => item.name))
-      .toEqual(["Alpha", "Beta", "Zeta"])
+  it("sorts names in numeric order and handles an empty list", () => {
     const numbered = [
       { ...navigation[0], id: "plugin:10" as const, name: "Import 10" },
       { ...navigation[0], id: "plugin:2" as const, name: "Import 2" },
     ]
-    expect(groupActivityNavigation(numbered, "type", "name", "en")[0].items.map((item) => item.name))
+    expect(groupActivityNavigation(numbered, "type", "en")[0].items.map((item) => item.name))
       .toEqual(["Import 2", "Import 10"])
-    expect(groupActivityNavigation([], "origin", "type", "en")).toEqual([])
+    expect(groupActivityNavigation([], "origin", "en")).toEqual([])
   })
 
   it("routes deep-links and legacy section names to the right Activity subsection", () => {

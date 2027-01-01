@@ -85,19 +85,21 @@ export interface ActivityNavigationItem {
   status?: string
 }
 
-/** Sorts the activities by type or name and puts them in groups by origin (built in or plugin) or by type. Empty groups are left out. */
+/**
+ * Groups the activities by origin (built in or plugin) and sorts each group by type, or groups them by type and
+ * sorts each group built-in first; names decide the rest. Empty groups are left out.
+ */
 export function groupActivityNavigation(
   items: readonly ActivityNavigationItem[],
   grouping: "origin" | "type",
-  sorting: "type" | "name",
   locale: string,
 ): { id: string; items: ActivityNavigationItem[] }[] {
   const compareNames = new Intl.Collator(locale, { numeric: true, sensitivity: "base" }).compare
   const sorted = [...items].sort((left, right) => {
-    const typeOrder = sorting === "type"
+    const secondary = grouping === "origin"
       ? ACTIVITY_CATEGORY_TAGS.indexOf(left.type) - ACTIVITY_CATEGORY_TAGS.indexOf(right.type)
-      : 0
-    return typeOrder || compareNames(left.name, right.name) || left.id.localeCompare(right.id)
+      : Number(left.origin === "plugin") - Number(right.origin === "plugin")
+    return secondary || compareNames(left.name, right.name) || left.id.localeCompare(right.id)
   })
   const groupIds = grouping === "origin" ? ["builtin", "plugin"] : ACTIVITY_CATEGORY_TAGS
   return groupIds.flatMap((id) => {
@@ -923,7 +925,6 @@ export function ActivitySettingsSection({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [grouping, setGrouping] = useState<"origin" | "type">("origin")
-  const [sorting, setSorting] = useState<"type" | "name">("type")
 
   const navigationGroups = groupActivityNavigation([
     ...ACTIVITY_IDS.map((id): ActivityNavigationItem => ({
@@ -943,7 +944,7 @@ export function ActivitySettingsSection({
           ? t("settings.sections.plugins.disabledProjectBadge")
           : undefined,
     })),
-  ], grouping, sorting, i18n.resolvedLanguage ?? i18n.language)
+  ], grouping, i18n.resolvedLanguage ?? i18n.language)
 
   const originLabel = (origin: string) => t(
     origin === "builtin"
@@ -1137,34 +1138,24 @@ export function ActivitySettingsSection({
 
       <div className="grid gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
         <nav className="space-y-4 rounded-lg border bg-muted/15 p-2.5 text-sm">
-          <div className="space-y-2 border-b pb-3">
-            <div className="space-y-1">
-              <Label htmlFor="activity-grouping" className="text-xs">
-                {t("settings.sections.activity.groupBy")}
-              </Label>
-              <select
-                id="activity-grouping"
-                value={grouping}
-                onChange={(event) => setGrouping(event.target.value === "type" ? "type" : "origin")}
-                className="h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="origin">{t("settings.sections.activity.origin")}</option>
-                <option value="type">{t("settings.sections.activity.activityType")}</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="activity-sorting" className="text-xs">
-                {t("settings.sections.activity.sortBy")}
-              </Label>
-              <select
-                id="activity-sorting"
-                value={sorting}
-                onChange={(event) => setSorting(event.target.value === "name" ? "name" : "type")}
-                className="h-8 w-full min-w-0 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="type">{t("settings.sections.activity.activityType")}</option>
-                <option value="name">{t("settings.sections.activity.activityName")}</option>
-              </select>
+          <div className="border-b pb-3">
+            <p className="mb-1 text-xs">{t("settings.sections.activity.groupBy")}</p>
+            <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-md border bg-background p-0.5">
+              {(["origin", "type"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={grouping === option}
+                  title={t(option === "origin" ? "settings.sections.activity.groupByOriginHint" : "settings.sections.activity.groupByTypeHint")}
+                  onClick={() => setGrouping(option)}
+                  className={`rounded px-2 py-1 text-xs transition-colors ${
+                    grouping === option ? "bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {t(option === "origin" ? "settings.sections.activity.origin" : "settings.sections.activity.activityType")}
+                </button>
+              ))}
             </div>
           </div>
 
