@@ -4,6 +4,8 @@ LLM Wiki can run external plugins in separate background processes. A plugin can
 
 Plugins talk to LLM Wiki over standard input and standard output using newline-delimited JSON-RPC 2.0 (each line is one JSON message). Because the connection uses plain text lines, you can write a plugin in TypeScript, JavaScript, C#, Python, or any language that can read and write standard streams.
 
+Users manage plugins in Settings, Activity, **Manage plugins**. The Installed tab lists every plugin with its type and where it came from, and switches it on or off for the whole app and for the open project. A switched-off plugin keeps its settings but does not run and is left out of the activity list. Plugins that come with the app can only be switched off; plugins a user added can also be removed. The Add a plugin tab copies a plugin folder into the app's plugin store, and **Reload plugin folders** reads every plugin folder again after you changed one on disk.
+
 ## Guides in this folder
 
 - [Manifest and hooks](manifest-and-hooks.md): `plugin.json` structure, runtime types, commands, health checks, resource locks, and event subscriptions.

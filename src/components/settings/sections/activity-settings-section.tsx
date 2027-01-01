@@ -1,16 +1,15 @@
 /**
  * The Activities section of the settings. An activity is a job the app can run, built in or from a plugin, such as watching the sources folder, lint or the duplicate scan.
  * The user picks an activity from a list that can be grouped and sorted, then changes its settings and when it runs: on a timetable, every so often, or after events such as an ingest.
- * Plugins that are switched off stay out of the list; a dialog shows them and can switch them on.
+ * Plugins that are switched off stay out of the list; the Manage plugins dialog lists all plugins, switches them on
+ * or off, removes added ones and installs new ones from a folder.
  */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Calendar, Clock, ExternalLink, FileText, FolderPlus, Plus, PlusCircle, RefreshCw, X } from "lucide-react"
+import { Calendar, Clock, ExternalLink, FileText, Plus, Puzzle, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { pickFolderDialog } from "@/commands/dialog"
 import { ACTIVITY_CATEGORY_TAGS, ACTIVITY_IDS, BUILTIN_ACTIVITY_TAGS, type ActivityCategoryTag, type ActivityId } from "@/lib/activities"
 import { ensureCommentHeaderOnRawJson, stringifyCommentedJson } from "@/lib/commented-json"
 import { createDirectory, readFile, writeFileAtomic } from "@/commands/fs"
@@ -47,9 +46,7 @@ import { DEFAULT_PEOPLE_RESOLVER_CONFIG, type AutoCreatePeopleMode } from "@/lib
 import {
   getAutomationRuntimeStates,
   getAutomationTriggers,
-  installPluginFromFolder,
   listInstalledPlugins,
-  reloadInstalledPlugins,
   setAutomationTrigger,
   setPluginEnabled,
   subscribePluginChanges,
@@ -71,7 +68,7 @@ import {
 import { useWikiStore } from "@/stores/wiki-store"
 import type { DraftSetter, SettingsDraft } from "../settings-types"
 import { AllPromptsSection } from "./all-prompts-section"
-import { BackgroundWorkerCard } from "./background-worker-card"
+import { PluginManagerDialog } from "./plugin-manager-dialog"
 import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
 import { ScheduledImportSection } from "./scheduled-import-section"
@@ -947,11 +944,10 @@ export function ActivitySettingsSection({
   const [plugins, setPlugins] = useState<InstalledPluginSummary[]>([])
   const [triggers, setTriggers] = useState<Record<string, ActivityTriggerConfig>>({})
   const [runtimeStates, setRuntimeStates] = useState<Record<string, ActivityTriggerRuntimeState>>({})
-  const [folderInput, setFolderInput] = useState("")
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [grouping, setGrouping] = useState<"origin" | "type">("origin")
-  const [offPluginsOpen, setOffPluginsOpen] = useState(false)
+  // Old links to the plugin page ("manage-plugins") open the dialog instead.
+  const [managerOpen, setManagerOpen] = useState(subsection === "manage-plugins")
   const locale = i18n.resolvedLanguage ?? i18n.language
   const { listed: listedPlugins, off: offPlugins } = splitPluginsForNavigation(plugins, project?.path, subsection, locale)
 
@@ -974,23 +970,6 @@ export function ActivitySettingsSection({
           : undefined,
     })),
   ], grouping, locale)
-
-  /** Switches a plugin on everywhere it is off (in the app and for this project), then shows its settings. */
-  const turnOnPlugin = (plugin: InstalledPluginSummary) => {
-    setError(null)
-    const steps: Promise<unknown>[] = []
-    if (!plugin.enabled) steps.push(setPluginEnabled(plugin.manifest.id, true))
-    if (project?.path && !isPluginEnabledForProject({ ...plugin, enabled: true }, project.path)) {
-      steps.push(setPluginEnabled(plugin.manifest.id, true, { scope: "project", projectPath: project.path }))
-    }
-    Promise.all(steps)
-      .then(() => refresh())
-      .then(() => {
-        setOffPluginsOpen(false)
-        onSubsectionChange(`plugin:${plugin.manifest.id}`)
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }
 
   const originLabel = (origin: string) => t(
     origin === "builtin"
@@ -1026,38 +1005,6 @@ export function ActivitySettingsSection({
       label: p.manifest.name,
     })),
   ]
-
-  const installDir = (dir: string) => {
-    const trimmed = dir.trim()
-    if (!trimmed) return
-    setBusy(true)
-    setError(null)
-    installPluginFromFolder(trimmed)
-      .then(async (installed) => {
-        setFolderInput("")
-        await refresh()
-        onSubsectionChange(`plugin:${installed.manifest.id}`)
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false))
-  }
-
-  const handlePickAndInstall = () => {
-    pickFolderDialog(t("settings.sections.plugins.installFromFolder"))
-      .then((picked) => {
-        if (picked) installDir(picked)
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }
-
-  const handleReload = () => {
-    setBusy(true)
-    setError(null)
-    reloadInstalledPlugins()
-      .then((list) => setPlugins(list))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false))
-  }
 
   const selectedPlugin = subsection.startsWith("plugin:")
     ? plugins.find((p) => `plugin:${p.manifest.id}` === subsection) ?? null
@@ -1246,12 +1193,12 @@ export function ActivitySettingsSection({
           <div className="space-y-0.5 border-t pt-2">
             <button
               type="button"
-              onClick={() => setOffPluginsOpen(true)}
+              onClick={() => setManagerOpen(true)}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <PlusCircle className="h-3.5 w-3.5 shrink-0" />
+              <Puzzle className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {t("settings.sections.activity.offPluginsButton", { count: offPlugins.length })}
+                {t("settings.sections.activity.managePluginsButton", { count: offPlugins.length })}
               </span>
             </button>
             <button
@@ -1267,71 +1214,18 @@ export function ActivitySettingsSection({
               <FileText className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{t("settings.sections.activity.allPromptsTitle")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onSubsectionChange("manage-plugins")}
-              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                subsection === "manage-plugins"
-                  ? "bg-primary/10 font-medium text-foreground ring-1 ring-primary/30"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <FolderPlus className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{t("settings.sections.activity.managePlugins")}</span>
-            </button>
           </div>
+          {error && <p className="px-2 text-xs text-destructive">{error}</p>}
         </nav>
 
-        <Dialog open={offPluginsOpen} onOpenChange={setOffPluginsOpen}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t("settings.sections.activity.offPluginsTitle")}</DialogTitle>
-              <DialogDescription>{t("settings.sections.activity.offPluginsDescription")}</DialogDescription>
-            </DialogHeader>
-            {offPlugins.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("settings.sections.activity.offPluginsNone")}</p>
-            ) : (
-              <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
-                {offPlugins.map((plugin) => (
-                  <li key={plugin.manifest.id} className="flex items-start justify-between gap-3 rounded-md border p-2.5">
-                    <div className="min-w-0">
-                      <p className="font-medium">
-                        {plugin.manifest.name}
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                          {t(`activityPage.tags.${inferPluginTags(plugin.manifest)[0] ?? "maintenance"}`)}
-                        </span>
-                      </p>
-                      {plugin.manifest.description && (
-                        <p className="mt-0.5 text-xs text-muted-foreground">{plugin.manifest.description}</p>
-                      )}
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {t(plugin.enabled
-                          ? "settings.sections.activity.offPluginsOffHere"
-                          : "settings.sections.activity.offPluginsOffEverywhere")}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col gap-1">
-                      <Button size="sm" onClick={() => turnOnPlugin(plugin)}>
-                        {t("settings.sections.activity.offPluginsTurnOn")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setOffPluginsOpen(false)
-                          onSubsectionChange(`plugin:${plugin.manifest.id}`)
-                        }}
-                      >
-                        {t("settings.sections.activity.offPluginsView")}
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {error && <p className="text-xs text-destructive">{error}</p>}
-          </DialogContent>
-        </Dialog>
+        <PluginManagerDialog
+          open={managerOpen}
+          onOpenChange={setManagerOpen}
+          plugins={plugins}
+          projectPath={project?.path}
+          onChanged={refresh}
+          onViewSettings={(pluginId) => onSubsectionChange(`plugin:${pluginId}`)}
+        />
 
         <div className="min-w-0 space-y-5">
           {subsection === "source-folder" && (
@@ -1530,7 +1424,7 @@ export function ActivitySettingsSection({
                   uninstallPlugin(selectedPlugin.manifest.id)
                     .then(async () => {
                       await refresh()
-                      onSubsectionChange("manage-plugins")
+                      onSubsectionChange("ingest")
                     })
                     .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                 }}
@@ -1546,45 +1440,6 @@ export function ActivitySettingsSection({
           )}
 
           {subsection === "all-prompts" && <AllPromptsSection projectPath={project?.path} />}
-
-          {subsection === "manage-plugins" && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-lg font-semibold">{t("settings.sections.plugins.title")}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t("settings.sections.plugins.description")}
-                </p>
-              </div>
-              <BackgroundWorkerCard />
-              <div className="space-y-3 rounded-lg border p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={folderInput}
-                    onChange={(e) => setFolderInput(e.target.value)}
-                    placeholder={t("settings.sections.plugins.folderPathPlaceholder")}
-                    className="min-w-[14rem] flex-1"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || !folderInput.trim()}
-                    onClick={() => installDir(folderInput)}
-                  >
-                    {t("settings.sections.plugins.installPath")}
-                  </Button>
-                  <Button size="sm" disabled={busy} onClick={handlePickAndInstall}>
-                    <FolderPlus className="mr-1.5 h-4 w-4" />
-                    {t("settings.sections.plugins.installFromFolder")}
-                  </Button>
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={handleReload}>
-                    <RefreshCw className="mr-1.5 h-4 w-4" />
-                    {t("settings.sections.plugins.reload")}
-                  </Button>
-                </div>
-                {error && <p className="text-xs text-destructive">{error}</p>}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
