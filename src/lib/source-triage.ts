@@ -85,6 +85,12 @@ export interface TriageInboxItem {
   suggestedValue: TriageValue
   knowledge?: string
   category?: string
+  /** A few lines from the text the model judged, so the user can decide without opening the item. */
+  quote?: string
+  /** `"scope-only"` when the connector only asked work or personal; the inbox then offers fewer choices. */
+  mode?: TriageMode
+  /** The connector's digest line, used when the user chooses a digest line for the item. */
+  digestLine?: string
   reason?: string
   createdAt: string
 }
@@ -110,6 +116,8 @@ export interface TriageCandidateInput {
   group?: string
   /** Facts the connector found with its own rules, such as "has a List-Id header"; shown to the model as given. */
   facts?: string[]
+  /** The line to use if the item lands in the weekly digest; the model's summary is used when left out. */
+  digestLine?: string
   /** Overrides the run's `useAi` for this item. */
   useAi?: boolean
 }
@@ -613,6 +621,9 @@ export async function triageSourceCandidates(
         suggestedValue: verdict.value,
         knowledge: verdict.knowledge,
         category: verdict.category,
+        quote: quoteForInbox(item.triageText ?? redactedContent),
+        mode,
+        digestLine: item.digestLine,
         reason: verdict.reason,
         createdAt: new Date().toISOString(),
       })
@@ -633,6 +644,20 @@ export async function triageSourceCandidates(
   if (cacheDirty) await saveTriageCache(projectPath, cache)
   if (inboxDirty) await saveTriageInbox(projectPath, Array.from(inboxMap.values()))
   return decisions
+}
+
+/**
+ * Picks a short quote for the inbox: the first lines of real text, skipping front matter, headings and empty
+ * lines, at most 400 characters.
+ */
+export function quoteForInbox(text: string): string {
+  const body = redactSensitiveText(text).replace(/^---[\s\S]*?\n---\s*\n/, "")
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !/^(?:title|thread|chat|messages|people|date|started):/i.test(l))
+  const joined = lines.join("\n")
+  return joined.length <= 400 ? joined : `${joined.slice(0, 397).trimEnd()}...`
 }
 
 /** Copies the valid fields of the model's answer onto the verdict and keeps the earlier values where the answer is missing or invalid. */

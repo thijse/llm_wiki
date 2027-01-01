@@ -41,9 +41,13 @@ export function isoWeekOf(date: string | undefined, now = new Date()): string {
   return `${tmp.getUTCFullYear()}-w${String(weekNo).padStart(2, "0")}`
 }
 
-/** One line of text for a digest: the triage summary, or the start of the item. */
-export function digestSummary(knowledge: string | undefined, content: string): string {
+/**
+ * One line of text for a digest: the model's summary, or else the connector's own line (for example
+ * "Kim Lee: release moved to May"), or else the start of the item.
+ */
+export function digestSummary(knowledge: string | undefined, content: string, connectorLine?: string): string {
   if (knowledge?.trim()) return knowledge.trim()
+  if (connectorLine?.trim()) return connectorLine.trim()
   const body = content
     .replace(/^---[\s\S]*?\n---\s*\n/, "")
     .replace(/^#.*$/gm, "")

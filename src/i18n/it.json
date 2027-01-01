@@ -504,8 +504,11 @@
     "description": "Elementi incerti tenuti fuori da raw/sources/ dopo i controlli automatici. La tua scelta blocca il giudizio e istruisce le esecuzioni future.",
     "empty": "Nessun elemento in attesa di classificazione.",
     "suggestedSummary": "Sintesi proposta",
+    "showText": "Mostra il testo",
+    "modelLeaning": "Il modello propendeva per: ambito {{scope}}, valore {{value}}",
     "actions": {
       "workHigh": "Lavoro (Fonte completa)",
+      "work": "Lavoro (conserva)",
       "workLow": "Lavoro (Solo riepilogo)",
       "personal": "Personale (Escludi)",
       "skip": "Escludi"

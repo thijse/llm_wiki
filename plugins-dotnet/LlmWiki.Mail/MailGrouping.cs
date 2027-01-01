@@ -351,6 +351,20 @@ public static class MailGrouping
     }
 
     /// <summary>
+    /// One line for the weekly digest when triage rates a thread low: who wrote last and the start of their
+    /// message, for example "Kim Lee (3 messages): The release moves to May."
+    /// </summary>
+    public static string DigestLine(IReadOnlyList<MailMessageItem> list)
+    {
+        var last = list.OrderBy(m => m.ReceivedUtc).LastOrDefault();
+        if (last is null) return string.Empty;
+        var who = last.IsMine ? "Me" : string.IsNullOrWhiteSpace(last.SenderName) ? last.SenderEmail : last.SenderName;
+        var count = list.Count > 1 ? $" ({list.Count} messages)" : string.Empty;
+        var text = MailCleaner.CleanBody(last.BodyText, MailCleaner.IsForward(last.Subject)).Replace('\n', ' ');
+        return $"{who}{count}: {Shorten(text, 200)}";
+    }
+
+    /// <summary>
     /// Removes the "### Attachment: name" sections of the given attachments from a rendered thread, used when
     /// triage judged them not worth keeping.
     /// </summary>

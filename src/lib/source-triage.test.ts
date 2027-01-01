@@ -165,7 +165,10 @@ describe("raw staging cache, triage engine, exclusions, and alias catalog", () =
       { useAi: true },
     )
     expect(res1[0].action).toBe("inbox")
-    expect((await loadTriageInbox(projectDir)).length).toBe(1)
+    const inbox = await loadTriageInbox(projectDir)
+    expect(inbox.length).toBe(1)
+    expect(inbox[0].quote).toBe("Are we meeting at 5pm?")
+    expect(inbox[0].mode).toBe("value")
 
     // Re-running with same message/attachment count hits cache at zero LLM cost!
     const resCached = await triageSourceCandidates(

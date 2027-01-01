@@ -281,6 +281,8 @@ export interface PluginTriageCandidate {
   group?: string
   /** Facts your own rules found, such as "sent to a mailing list"; the model gets them as given. */
   facts?: string[]
+  /** The line to use if the item lands in the weekly digest; the model's summary wins when it gives one. */
+  digestLine?: string
 }
 
 export interface PluginTriageVerdict {

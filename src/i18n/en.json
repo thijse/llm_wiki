@@ -504,8 +504,11 @@
     "description": "Uncertain items held out of raw/sources/ after Stage 1 and Stage 2 review. Your decision locks the verdict and teaches future runs.",
     "empty": "No items are waiting for triage.",
     "suggestedSummary": "Suggested summary",
+    "showText": "Show the text",
+    "modelLeaning": "The model leaned towards: scope {{scope}}, value {{value}}",
     "actions": {
       "workHigh": "Work (Full source)",
+      "work": "Work (keep)",
       "workLow": "Work (Digest only)",
       "personal": "Personal (Exclude)",
       "skip": "Leave out"

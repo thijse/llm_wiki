@@ -106,7 +106,7 @@ export async function resolveTriageInboxItem(
         title: target.title,
         date: target.date,
         dataClass: target.dataClass,
-        summary: digestSummary(verdict.knowledge, target.content),
+        summary: digestSummary(verdict.knowledge, target.content, target.digestLine),
       },
     ])
   }

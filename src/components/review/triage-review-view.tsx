@@ -97,10 +97,23 @@ export function TriageReviewView() {
                         {item.date && (
                           <span className="text-xs text-muted-foreground">{item.date}</span>
                         )}
+                        {item.category && (
+                          <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                            {item.category}
+                          </span>
+                        )}
                       </div>
                       {item.reason && (
                         <p className="mt-0.5 text-xs text-amber-600 dark:text-amber-400">
                           {item.reason}
+                        </p>
+                      )}
+                      {(item.suggestedScope !== "unsure" || item.suggestedValue !== "unsure") && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {t("triageReview.modelLeaning", {
+                            scope: item.suggestedScope,
+                            value: item.mode === "scope-only" ? "-" : item.suggestedValue,
+                          })}
                         </p>
                       )}
                     </div>
@@ -113,9 +126,20 @@ export function TriageReviewView() {
                     </p>
                   )}
 
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded border bg-muted/20 p-2.5 font-mono text-xs text-muted-foreground">
-                    {item.previewText}
-                  </pre>
+                  {item.quote && (
+                    <blockquote className="border-l-2 pl-2.5 text-xs italic text-muted-foreground">
+                      {item.quote}
+                    </blockquote>
+                  )}
+
+                  <details>
+                    <summary className="cursor-pointer text-xs text-muted-foreground">
+                      {t("triageReview.showText")}
+                    </summary>
+                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border bg-muted/20 p-2.5 font-mono text-xs text-muted-foreground">
+                      {item.previewText}
+                    </pre>
+                  </details>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
@@ -124,16 +148,19 @@ export function TriageReviewView() {
                       onClick={() => handleResolve(item, "work-high")}
                     >
                       <Check className="mr-1 h-3.5 w-3.5" />
-                      {t("triageReview.actions.workHigh")}
+                      {item.mode === "scope-only" ? t("triageReview.actions.work") : t("triageReview.actions.workHigh")}
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => handleResolve(item, "work-low")}
-                    >
-                      {t("triageReview.actions.workLow")}
-                    </Button>
+                    {/* A connector that only asks work or personal has no digest line to offer. */}
+                    {item.mode !== "scope-only" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => handleResolve(item, "work-low")}
+                      >
+                        {t("triageReview.actions.workLow")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"

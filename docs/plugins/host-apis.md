@@ -83,7 +83,8 @@ Triage is optional. A connector that imports a lot of small items (mail, chat, m
    - `headers` (for example `List-Unsubscribe`, `List-Id`, `Precedence`, `Auto-Submitted`), `recipientCount`, `messageCount`, `attachmentCount` and `attachmentNames`;
    - `facts`: short sentences your rules found, such as `"Sent to a mailing list"`; the model gets them as given;
    - `group`: a key for related items, such as the sender or the chat, so the user's earlier decisions in that group guide the model;
-   - `triageText`: the short text from step 1.
+   - `triageText`: the short text from step 1;
+   - `digestLine`: the line the weekly digest shows if the item is rated low and the model gave no summary, for example `"Kim Lee (3 messages): The release moves to May."`.
 3. **Your own prompt.** Add a prompt file to `prompts` in `plugin.json` (the user can edit it in Settings) and pass its id as `promptId`. It becomes the system prompt. It can use the shared parts `{{owner}}`, `{{hr-material}}`, `{{notes}}` (from `.llm-wiki/triage-prompt-parts.json`, editable in Settings), `{{projects}}` (project names and aliases from `purpose.md`), `{{json-only}}` and `{{verdict-format}}` (the answer format the host expects). Without `promptId` the host uses its own general prompt. `instructions` adds a few lines for one call.
 4. **Options.**
    - `mode: "scope-only"` only asks whether an item is work or personal; every work item is kept. Use it when value is hard to judge from the text, as with AI chats.

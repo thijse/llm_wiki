@@ -155,7 +155,8 @@ public sealed record PluginTriageCandidate(
     int? AttachmentCount = null,
     IReadOnlyList<string>? AttachmentNames = null,
     string? Group = null,
-    IReadOnlyList<string>? Facts = null);
+    IReadOnlyList<string>? Facts = null,
+    string? DigestLine = null);
 
 public sealed record PluginTriageVerdict(
     string Scope,

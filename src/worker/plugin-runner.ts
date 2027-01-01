@@ -820,6 +820,7 @@ export class PluginRunner {
               recipientCount: typeof item.recipientCount === "number" ? item.recipientCount : undefined,
               group: typeof item.group === "string" && item.group.trim() ? item.group : undefined,
               facts: Array.isArray(item.facts) ? item.facts.filter((x): x is string => typeof x === "string") : undefined,
+              digestLine: typeof item.digestLine === "string" && item.digestLine.trim() ? item.digestLine.trim() : undefined,
               headers: isRecord(item.headers)
                 ? Object.fromEntries(
                     Object.entries(item.headers).filter((e): e is [string, string] => typeof e[1] === "string"),
@@ -856,7 +857,7 @@ export class PluginRunner {
                     title: c?.title ?? d.id,
                     date: c?.date,
                     dataClass: c?.dataClass,
-                    summary: digestSummary(d.verdict.knowledge, d.redactedContent),
+                    summary: digestSummary(d.verdict.knowledge, d.redactedContent, c?.digestLine),
                   }
                 }),
             )

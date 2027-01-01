@@ -37,6 +37,8 @@ describe("triage digest", () => {
   it("summarises with the triage sentence, or the start of the body", () => {
     expect(digestSummary("Agreed the date.", "ignored")).toBe("Agreed the date.")
     expect(digestSummary(undefined, "---\ntitle: X\n---\n# X\n\nShort note here.")).toBe("Short note here.")
+    expect(digestSummary(undefined, "ignored", "Kim Lee: release moves to May")).toBe("Kim Lee: release moves to May")
+    expect(digestSummary("Model line.", "ignored", "Connector line")).toBe("Model line.")
   })
 
   it("keeps earlier lines of a week when later runs add more", async () => {

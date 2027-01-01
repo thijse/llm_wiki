@@ -143,6 +143,7 @@ async function syncTeamsChats(ctx: PluginRunContext) {
           content: r.content,
           triageText: triageInfo.get(r.id)?.triageText,
           group: triageInfo.get(r.id)?.group,
+          digestLine: triageInfo.get(r.id)?.digestLine,
           date: r.date,
           relativePath: r.relativePath,
           dataClass: r.dataClass,

@@ -848,6 +848,8 @@ export interface ChatTriageInfo {
   group: string
   /** True when the week held only small talk and no files. */
   trivial: boolean
+  /** The line for the weekly digest if triage rates the week low: how many messages and the last one. */
+  digestLine: string
 }
 
 export async function buildChatSourceRecords(
@@ -967,6 +969,7 @@ export async function buildChatSourceRecords(
       triageText: chatTriageText(label, ordered, people, options.roles),
       group: bucket.chat.id,
       trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit),
+      digestLine: `${ordered.length} messages, last from ${ordered[ordered.length - 1].senderName}: ${ordered[ordered.length - 1].body.replace(/\s+/g, " ").trim().slice(0, 160)}`,
     })
     records.push({
       id: `teams:${bucket.weekKey}:${hash}`,

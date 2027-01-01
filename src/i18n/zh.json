@@ -504,8 +504,11 @@
     "description": "经过两轮自动筛选后仍不确定的条目会暂存于此，不会写入 raw/sources/。你的决定会锁定判断并指导后续运行。",
     "empty": "当前没有等待筛选的条目。",
     "suggestedSummary": "建议摘要",
+    "showText": "显示文本",
+    "modelLeaning": "模型倾向于：范围 {{scope}}，价值 {{value}}",
     "actions": {
       "workHigh": "工作（完整来源）",
+      "work": "工作（保留）",
       "workLow": "工作（仅摘要）",
       "personal": "个人（排除）",
       "skip": "跳过"

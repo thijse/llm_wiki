@@ -146,7 +146,8 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                     AttachmentCount: facts.AttachmentCount,
                     AttachmentNames: facts.AttachmentNames,
                     Group: facts.Group,
-                    Facts: notes.Count > 0 ? notes : null);
+                    Facts: notes.Count > 0 ? notes : null,
+                    DigestLine: MailGrouping.DigestLine(b.Messages));
             }).ToList();
 
             var decisions = await context.Sources.TriageAsync(

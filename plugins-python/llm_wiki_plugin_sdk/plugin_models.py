@@ -187,6 +187,7 @@ class PluginTriageCandidate:
     attachment_names: Optional[List[str]] = None
     group: Optional[str] = None
     facts: Optional[List[str]] = None
+    digest_line: Optional[str] = None
 
 
 @dataclass

@@ -3192,7 +3192,8 @@ async function buildChatSourceRecords(chats, options) {
 		options.triageInfo?.set(`teams:${bucket.weekKey}:${hash}`, {
 			triageText: chatTriageText(label, ordered, people, options.roles),
 			group: bucket.chat.id,
-			trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit)
+			trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit),
+			digestLine: `${ordered.length} messages, last from ${ordered[ordered.length - 1].senderName}: ${ordered[ordered.length - 1].body.replace(/\s+/g, " ").trim().slice(0, 160)}`
 		});
 		records.push({
 			id: `teams:${bucket.weekKey}:${hash}`,
@@ -3666,6 +3667,7 @@ async function syncTeamsChats(ctx) {
 			content: r.content,
 			triageText: triageInfo.get(r.id)?.triageText,
 			group: triageInfo.get(r.id)?.group,
+			digestLine: triageInfo.get(r.id)?.digestLine,
 			date: r.date,
 			relativePath: r.relativePath,
 			dataClass: r.dataClass,
