@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest"
 import {
   groupActivityNavigation,
   resolveInitialActivitySubsection,
+  splitPluginsForNavigation,
   usesGlobalSettingsSaveBar,
   type ActivityNavigationItem,
 } from "./activity-settings-section"
+import type { InstalledPluginSummary } from "@/lib/plugins/manifest"
 
 describe("activity-settings-section helpers", () => {
   const navigation: ActivityNavigationItem[] = [
@@ -44,6 +46,22 @@ describe("activity-settings-section helpers", () => {
     expect(groupActivityNavigation(numbered, "type", "en")[0].items.map((item) => item.name))
       .toEqual(["Import 2", "Import 10"])
     expect(groupActivityNavigation([], "origin", "en")).toEqual([])
+  })
+
+  it("keeps switched-off plugins out of the list, except the one being viewed", () => {
+    const plugin = (id: string, name: string, enabled: boolean, disabledProjects?: string[]) =>
+      ({ manifest: { id, name }, enabled, disabledProjects }) as unknown as InstalledPluginSummary
+    const plugins = [
+      plugin("on", "On", true),
+      plugin("zed", "Zed", false),
+      plugin("here", "Here", true, ["C:/Wiki/Demo"]),
+      plugin("viewed", "Alpha", false),
+    ]
+    const { listed, off } = splitPluginsForNavigation(plugins, "C:/Wiki/Demo", "plugin:viewed", "en")
+    expect(listed.map((p) => p.manifest.id)).toEqual(["on", "viewed"])
+    expect(off.map((p) => p.manifest.id)).toEqual(["viewed", "here", "zed"])
+    expect(splitPluginsForNavigation(plugins, undefined, "lint", "en").listed.map((p) => p.manifest.id))
+      .toEqual(["on", "here"])
   })
 
   it("routes deep-links and legacy section names to the right Activity subsection", () => {

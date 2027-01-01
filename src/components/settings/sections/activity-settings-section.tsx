@@ -1,11 +1,13 @@
 /**
  * The Activities section of the settings. An activity is a job the app can run, built in or from a plugin, such as watching the sources folder, lint or the duplicate scan.
  * The user picks an activity from a list that can be grouped and sorted, then changes its settings and when it runs: on a timetable, every so often, or after events such as an ingest.
+ * Plugins that are switched off stay out of the list; a dialog shows them and can switch them on.
  */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Calendar, Clock, ExternalLink, FolderPlus, Plus, RefreshCw, X } from "lucide-react"
+import { Calendar, Clock, ExternalLink, FolderPlus, Plus, PlusCircle, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { pickFolderDialog } from "@/commands/dialog"
@@ -106,6 +108,28 @@ export function groupActivityNavigation(
     const members = sorted.filter((item) => item[grouping] === id)
     return members.length > 0 ? [{ id, items: members }] : []
   })
+}
+
+/**
+ * Splits the plugins into those shown in the activity list (switched on for this project, or the one being viewed)
+ * and those that only appear in the dialog of switched-off plugins, sorted by name.
+ */
+export function splitPluginsForNavigation(
+  plugins: readonly InstalledPluginSummary[],
+  projectPath: string | undefined,
+  selected: string,
+  locale: string,
+): { listed: InstalledPluginSummary[]; off: InstalledPluginSummary[] } {
+  const compareNames = new Intl.Collator(locale, { numeric: true, sensitivity: "base" }).compare
+  const listed: InstalledPluginSummary[] = []
+  const off: InstalledPluginSummary[] = []
+  for (const plugin of plugins) {
+    const enabled = isPluginEnabledForProject(plugin, projectPath)
+    if (!enabled) off.push(plugin)
+    if (enabled || selected === `plugin:${plugin.manifest.id}`) listed.push(plugin)
+  }
+  off.sort((left, right) => compareNames(left.manifest.name, right.manifest.name))
+  return { listed, off }
 }
 
 /** True for the activities whose changes are saved with the Save bar at the bottom of the settings, not by their own button. */
@@ -925,6 +949,9 @@ export function ActivitySettingsSection({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [grouping, setGrouping] = useState<"origin" | "type">("origin")
+  const [offPluginsOpen, setOffPluginsOpen] = useState(false)
+  const locale = i18n.resolvedLanguage ?? i18n.language
+  const { listed: listedPlugins, off: offPlugins } = splitPluginsForNavigation(plugins, project?.path, subsection, locale)
 
   const navigationGroups = groupActivityNavigation([
     ...ACTIVITY_IDS.map((id): ActivityNavigationItem => ({
@@ -933,7 +960,7 @@ export function ActivitySettingsSection({
       origin: "builtin",
       type: BUILTIN_ACTIVITY_TAGS[id][0],
     })),
-    ...plugins.map((plugin): ActivityNavigationItem => ({
+    ...listedPlugins.map((plugin): ActivityNavigationItem => ({
       id: `plugin:${plugin.manifest.id}`,
       name: plugin.manifest.name,
       origin: "plugin",
@@ -944,7 +971,24 @@ export function ActivitySettingsSection({
           ? t("settings.sections.plugins.disabledProjectBadge")
           : undefined,
     })),
-  ], grouping, i18n.resolvedLanguage ?? i18n.language)
+  ], grouping, locale)
+
+  /** Switches a plugin on everywhere it is off (in the app and for this project), then shows its settings. */
+  const turnOnPlugin = (plugin: InstalledPluginSummary) => {
+    setError(null)
+    const steps: Promise<unknown>[] = []
+    if (!plugin.enabled) steps.push(setPluginEnabled(plugin.manifest.id, true))
+    if (project?.path && !isPluginEnabledForProject({ ...plugin, enabled: true }, project.path)) {
+      steps.push(setPluginEnabled(plugin.manifest.id, true, { scope: "project", projectPath: project.path }))
+    }
+    Promise.all(steps)
+      .then(() => refresh())
+      .then(() => {
+        setOffPluginsOpen(false)
+        onSubsectionChange(`plugin:${plugin.manifest.id}`)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
 
   const originLabel = (origin: string) => t(
     origin === "builtin"
@@ -1197,7 +1241,17 @@ export function ActivitySettingsSection({
             </div>
           ))}
 
-          <div className="border-t pt-2">
+          <div className="space-y-0.5 border-t pt-2">
+            <button
+              type="button"
+              onClick={() => setOffPluginsOpen(true)}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <PlusCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {t("settings.sections.activity.offPluginsButton", { count: offPlugins.length })}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => onSubsectionChange("manage-plugins")}
@@ -1212,6 +1266,57 @@ export function ActivitySettingsSection({
             </button>
           </div>
         </nav>
+
+        <Dialog open={offPluginsOpen} onOpenChange={setOffPluginsOpen}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{t("settings.sections.activity.offPluginsTitle")}</DialogTitle>
+              <DialogDescription>{t("settings.sections.activity.offPluginsDescription")}</DialogDescription>
+            </DialogHeader>
+            {offPlugins.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("settings.sections.activity.offPluginsNone")}</p>
+            ) : (
+              <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
+                {offPlugins.map((plugin) => (
+                  <li key={plugin.manifest.id} className="flex items-start justify-between gap-3 rounded-md border p-2.5">
+                    <div className="min-w-0">
+                      <p className="font-medium">
+                        {plugin.manifest.name}
+                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                          {t(`activityPage.tags.${inferPluginTags(plugin.manifest)[0] ?? "maintenance"}`)}
+                        </span>
+                      </p>
+                      {plugin.manifest.description && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">{plugin.manifest.description}</p>
+                      )}
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {t(plugin.enabled
+                          ? "settings.sections.activity.offPluginsOffHere"
+                          : "settings.sections.activity.offPluginsOffEverywhere")}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col gap-1">
+                      <Button size="sm" onClick={() => turnOnPlugin(plugin)}>
+                        {t("settings.sections.activity.offPluginsTurnOn")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setOffPluginsOpen(false)
+                          onSubsectionChange(`plugin:${plugin.manifest.id}`)
+                        }}
+                      >
+                        {t("settings.sections.activity.offPluginsView")}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {error && <p className="text-xs text-destructive">{error}</p>}
+          </DialogContent>
+        </Dialog>
 
         <div className="min-w-0 space-y-5">
           {subsection === "source-folder" && (
