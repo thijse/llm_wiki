@@ -105,6 +105,14 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+/** Keeps only the prompts that differ from `base`, so a prompt saved unchanged keeps following later updates of it. */
+export function promptOverrides(prompts: Record<string, string>, base: Record<string, string>): Record<string, string> {
+  const normalize = (text: string) => text.replace(/\r\n/g, "\n").trim()
+  return Object.fromEntries(
+    Object.entries(prompts).filter(([id, text]) => base[id] === undefined || normalize(text) !== normalize(base[id])),
+  )
+}
+
 /**
  * Reads and checks a plugin folder: its plugin.json, entry file, settings schemas and prompt files.
  * Throws when a required file is missing; unknown prompt placeholders only give warnings.
@@ -574,6 +582,7 @@ export class PluginRegistry {
 
     const stored = await this.loadRawSettings(options.pluginId)
     stored.revision += 1
+    const prompts = options.prompts ? promptOverrides(options.prompts, summary.defaultPrompts) : undefined
 
     if (options.scope === "project") {
       if (!options.projectPath) {
@@ -581,13 +590,14 @@ export class PluginRegistry {
       }
       const norm = normalizePath(options.projectPath)
       stored.projects[norm] = cleaned
-      if (options.prompts) {
-        stored.prompts.projects[norm] = { ...options.prompts }
+      if (prompts) {
+        // Drop project prompts equal to the global ones too, so a later global edit still reaches this project.
+        stored.prompts.projects[norm] = promptOverrides(prompts, { ...summary.defaultPrompts, ...stored.prompts.global })
       }
     } else {
       stored.global = cleaned
-      if (options.prompts) {
-        stored.prompts.global = { ...options.prompts }
+      if (prompts) {
+        stored.prompts.global = prompts
       }
     }
 
