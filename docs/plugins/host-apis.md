@@ -89,7 +89,7 @@ Triage is optional. A connector that imports a lot of small items (mail, chat, m
    - `mode: "scope-only"` only asks whether an item is work or personal; every work item is kept. Use it when value is hard to judge from the text, as with AI chats.
    - `role` picks the model for the first look (`"light"`, `"medium"` or `"heavy"`); it defaults to the connector's `modelRole` setting. Items the model is unsure about, or where it says `doubt: true`, get a second look from a stronger model.
    - `onModelFailure: "leave-out"` skips items the model could not judge in this run instead of keeping them; they are judged again next time. The default is `"keep"`.
-5. **Use the answer.** Besides `scope` and `value`, the verdict can hold `category`, `massMail`, `doubt`, `knowledge` and `people` (names the model found, for example to add to a people directory). Put `inShortBlock` at the top of a kept item.
+5. **Use the answer.** Besides `scope` and `value`, the verdict can hold `category`, `massMail`, `doubt`, `knowledge`, `people` (names the model found, for example to add to the record's `people`) and `attachmentNotes` (for each attachment, whether it is worth keeping and what it is about; leave out the ones marked `keep: false`). Put `inShortBlock` at the top of a kept item.
 
 When the prompt changes, the host judges items again instead of reusing the old verdict. Verdicts the user made in the triage inbox are never replaced.
 

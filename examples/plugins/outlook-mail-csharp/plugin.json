@@ -18,8 +18,36 @@
     "sources.submit",
     "sources.status",
     "models.generate",
+    "files.read",
     "state.read",
     "state.write"
+  ],
+  "managedFiles": [
+    {
+      "id": "mail-rules",
+      "title": "Mail rules",
+      "path": ".llm-wiki/mail-rules.json",
+      "scope": "project",
+      "description": "Rules that leave out messages, put them in the weekly digest, or ask the AI filter to keep them.",
+      "help": "Each rule matches a regular expression against the sender, subject or body of a message. By default calendar replies, automatic replies, delivery reports and read receipts are left out. Add a rule with action \"keep\" and a note to tell the AI filter what always matters to you. Comments (// or /* ... */) are kept.",
+      "defaultHeader": [
+        "Mail rules (.llm-wiki/mail-rules.json)",
+        "Each rule matches a regular expression (ignoring upper and lower case) against one message.",
+        "  \"field\": \"sender\" (name and address), \"subject\" or \"body\".",
+        "  \"action\": \"skip\" (leave the message out), \"digest\" (one line in the weekly mail digest) or",
+        "            \"keep\" (tell the AI filter you want it kept).",
+        "  \"note\": why the rule exists; a keep rule's note is shown to the AI filter.",
+        "The first matching skip or digest rule wins. Comments and trailing commas are allowed."
+      ],
+      "defaultContent": {
+        "rules": [
+          { "field": "subject", "pattern": "^(accepted|declined|tentative|updated invitation|canceled|cancelled)\\s*:", "action": "skip", "note": "Calendar replies" },
+          { "field": "subject", "pattern": "^(automatic reply|auto reply|autoreply|out of office)\\b", "action": "skip", "note": "Automatic replies" },
+          { "field": "subject", "pattern": "^(undeliverable|delivery status notification|mail delivery failed|delivery has failed)", "action": "skip", "note": "Delivery reports" },
+          { "field": "subject", "pattern": "^read\\s*:", "action": "skip", "note": "Read receipts" }
+        ]
+      }
+    }
   ],
   "commands": [
     {
@@ -76,7 +104,7 @@
       "title": "Mail triage prompt",
       "file": "prompts/triage.md",
       "role": "light",
-      "description": "Used when AI triage is turned on to skip noise emails."
+      "description": "Used when Filter items with AI is on: decides per thread whether it is work or personal and whether it is worth a page, a digest line or nothing. It can use the shared parts owner, projects, hr-material and notes."
     }
   ]
 }

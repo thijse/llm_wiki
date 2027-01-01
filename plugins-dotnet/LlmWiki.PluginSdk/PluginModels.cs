@@ -166,7 +166,11 @@ public sealed record PluginTriageVerdict(
     string? Category = null,
     bool? MassMail = null,
     bool? Doubt = null,
-    IReadOnlyList<string>? People = null);
+    IReadOnlyList<string>? People = null,
+    IReadOnlyList<PluginTriageAttachmentNote>? AttachmentNotes = null);
+
+/// <summary>The model's view of one attachment: whether it is worth keeping, and what it is about.</summary>
+public sealed record PluginTriageAttachmentNote(string Name, bool Keep, string? Gist = null);
 
 /// <summary>
 /// Options for <c>context.Sources.TriageAsync</c>. <c>PromptId</c> names one of the plugin's prompts;

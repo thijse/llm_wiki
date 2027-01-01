@@ -235,6 +235,45 @@ AssertTrue(facts.Headers is null, "Own mail is never treated as bulk");
 AssertTrue(MailGrouping.TriageFacts(new[] { attachMessages[0] with { IsMine = false } }).Headers!.ContainsKey("Precedence"), "Bulk header passed on");
 Console.WriteLine("ok  OutlookConnectorPlugin attachments, mail role, and triage facts");
 
+// 4d. Mail rules, cleaning and the short triage text.
+var manifestRules = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(repoRoot, "examples", "plugins", "outlook-mail-csharp", "plugin.json")))
+    .RootElement.GetProperty("managedFiles")[0].GetProperty("defaultContent");
+AssertEqual(
+    string.Join("|", MailRules.Parse(manifestRules).Select(r => $"{r.Field}:{r.Pattern}:{r.Action}")),
+    string.Join("|", MailRules.Defaults.Select(r => $"{r.Field}:{r.Pattern}:{r.Action}")),
+    "Built-in mail rules match the manifest defaults");
+var ruleMsg = attachMessages[0] with { IsMine = false, Subject = "Accepted: Planning", Headers = null };
+var userRules = MailRules.Parse(JsonDocument.Parse("""{ "rules": [ { "field": "sender", "pattern": "alerts@", "action": "digest" }, { "field": "subject", "pattern": "budget", "action": "keep", "note": "Budget topics" }, { "field": "subject", "pattern": "([", "action": "skip" } ] }""").RootElement);
+AssertEqual(userRules.Count, 3, "Rules parsed");
+var withDefaults = MailRules.Defaults.Concat(userRules).ToList();
+AssertEqual(MailRules.Route(ruleMsg, withDefaults), MailRoute.Skip, "Calendar reply skipped");
+AssertEqual(MailRules.Route(ruleMsg with { Subject = "Status", SenderEmail = "alerts@example.org" }, withDefaults), MailRoute.Digest, "Sender rule sends to digest");
+AssertEqual(MailRules.Route(ruleMsg with { Subject = "Status" }, withDefaults), MailRoute.Thread, "Invalid pattern ignored");
+AssertTrue(MailRules.KeepNotes(new[] { ruleMsg with { Subject = "Budget 2027" } }, withDefaults).Single().Contains("Budget topics", StringComparison.Ordinal), "Keep note passed to triage");
+
+var dirty = "[EXTERNAL]\nHi team,\u200B the plan is ready.\nSent from my phone\n\nThis email is confidential and intended only for the recipient.\nLegal text.";
+var cleanedBody = MailCleaner.CleanBody(dirty);
+AssertEqual(cleanedBody, "Hi team, the plan is ready.", "Banner, invisible characters, phone line and disclaimer removed");
+var forward = "FYI\n---------- Forwarded message ---------\nFrom: Kim Lee\nThe release moves to May.\n-----Original Message-----\nOlder text";
+var forwardClean = MailCleaner.CleanBody(forward, keepForwarded: true);
+AssertTrue(forwardClean.Contains("The release moves to May.", StringComparison.Ordinal), "Forwarded text kept");
+AssertTrue(!forwardClean.Contains("Older text", StringComparison.Ordinal), "Older quoted text still removed");
+AssertTrue(!MailCleaner.CleanBody(forward).Contains("release", StringComparison.Ordinal), "A reply drops the quoted text");
+AssertTrue(MailCleaner.CleanBody(new string('a', 50), maxChars: 10).EndsWith("[Message shortened]", StringComparison.Ordinal), "Long body shortened");
+
+var triageText = MailGrouping.TriageText(attachMessages);
+AssertTrue(triageText.StartsWith("Thread: Test plan\nMessages: 1 (1 by me)", StringComparison.Ordinal), "Triage text header");
+AssertTrue(triageText.Contains("Me: Here is the plan.", StringComparison.Ordinal), "Triage text sender line");
+AssertTrue(triageText.EndsWith("Attachments: plan.docx", StringComparison.Ordinal), "Triage text attachments");
+var bulkFacts = MailGrouping.TriageFacts(new[] { attachMessages[0] with { IsMine = false, Headers = new Dictionary<string, string> { ["List-Id"] = "<team.example.org>", ["Auto-Submitted"] = "no" } } });
+AssertEqual(bulkFacts.Signals!.Count, 1, "List-Id is a signal; Auto-Submitted: no is not");
+AssertEqual(bulkFacts.Group, "me@example.org", "Group is the first other sender");
+
+var withAttachments = "## 2026 - A\n\nText\n\n### Attachment: logo.png\n\nA logo\n\n### Attachment: plan.docx\n\nThe plan\n\n## 2026 - B\n\nMore";
+var trimmed = MailGrouping.RemoveAttachmentSections(withAttachments, new[] { "logo.png" });
+AssertTrue(!trimmed.Contains("A logo", StringComparison.Ordinal) && trimmed.Contains("The plan", StringComparison.Ordinal) && trimmed.Contains("More", StringComparison.Ordinal), "Only the dropped attachment removed");
+Console.WriteLine("ok  Mail rules, body cleaning, triage text and attachment removal");
+
 // 5. Verify CalendarGrouping and OutlookMeetingsPlugin over the shared C# library.
 var sampleMeetings = new List<CalendarMeetingItem>
 {

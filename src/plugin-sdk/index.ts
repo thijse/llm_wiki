@@ -293,6 +293,8 @@ export interface PluginTriageVerdict {
   massMail?: boolean
   doubt?: boolean
   people?: string[]
+  /** The model's view of each attachment: whether it is worth keeping, and what it is about. */
+  attachmentNotes?: Array<{ name: string; keep: boolean; gist?: string }>
 }
 
 /** Options for `ctx.sources.triage`; only `candidates` is required. */

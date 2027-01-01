@@ -9,13 +9,28 @@ public sealed record MailTriageFacts(
     int RecipientCount,
     int MessageCount,
     int AttachmentCount,
-    IReadOnlyList<string> AttachmentNames);
+    IReadOnlyList<string> AttachmentNames,
+    /// <summary>Plain sentences about signs of mass mail, for the model.</summary>
+    IReadOnlyList<string>? Signals = null,
+    /// <summary>The sender of the first message not written by you, used to group related threads.</summary>
+    string? Group = null);
 
 public static class MailGrouping
 {
-    public const string DefaultTriagePrompt =
-        "Review the email subject, sender, and excerpt for project {{project}}. " +
-        "Decide whether it contains durable project knowledge ('thread'), low-priority background ('digest'), or noise ('skip').";
+    /// <summary>The headers that show a message was sent to a list or by a machine.</summary>
+    private static readonly string[] MassHeaders = { "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted" };
+
+    /// <summary>Where a message goes: the user's rules first, then the skip-sender and digest-subject settings.</summary>
+    public static MailRoute RouteOf(MailMessageItem msg, MailFilterRules rules)
+    {
+        if (MatchesAny(msg.SenderEmail, rules.SkipSenderPatterns) || MatchesAny(msg.SenderName, rules.SkipSenderPatterns))
+        {
+            return MailRoute.Skip;
+        }
+        var byRules = rules.Rules is null ? MailRoute.Thread : MailRules.Route(msg, rules.Rules);
+        if (byRules != MailRoute.Thread) return byRules;
+        return MatchesAny(msg.Subject, rules.DigestSubjectPatterns) ? MailRoute.Digest : MailRoute.Thread;
+    }
 
     public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
         IEnumerable<MailMessageItem> messages,
@@ -32,19 +47,16 @@ public static class MailGrouping
 
         foreach (var msg in messages)
         {
-            if (MatchesAny(msg.SenderEmail, rules.SkipSenderPatterns) ||
-                MatchesAny(msg.SenderName, rules.SkipSenderPatterns))
+            switch (RouteOf(msg, rules))
             {
-                continue;
-            }
-
-            if (MatchesAny(msg.Subject, rules.DigestSubjectPatterns))
-            {
-                digestItems.Add(msg);
-            }
-            else
-            {
-                threadItems.Add(msg);
+                case MailRoute.Skip:
+                    break;
+                case MailRoute.Digest:
+                    digestItems.Add(msg);
+                    break;
+                default:
+                    threadItems.Add(msg);
+                    break;
             }
         }
 
@@ -147,7 +159,7 @@ public static class MailGrouping
         var touchedWeeks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var m in fresh)
         {
-            if (MatchesAny(m.Subject, rules.DigestSubjectPatterns))
+            if (RouteOf(m, rules) == MailRoute.Digest)
                 touchedWeeks.Add(IsoWeekKey(m.ReceivedUtc.UtcDateTime));
             else
                 touchedThreads.Add(ThreadMonthKey(m));
@@ -156,7 +168,7 @@ public static class MailGrouping
         var byId = new Dictionary<string, MailMessageItem>(StringComparer.Ordinal);
         foreach (var m in allCached.Concat(fresh))
         {
-            var isDigest = MatchesAny(m.Subject, rules.DigestSubjectPatterns);
+            var isDigest = RouteOf(m, rules) == MailRoute.Digest;
             var hit = isDigest
                 ? touchedWeeks.Contains(IsoWeekKey(m.ReceivedUtc.UtcDateTime))
                 : touchedThreads.Contains(ThreadMonthKey(m));
@@ -256,7 +268,7 @@ public static class MailGrouping
                 sb.AppendLine($"To: {string.Join(", ", m.Recipients)}");
             }
             sb.AppendLine();
-            var cleaned = MailCleaner.CleanBody(m.BodyText);
+            var cleaned = MailCleaner.CleanBody(m.BodyText, MailCleaner.IsForward(m.Subject));
             sb.AppendLine(string.IsNullOrEmpty(cleaned) ? "(Empty message body)" : cleaned);
             sb.AppendLine();
             foreach (var att in m.Attachments ?? Array.Empty<MailAttachmentItem>())
@@ -290,13 +302,82 @@ public static class MailGrouping
         }
         // Your own messages are never bulk mail, so a thread you wrote in is not dropped by headers.
         if (list.Any(m => m.IsMine)) headers.Clear();
+        var signals = MassHeaders
+            .Where(h => headers.TryGetValue(h, out var v) && !(h == "Auto-Submitted" && v.Trim().Equals("no", StringComparison.OrdinalIgnoreCase)))
+            .Select(h => $"Has a {h} header ({Shorten(headers[h], 60)}), a sign of a mailing list or an automatic message")
+            .ToList();
+        var group = list.FirstOrDefault(m => !m.IsMine) is { } first
+            ? (string.IsNullOrWhiteSpace(first.SenderEmail) ? first.SenderName : first.SenderEmail).Trim().ToLowerInvariant()
+            : null;
         return new MailTriageFacts(
             headers.Count > 0 ? headers : null,
             list.Count == 0 ? 0 : list.Max(m => m.Recipients.Count),
             list.Count,
             list.Sum(m => m.Attachments?.Count ?? 0),
-            list.SelectMany(m => m.Attachments ?? Array.Empty<MailAttachmentItem>()).Select(a => a.Name).Distinct().ToList());
+            list.SelectMany(m => m.Attachments ?? Array.Empty<MailAttachmentItem>()).Select(a => a.Name).Distinct().ToList(),
+            signals.Count > 0 ? signals : null,
+            string.IsNullOrEmpty(group) ? null : group);
     }
+
+    /// <summary>
+    /// A short view of a thread for the triage model: the subject, how many messages (and how many are yours),
+    /// then one block per message as "Sender: cleaned text", each cut to 1,500 characters and all to 6,000.
+    /// Attachment names are listed once at the end. Headers, signatures and quoted history are left out.
+    /// </summary>
+    public static string TriageText(IReadOnlyList<MailMessageItem> list)
+    {
+        if (list.Count == 0) return string.Empty;
+        var sb = new StringBuilder();
+        sb.AppendLine($"Thread: {MailCleaner.NormalizeSubject(list[0].Subject)}");
+        sb.AppendLine($"Messages: {list.Count} ({list.Count(m => m.IsMine)} by me)");
+        sb.AppendLine();
+        const int total = 6_000;
+        foreach (var m in list.OrderBy(m => m.ReceivedUtc))
+        {
+            var who = m.IsMine ? "Me" : string.IsNullOrWhiteSpace(m.SenderName) ? m.SenderEmail : m.SenderName;
+            var body = MailCleaner.CleanBody(m.BodyText, MailCleaner.IsForward(m.Subject)).Replace('\n', ' ');
+            var line = $"{who}: {Shorten(body, 1_500)}";
+            if (sb.Length + line.Length > total)
+            {
+                sb.AppendLine(Shorten(line, Math.Max(0, total - sb.Length)));
+                break;
+            }
+            sb.AppendLine(line);
+        }
+        var names = list.SelectMany(m => m.Attachments ?? Array.Empty<MailAttachmentItem>()).Select(a => a.Name).Distinct().ToList();
+        if (names.Count > 0) sb.AppendLine($"Attachments: {string.Join(", ", names)}");
+        // AppendLine writes "\r\n" on Windows; the text is the same on every system.
+        return sb.ToString().Replace("\r\n", "\n").TrimEnd();
+    }
+
+    /// <summary>
+    /// Removes the "### Attachment: name" sections of the given attachments from a rendered thread, used when
+    /// triage judged them not worth keeping.
+    /// </summary>
+    public static string RemoveAttachmentSections(string markdown, IReadOnlyCollection<string> names)
+    {
+        if (names.Count == 0) return markdown;
+        var lines = markdown.Replace("\r\n", "\n").Split('\n');
+        var kept = new List<string>(lines.Length);
+        var dropping = false;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("### Attachment: ", StringComparison.Ordinal))
+            {
+                dropping = names.Contains(line["### Attachment: ".Length..].Trim(), StringComparer.OrdinalIgnoreCase);
+            }
+            else if (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("### ", StringComparison.Ordinal))
+            {
+                dropping = false;
+            }
+            if (!dropping) kept.Add(line);
+        }
+        return string.Join('\n', kept);
+    }
+
+    /// <summary>Cuts a text to at most <paramref name="max"/> characters, ending in "..." when it was cut.</summary>
+    private static string Shorten(string text, int max) =>
+        text.Length <= max ? text : max <= 3 ? text[..max] : text[..(max - 3)].TrimEnd() + "...";
 
     private static string FormatDigestMarkdown(
         string title,

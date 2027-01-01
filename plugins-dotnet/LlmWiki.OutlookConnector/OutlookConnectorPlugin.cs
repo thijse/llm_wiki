@@ -54,7 +54,8 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                        context.Input.TryGetProperty("noFetch", out var nf) &&
                        nf.ValueKind == JsonValueKind.True);
 
-        var rules = new MailFilterRules(skipSenders, digestSubjects, common.DataClass);
+        var userRules = await ReadMailRulesAsync(context, cancellationToken).ConfigureAwait(false);
+        var rules = new MailFilterRules(skipSenders, digestSubjects, common.DataClass, Rules: userRules);
         IReadOnlyList<MailMessageItem> messages;
         IReadOnlyList<MailMessageItem> renderMessages;
         if (noFetch)
@@ -117,18 +118,23 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
         var built = MailGrouping.BuildSourceRecordsWithMessages(renderMessages, rules);
         var rawRecords = built.Select(b => b.Record).ToList();
 
-        // Run shared multi-stage triage (redaction, bulk-mail pre-filter, Stage 1/2/3 + In short).
+        // Triage: the rules above already left out known noise. The host now hides secrets, drops bulk mail,
+        // reuses earlier verdicts and, when AI filtering is on, asks the model with this plugin's prompt.
+        // The plugin's own weekly digests are already a summary, so they skip triage.
         IReadOnlyList<PluginSourceRecord> records = rawRecords;
-        if (rawRecords.Count > 0 && !context.DryRun)
+        var toTriage = built.Where(b => !IsDigest(b.Record)).ToList();
+        if (toTriage.Count > 0 && !context.DryRun)
         {
-            var candidates = built.Select(b =>
+            var candidates = toTriage.Select(b =>
             {
                 var r = b.Record;
                 var facts = MailGrouping.TriageFacts(b.Messages);
+                var notes = (facts.Signals ?? Array.Empty<string>()).Concat(MailRules.KeepNotes(b.Messages, userRules)).ToList();
                 return new PluginTriageCandidate(
                     Id: r.Id,
                     Title: r.Title,
                     Content: r.Content,
+                    TriageText: MailGrouping.TriageText(b.Messages),
                     Date: r.Date,
                     RelativePath: r.RelativePath,
                     DataClass: r.DataClass,
@@ -138,11 +144,14 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                     RecipientCount: facts.RecipientCount,
                     MessageCount: facts.MessageCount,
                     AttachmentCount: facts.AttachmentCount,
-                    AttachmentNames: facts.AttachmentNames);
+                    AttachmentNames: facts.AttachmentNames,
+                    Group: facts.Group,
+                    Facts: notes.Count > 0 ? notes : null);
             }).ToList();
 
-            var decisions = await context.Sources.TriageAsync(candidates, common.UseAiTriage, cancellationToken)
-                .ConfigureAwait(false);
+            var decisions = await context.Sources.TriageAsync(
+                new PluginTriageRequest(candidates, common.UseAiTriage, PromptId: "triage"),
+                cancellationToken).ConfigureAwait(false);
             var byId = decisions.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
             var filtered = new List<PluginSourceRecord>(rawRecords.Count);
@@ -156,8 +165,18 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                 // "low" items were added to the weekly triage digest by the host.
                 if (dec.Action is "skip" or "inbox" or "low") continue;
                 var redacted = string.IsNullOrEmpty(dec.RedactedContent) ? rec.Content : dec.RedactedContent;
+                // Attachments the model judged not worth keeping are left out of the thread file.
+                var dropped = (dec.Verdict.AttachmentNotes ?? Array.Empty<PluginTriageAttachmentNote>())
+                    .Where(a => !a.Keep).Select(a => a.Name).ToList();
+                redacted = MailGrouping.RemoveAttachmentSections(redacted, dropped);
                 var content = !string.IsNullOrWhiteSpace(dec.InShortBlock) ? $"{dec.InShortBlock}\n\n{redacted}" : redacted;
-                filtered.Add(rec with { Content = content });
+                // People the model found in the text (for example named in a message) join the participants,
+                // so the people directory and the name resolver see them too.
+                var people = (rec.People ?? Array.Empty<string>())
+                    .Concat(dec.Verdict.People ?? Array.Empty<string>())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                filtered.Add(rec with { Content = content, People = people.Count > 0 ? people : rec.People });
             }
             records = filtered;
         }
@@ -175,6 +194,27 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
             listingMode: "cursor",
             nextState: !noFetch && messages.Count > 0 ? new { lastReceivedUtc = checkpointIso } : null,
             ct: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>True for the plugin's own weekly digest records.</summary>
+    private static bool IsDigest(PluginSourceRecord r) => r.Id.StartsWith("mail-digest:", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Reads the user's mail rules file. When the host cannot give it (an older host, or no project), the built-in
+    /// defaults apply, so a sync never fails because of the rules file.
+    /// </summary>
+    private static async Task<IReadOnlyList<MailRule>> ReadMailRulesAsync(PluginRunContext context, CancellationToken ct)
+    {
+        try
+        {
+            var file = await context.Files.ReadAsync("mail-rules", ct).ConfigureAwait(false);
+            return MailRules.Parse(file.Data);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.Log($"Mail rules file could not be read, using the built-in rules: {ex.Message}", "warn");
+            return MailRules.Defaults;
+        }
     }
 
     private static async Task<IReadOnlyList<MailMessageItem>> ProcessAttachmentsAsync(

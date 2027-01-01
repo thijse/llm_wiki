@@ -200,6 +200,8 @@ class PluginTriageVerdict:
     mass_mail: Optional[bool] = None
     doubt: Optional[bool] = None
     people: Optional[List[str]] = None
+    # The model's view of each attachment: {"name", "keep", "gist"}.
+    attachment_notes: Optional[List[Dict[str, Any]]] = None
 
 
 @dataclass
