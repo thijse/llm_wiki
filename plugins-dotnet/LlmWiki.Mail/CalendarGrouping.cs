@@ -165,10 +165,24 @@ public static class CalendarGrouping
     }
 
     /// <summary>
-    /// Meeting files are rewritten whole, so they are built from every cached meeting of each group
-    /// (series quarter, or month of short meetings) that received a fresh meeting. Groups whose
-    /// newest month ended before <paramref name="closedBefore"/> are left as they are.
+    /// The short text triage judges a meeting file by: the file without its front matter, at most 3,000 characters.
     /// </summary>
+    public static string TriageText(string markdown)
+    {
+        var body = markdown.Replace("\r\n", "\n");
+        if (body.StartsWith("---\n", StringComparison.Ordinal))
+        {
+            var end = body.IndexOf("\n---\n", 4, StringComparison.Ordinal);
+            if (end > 0) body = body[(end + 5)..];
+        }
+        body = body.Trim();
+        return body.Length <= 3_000 ? body : body[..2_997].TrimEnd() + "...";
+    }
+
+    /// <summary>How many occurrences a meeting file lists (at least 1); triage judges a series again when it grows.</summary>
+    public static int OccurrenceCount(string markdown) =>
+        Math.Max(1, markdown.Split('\n').Count(l => l.StartsWith("- ", StringComparison.Ordinal) && l.Contains(" UTC (", StringComparison.Ordinal)));
+
     /// <summary>
     /// The privacy and size rules: private meetings are left out, and a meeting with many invitees is kept
     /// only when you organised or accepted it.
@@ -184,6 +198,11 @@ public static class CalendarGrouping
         return true;
     }
 
+    /// <summary>
+    /// Meeting files are rewritten whole, so they are built from every cached meeting of each group
+    /// (series quarter, or month of short meetings) that received a fresh meeting. Groups whose
+    /// newest month ended before <paramref name="closedBefore"/> are left as they are.
+    /// </summary>
     public static IReadOnlyList<CalendarMeetingItem> SelectAffectedMeetings(
         IEnumerable<CalendarMeetingItem> allCached,
         IEnumerable<CalendarMeetingItem> fresh,

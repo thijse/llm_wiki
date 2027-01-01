@@ -47,6 +47,7 @@
       "reposFolders": [],
       "lookbackDays": 90,
       "authorFilter": "",
+      "skipInactiveRepos": false,
       "dataClass": "internal",
       "confirmLargeDelete": false
     }

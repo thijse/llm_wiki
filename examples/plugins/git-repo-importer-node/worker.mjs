@@ -2758,7 +2758,8 @@ async function submitConnectorBatch(ctx, options) {
 			checkpoint: options.checkpoint,
 			listingMode: options.listingMode ?? "cursor",
 			completeListing: options.completeListing === true,
-			confirmLargeDelete: options.confirmLargeDelete === true
+			confirmLargeDelete: options.confirmLargeDelete === true,
+			...options.presentIds?.length ? { presentIds: options.presentIds } : {}
 		}));
 		accepted = counts.accepted;
 		unchanged = counts.unchanged;
@@ -2799,6 +2800,12 @@ async function runGit(repoDir, args) {
 	});
 	return stdout;
 }
+/** True for a `date|author|subject` log line of a merge commit or a dependency bot. */
+function isNoiseCommit(line) {
+	const [, author = "", ...subject] = line.split("|");
+	const text = subject.join("|").trim();
+	return /\[bot\]$|^(dependabot|renovate)\b/i.test(author.trim()) || /^Merge (branch|pull request|remote-tracking branch)\b/.test(text);
+}
 async function syncGitRepos(ctx) {
 	const folders = requireConfiguredFolders(ctx, "Git Repositories Connector", [
 		"reposFolders",
@@ -2811,6 +2818,7 @@ async function syncGitRepos(ctx) {
 		"sourceFolder"
 	]);
 	const authorFilter = typeof ctx.config.authorFilter === "string" ? ctx.config.authorFilter.trim() : "";
+	const skipInactive = ctx.config.skipInactiveRepos === true;
 	const repos = await discoverFoldersMatching(folders, isGitRepo);
 	if (ctx.dryRun) return {
 		summary: `Preview: discovered ${repos.length} Git repositor${repos.length === 1 ? "y" : "ies"}`,
@@ -2836,8 +2844,8 @@ async function syncGitRepos(ctx) {
 			"120"
 		];
 		if (authorFilter) logArgs.push(`--author=${authorFilter}`);
-		const commitLines = (await runGit(repoDir, logArgs).catch(() => "")).split(/\r?\n/).filter((l) => l.trim() !== "");
-		if (commitLines.length === 0 && authorFilter) continue;
+		const commitLines = (await runGit(repoDir, logArgs).catch(() => "")).split(/\r?\n/).filter((l) => l.trim() !== "" && !isNoiseCommit(l));
+		if (commitLines.length === 0 && (authorFilter || skipInactive)) continue;
 		const trackedRaw = await runGit(repoDir, ["ls-files"]).catch(() => "");
 		const extCounts = /* @__PURE__ */ new Map();
 		for (const file of trackedRaw.split(/\r?\n/).filter(Boolean)) {

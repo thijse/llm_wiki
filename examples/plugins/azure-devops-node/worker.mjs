@@ -2638,7 +2638,8 @@ async function submitConnectorBatch(ctx, options) {
 			checkpoint: options.checkpoint,
 			listingMode: options.listingMode ?? "cursor",
 			completeListing: options.completeListing === true,
-			confirmLargeDelete: options.confirmLargeDelete === true
+			confirmLargeDelete: options.confirmLargeDelete === true,
+			...options.presentIds?.length ? { presentIds: options.presentIds } : {}
 		}));
 		accepted = counts.accepted;
 		unchanged = counts.unchanged;
@@ -2853,8 +2854,49 @@ async function syncAzureDevOps(ctx) {
 			content: `${snapLines.join("\n").trimEnd()}\n`
 		});
 	}
+	const workItemRecords = records.filter((r) => r.id !== "ado:open-snapshot");
+	const byItemId = new Map(items.map((i) => [`ado:${i.id}`, i]));
+	let submitted = records;
+	const presentIds = [];
+	if (workItemRecords.length > 0 && !ctx.dryRun) {
+		const { decisions } = await ctx.sources.triage({
+			useAi: common.useAiTriage,
+			promptId: "triage",
+			candidates: workItemRecords.map((r) => {
+				const item = byItemId.get(r.id);
+				return {
+					id: r.id,
+					title: r.title,
+					content: r.content,
+					date: r.date,
+					relativePath: r.relativePath,
+					dataClass: r.dataClass,
+					tags: r.tags,
+					people: r.people,
+					messageCount: 1 + (item?.stateHistory?.length ?? 0) + (childrenByParent.get(item?.id ?? -1)?.length ?? 0),
+					group: item?.parentId ? `parent:${item.parentId}` : item?.type,
+					facts: item ? [`Type: ${item.type}`, `State: ${item.state}`] : void 0,
+					digestLine: item ? `${item.type} #${item.id} (${item.state}): ${item.title}` : r.title
+				};
+			})
+		});
+		const byId = new Map(decisions.map((d) => [d.id, d]));
+		submitted = records.flatMap((r) => {
+			const d = byId.get(r.id);
+			if (!d) return [r];
+			if (d.action !== "high") {
+				presentIds.push(r.id);
+				return [];
+			}
+			return [{
+				...r,
+				content: d.inShortBlock ? `${d.inShortBlock}\n\n${d.redactedContent}` : d.redactedContent
+			}];
+		});
+	}
 	return submitConnectorBatch(ctx, {
-		records,
+		records: submitted,
+		presentIds,
 		checkpoint: `ado:${items.length}`,
 		listingMode: "full",
 		completeListing: true,

@@ -137,6 +137,8 @@ class PluginSourceBatchRequest:
     complete_listing: bool = False
     deleted_ids: Optional[List[str]] = None
     confirm_large_delete: bool = False
+    # In a full listing: ids that still exist but were not submitted (left out by triage); never deleted.
+    present_ids: Optional[List[str]] = None
 
 
 @dataclass

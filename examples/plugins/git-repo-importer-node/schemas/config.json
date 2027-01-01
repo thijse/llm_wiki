@@ -15,6 +15,13 @@
       "description": "Only summarize commits whose author name or email contains this text.",
       "help": "Narrows commit history to one person (for example your own name or email), and skips repositories where that person made no recent commits. By default this is empty, so recent commits from all contributors are included and every discovered repository is summarized.",
       "default": ""
+    },
+    "skipInactiveRepos": {
+      "type": "boolean",
+      "title": "Leave out repositories without recent commits",
+      "description": "Skip repositories with no commits in the look-back period.",
+      "help": "When on, a repository without any commits in the look-back period (merge commits and dependency bots not counted) gets no summary file. Off by default, so every repository is summarized. Merge commits and commits by dependency bots such as Dependabot and Renovate are always left out of the commit list.",
+      "default": false
     }
   }
 }

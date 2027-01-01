@@ -231,6 +231,8 @@ export interface PluginSourceBatchRequest {
   listingMode?: "cursor" | "full"
   completeListing?: boolean
   deletedIds?: string[]
+  /** In a full listing, ids that still exist but were not submitted (for example left out by triage); never deleted. */
+  presentIds?: string[]
   confirmLargeDelete?: boolean
 }
 
@@ -1092,6 +1094,7 @@ export async function submitConnectorBatch(
     listingMode?: "cursor" | "full"
     completeListing?: boolean
     confirmLargeDelete?: boolean
+    presentIds?: string[]
     itemLabel?: string
     totalSourceItems?: number
     extraStats?: Record<string, number>
@@ -1122,6 +1125,7 @@ export async function submitConnectorBatch(
       listingMode: options.listingMode ?? "cursor",
       completeListing: options.completeListing === true,
       confirmLargeDelete: options.confirmLargeDelete === true,
+      ...(options.presentIds?.length ? { presentIds: options.presentIds } : {}),
     })
     const counts = parseSourceSubmitCounts(submitRes)
     accepted = counts.accepted

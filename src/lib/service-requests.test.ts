@@ -77,9 +77,10 @@ describe("source requests", () => {
       listingMode: "cursor",
       completeListing: false,
       deletedIds: undefined,
+      presentIds: undefined,
       confirmLargeDelete: false,
     })
-    expect(parseSourceBatchOptions({ listingMode: "full", completeListing: true, deletedIds: ["x"], confirmLargeDelete: true }))
-      .toMatchObject({ listingMode: "full", completeListing: true, deletedIds: ["x"], confirmLargeDelete: true })
+    expect(parseSourceBatchOptions({ listingMode: "full", completeListing: true, deletedIds: ["x"], presentIds: ["y"], confirmLargeDelete: true }))
+      .toMatchObject({ listingMode: "full", completeListing: true, deletedIds: ["x"], presentIds: ["y"], confirmLargeDelete: true })
   })
 })

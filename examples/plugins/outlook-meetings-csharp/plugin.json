@@ -17,6 +17,7 @@
   "capabilities": [
     "sources.submit",
     "sources.status",
+    "models.generate",
     "state.read",
     "state.write"
   ],
@@ -51,7 +52,7 @@
     }
   ],
   "configuration": {
-    "presets": ["connector-common", "cursor-window"],
+    "presets": ["connector-common", "cursor-window", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "lookbackDays": 30,
@@ -59,7 +60,18 @@
       "includeDeclined": false,
       "includePrivate": false,
       "maxInviteesUnlessAttending": 30,
+      "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal"
     }
-  }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "Meeting triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used when Filter items with AI is on: decides per meeting or series whether it is worth a page, a digest line or nothing. It can use the shared parts owner, projects, hr-material and notes."
+    }
+  ]
 }

@@ -29,6 +29,13 @@ async function runGit(repoDir: string, args: string[]): Promise<string> {
   return stdout
 }
 
+/** True for a `date|author|subject` log line of a merge commit or a dependency bot. */
+function isNoiseCommit(line: string): boolean {
+  const [, author = "", ...subject] = line.split("|")
+  const text = subject.join("|").trim()
+  return /\[bot\]$|^(dependabot|renovate)\b/i.test(author.trim()) || /^Merge (branch|pull request|remote-tracking branch)\b/.test(text)
+}
+
 async function syncGitRepos(ctx: PluginRunContext) {
   const folders = requireConfiguredFolders(ctx, "Git Repositories Connector", [
     "reposFolders",
@@ -37,6 +44,7 @@ async function syncGitRepos(ctx: PluginRunContext) {
   ])
   const common = readCommonConnectorConfig(ctx, ["reposFolders", "reposRoot", "sourceFolder"])
   const authorFilter = typeof ctx.config.authorFilter === "string" ? ctx.config.authorFilter.trim() : ""
+  const skipInactive = ctx.config.skipInactiveRepos === true
 
   const repos = await discoverFoldersMatching(folders, isGitRepo)
   if (ctx.dryRun) {
@@ -69,8 +77,9 @@ async function syncGitRepos(ctx: PluginRunContext) {
     ]
     if (authorFilter) logArgs.push(`--author=${authorFilter}`)
     const rawLog = await runGit(repoDir, logArgs).catch(() => "")
-    const commitLines = rawLog.split(/\r?\n/).filter((l) => l.trim() !== "")
-    if (commitLines.length === 0 && authorFilter) continue
+    // Rules: merge commits and commits by dependency bots say nothing about the work.
+    const commitLines = rawLog.split(/\r?\n/).filter((l) => l.trim() !== "" && !isNoiseCommit(l))
+    if (commitLines.length === 0 && (authorFilter || skipInactive)) continue
 
     const trackedRaw = await runGit(repoDir, ["ls-files"]).catch(() => "")
     const extCounts = new Map<string, number>()

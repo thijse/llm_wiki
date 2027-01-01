@@ -481,6 +481,19 @@ describe("Phase 6 shared platform services", () => {
     expect(heldBatch.heldDeletions).toHaveLength(2)
     expect(heldBatch.deletedPaths).toHaveLength(0)
 
+    // Items left out by triage but still present at the source are named as present and not deleted.
+    const presentBatch = await submitSourceBatch({
+      projectPath: projectDir,
+      projectId: "proj-1",
+      importerId: "mail-sync",
+      listingMode: "full",
+      completeListing: true,
+      records: records.slice(0, 4),
+      presentIds: records.slice(4).map((r) => r.id),
+    })
+    expect(presentBatch.heldDeletions).toHaveLength(0)
+    expect(presentBatch.deletedPaths).toHaveLength(0)
+
     const status = await getSourceSubmissionStatus({
       projectPath: projectDir,
       pathOrId: "msg-1",

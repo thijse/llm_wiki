@@ -273,6 +273,7 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
   })
 
   afterEach(async () => {
+    vi.unstubAllEnvs()
     if (tempRoot) {
       await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => undefined)
     }
@@ -852,5 +853,67 @@ rl.on("line", (line) => {
     expect(story).toContain("- 2026-11-06: New")
     expect(story).toContain("- 2026-11-20: Closed")
     expect((await fs.readdir(workDir)).some((f) => f.startsWith("wi-101-"))).toBe(true)
+
+    // With AI filtering on, a new task rated low gets no file, and the items it judged before keep theirs.
+    mockGenerate.mockReset()
+    mockGenerate.mockImplementation(async (req: { systemPrompt?: string; userPrompt: string }) => ({
+      text: JSON.stringify({ scope: "work", value: req.userPrompt.includes("Rename a label") ? "low" : "high", knowledge: "A work item." }),
+      role: "light",
+      provider: "p",
+      model: "m",
+    }))
+    await registry.saveSettings({ pluginId: "azure-devops", scope: "project", projectPath: projectDir, values: { useAiTriage: true } })
+    const adoRes3 = await runner.run({
+      pluginId: "azure-devops",
+      projectPath: projectDir,
+      input: {
+        fixtureWorkItems: [
+          { id: 103, type: "Task", title: "Rename a label", state: "New", parentId: 101, changedDate: "2026-11-21" },
+        ],
+      },
+      trigger: "manual",
+    })
+    expect(adoRes3.state).toBe("done")
+    expect(String(mockGenerate.mock.calls[0]?.[0]?.systemPrompt ?? "")).toContain("Azure DevOps work items")
+    const files = await fs.readdir(workDir)
+    expect(files.some((f) => f.startsWith("wi-103-"))).toBe(false)
+    expect(files.some((f) => f.startsWith("wi-101-"))).toBe(true)
+    expect(files.some((f) => f.startsWith("wi-102-"))).toBe(true)
+  })
+
+  it("leaves merge and bot commits out of the Git repository summary", async () => {
+    const portBundle = createWorkerPorts(() => {}, createReviewService(() => {}), () => {}, createRunStops())
+    installWorkflowPorts(portBundle.ports)
+    const repo = path.join(tempRoot, "git-real", "demo-repo")
+    await fs.mkdir(repo, { recursive: true })
+    // A git hook (the pre-commit check) sets GIT_DIR and similar variables; they would point git, and the
+    // plugin's git calls, at the real repository instead of the test one.
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("GIT_")) vi.stubEnv(name, undefined)
+    }
+    const { execFileSync } = await import("node:child_process")
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
+    git("init", "-q")
+    const commit = (author: string, message: string) =>
+      git("-c", `user.name=${author}`, "-c", "user.email=dev@example.org", "commit", "-q", "--allow-empty", "-m", message)
+    commit("Sam Example", "Add the search page")
+    commit("dependabot[bot]", "Bump a library")
+    commit("Sam Example", "Merge branch 'feature' into main")
+
+    const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
+    await registry.ensureLoaded()
+    const runner = new PluginRunner(registry, noopBridge)
+    await registry.saveSettings({
+      pluginId: "git-repo-importer",
+      scope: "project",
+      projectPath: projectDir,
+      values: { reposFolders: [{ path: path.dirname(repo), includeSubdirs: false }] },
+    })
+    const res = await runner.run({ pluginId: "git-repo-importer", projectPath: projectDir, trigger: "manual" })
+    expect(res.state).toBe("done")
+    const summary = await fs.readFile(path.join(projectDir, "raw/sources/code/code-demo-repo.md"), "utf8")
+    expect(summary).toContain("Add the search page")
+    expect(summary).not.toContain("Bump a library")
+    expect(summary).not.toContain("Merge branch")
   })
 })

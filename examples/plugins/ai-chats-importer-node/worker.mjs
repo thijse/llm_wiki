@@ -2647,7 +2647,8 @@ async function submitConnectorBatch(ctx, options) {
 			checkpoint: options.checkpoint,
 			listingMode: options.listingMode ?? "cursor",
 			completeListing: options.completeListing === true,
-			confirmLargeDelete: options.confirmLargeDelete === true
+			confirmLargeDelete: options.confirmLargeDelete === true,
+			...options.presentIds?.length ? { presentIds: options.presentIds } : {}
 		}));
 		accepted = counts.accepted;
 		unchanged = counts.unchanged;

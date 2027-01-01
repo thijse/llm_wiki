@@ -48,6 +48,8 @@ Load only the reference you need.
   3. Optionally an AI rewrite of kept items with `ctx.models.generate` and a second prompt; keep the original text and keep the item when the call fails.
   4. Skip triage for the plugin's own digest records, and leave out attachments whose `attachmentNotes` say `keep: false`.
   5. AI steps are off until the user turns them on; the connector must work without a model.
+  6. A connector that sends a full listing but leaves out items triage rejected must list them in `presentIds`, or the host treats their earlier files as deleted.
+- A connector that writes a few summary files that change slowly (for example one file per Git repository) needs only rules, not an AI filter.
 
 ## Keeping the SDKs in step
 

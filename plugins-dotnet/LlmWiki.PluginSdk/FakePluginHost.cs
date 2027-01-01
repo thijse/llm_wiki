@@ -21,6 +21,8 @@ public sealed class FakePluginHost
     public IDictionary<string, string> WikiPages => _wikiPages;
     public IDictionary<string, string> ManagedFiles => _managedFiles;
     public IReadOnlyDictionary<string, JsonElement> SavedState => _state;
+    /// <summary>The parameters of every sources.triage request, for tests.</summary>
+    public List<JsonElement> TriageRequests { get; } = new();
 
     public async Task<JsonElement> RunPluginOnceAsync(
         ILlmWikiPlugin plugin,
@@ -139,6 +141,7 @@ public sealed class FakePluginHost
                 }
                 else if (method == "sources.triage" && hasId)
                 {
+                    TriageRequests.Add(reqParams.Clone());
                     var decisions = new List<object>();
                     if (reqParams.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array)
                     {

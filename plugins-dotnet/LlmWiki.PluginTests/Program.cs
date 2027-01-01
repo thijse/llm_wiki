@@ -343,6 +343,12 @@ var meetingsHost = new FakePluginHost();
 var mFinish1 = await meetingsHost.RunPluginOnceAsync(meetingsPlugin, "outlook-meetings", "C:/Wiki/Demo", new { lookbackDays = 3650 });
 AssertEqual(meetingsHost.SubmittedBatches.Count, 1, "Meetings sync submits one batch");
 AssertEqual(meetingsHost.SubmittedBatches[0].Records.Count, 3, "Recurring series + agenda meeting + short monthly digest");
+var meetingTriage = meetingsHost.TriageRequests.Single();
+AssertEqual(meetingTriage.GetProperty("promptId").GetString(), "triage", "Meetings use their own triage prompt");
+var meetingCandidates = meetingTriage.GetProperty("candidates").EnumerateArray().ToList();
+AssertEqual(meetingCandidates.Count, 2, "Short-meetings digest skips triage");
+AssertTrue(meetingCandidates.All(c => !c.GetProperty("triageText").GetString()!.StartsWith("---", StringComparison.Ordinal)), "Triage text has no front matter");
+AssertEqual(meetingCandidates.Max(c => c.GetProperty("messageCount").GetInt32()), 2, "Series counts its occurrences");
 AssertTrue(mFinish1.GetProperty("summary").GetString()!.Contains("Synced 4 meeting(s)", StringComparison.Ordinal), "Meetings summary");
 Console.WriteLine("ok  OutlookMeetingsPlugin recurring series, agenda, and short-meetings grouping");
 

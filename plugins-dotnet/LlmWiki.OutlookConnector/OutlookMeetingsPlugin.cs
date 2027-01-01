@@ -74,7 +74,9 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
             }
         }
 
-        var records = CalendarGrouping.BuildSourceRecords(renderMeetings, rules);
+        var records = await TriageAsync(
+            context, CalendarGrouping.BuildSourceRecords(renderMeetings, rules), common.UseAiTriage, cancellationToken)
+            .ConfigureAwait(false);
 
         var nextCursorUtc = meetings.Count > 0 ? meetings.Max(m => m.StartUtc) : sinceUtc;
         var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
@@ -89,6 +91,49 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
             listingMode: "cursor",
             nextState: !noFetch && meetings.Count > 0 ? new { lastStartUtc = checkpointIso } : null,
             ct: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends meeting files to the host's triage step with this plugin's prompt. The monthly file of short
+    /// meetings is already a summary, so it skips triage. Kept files get the "In short" block on top.
+    /// </summary>
+    private static async Task<IReadOnlyList<PluginSourceRecord>> TriageAsync(
+        PluginRunContext context,
+        IReadOnlyList<PluginSourceRecord> records,
+        bool useAi,
+        CancellationToken ct)
+    {
+        var toTriage = records.Where(r => !r.Id.StartsWith("meetings-short:", StringComparison.Ordinal)).ToList();
+        if (toTriage.Count == 0 || context.DryRun) return records;
+        var candidates = toTriage.Select(r => new PluginTriageCandidate(
+            Id: r.Id,
+            Title: r.Title,
+            Content: r.Content,
+            TriageText: CalendarGrouping.TriageText(r.Content),
+            Date: r.Date,
+            RelativePath: r.RelativePath,
+            DataClass: r.DataClass,
+            Tags: r.Tags,
+            People: r.People,
+            MessageCount: CalendarGrouping.OccurrenceCount(r.Content),
+            DigestLine: r.Title)).ToList();
+        var decisions = await context.Sources.TriageAsync(
+            new PluginTriageRequest(candidates, useAi, PromptId: "triage"), ct).ConfigureAwait(false);
+        var byId = decisions.ToDictionary(d => d.Id, StringComparer.Ordinal);
+        var kept = new List<PluginSourceRecord>(records.Count);
+        foreach (var r in records)
+        {
+            if (!byId.TryGetValue(r.Id, out var d))
+            {
+                kept.Add(r);
+                continue;
+            }
+            // "low" items were added to the weekly triage digest by the host.
+            if (d.Action is "skip" or "inbox" or "low") continue;
+            var body = string.IsNullOrEmpty(d.RedactedContent) ? r.Content : d.RedactedContent;
+            kept.Add(r with { Content = string.IsNullOrWhiteSpace(d.InShortBlock) ? body : $"{d.InShortBlock}\n\n{body}" });
+        }
+        return kept;
     }
 
     private static IReadOnlyList<CalendarMeetingItem>? ExtractFixtureMeetingsIfProvided(

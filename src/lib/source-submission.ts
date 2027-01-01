@@ -203,6 +203,8 @@ export async function submitSourceBatch(options: {
   listingMode?: "cursor" | "full"
   completeListing?: boolean
   deletedIds?: readonly string[]
+  /** Ids that still exist at the source but were not submitted, for example left out by triage; never deleted. */
+  presentIds?: readonly string[]
   confirmLargeDelete?: boolean
 }): Promise<SourceBatchResult> {
   const pp = normalizePath(options.projectPath)
@@ -216,7 +218,7 @@ export async function submitSourceBatch(options: {
   const receipts: SourceReceipt[] = []
   const warnings: string[] = []
   const toEnqueue: Array<{ sourcePath: string; folderContext: string }> = []
-  const seenIds = new Set<string>()
+  const seenIds = new Set<string>((options.presentIds ?? []).map((id) => id.trim()).filter(Boolean))
   const excludedDeleteIds: string[] = []
   const isActiveProject = getQueueProjectId() === projectId
 

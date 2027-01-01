@@ -118,6 +118,7 @@ export function parseSourceBatchOptions(p: Record<string, unknown>) {
     listingMode: p.listingMode === "full" ? ("full" as const) : ("cursor" as const),
     completeListing: p.completeListing === true,
     deletedIds: stringList(p.deletedIds),
+    presentIds: stringList(p.presentIds),
     confirmLargeDelete: p.confirmLargeDelete === true,
   }
 }

@@ -100,7 +100,10 @@ public sealed record PluginSourceBatchRequest(
     [property: JsonPropertyName("deletedIds")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<string>? DeletedIds = null,
-    [property: JsonPropertyName("confirmLargeDelete")] bool ConfirmLargeDelete = false);
+    [property: JsonPropertyName("confirmLargeDelete")] bool ConfirmLargeDelete = false,
+    [property: JsonPropertyName("presentIds")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? PresentIds = null);
 
 public sealed record PluginSourceReceipt(
     [property: JsonPropertyName("id")] string Id,

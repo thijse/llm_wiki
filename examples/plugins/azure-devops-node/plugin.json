@@ -13,6 +13,7 @@
   },
   "capabilities": [
     "sources.submit",
+    "models.generate",
     "state.read",
     "state.write"
   ],
@@ -47,15 +48,26 @@
     }
   ],
   "configuration": {
-    "presets": ["connector-common", "cursor-window", "full-sync-safety"],
+    "presets": ["connector-common", "cursor-window", "full-sync-safety", "ai-triage"],
     "schema": "schemas/config.json",
     "defaults": {
       "organizationUrl": "",
       "projectName": "",
       "exportFolder": "",
       "lookbackDays": 90,
+      "useAiTriage": false,
+      "modelRole": "light",
       "dataClass": "internal",
       "confirmLargeDelete": false
     }
-  }
+  },
+  "prompts": [
+    {
+      "id": "triage",
+      "title": "Work item triage prompt",
+      "file": "prompts/triage.md",
+      "role": "light",
+      "description": "Used when Filter items with AI is on: decides per work item whether it is worth a page, a digest line or nothing. It can use the shared parts owner, projects and notes."
+    }
+  ]
 }

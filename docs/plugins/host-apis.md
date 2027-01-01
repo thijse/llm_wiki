@@ -65,7 +65,7 @@ Every host service request requires the matching permission string in `capabilit
 
 ### Submitting external sources
 
-- `sources.submit` (capability: `"sources.submit"`): Takes `{ records, checkpoint, listingMode, completeListing, deletedIds, confirmLargeDelete }`.
+- `sources.submit` (capability: `"sources.submit"`): Takes `{ records, checkpoint, listingMode, completeListing, deletedIds, presentIds, confirmLargeDelete }`. In a full listing, `presentIds` names items that still exist but were not submitted, for example because triage left them out; they are not deleted.
   - Each record has `{ id, title, content, date, relativePath, dataClass, tags, people, projects }`.
   - `listingMode` is `"cursor"` (incremental sync of new items since a checkpoint) or `"full"` (complete snapshot of all current items).
   - Returns `{ receipts, checkpoint, deletedPaths, heldDeletions, warnings }`.
