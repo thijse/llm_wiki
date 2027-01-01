@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Calendar, Clock, ExternalLink, FolderPlus, Plus, PlusCircle, RefreshCw, X } from "lucide-react"
+import { Calendar, Clock, ExternalLink, FileText, FolderPlus, Plus, PlusCircle, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -70,6 +70,7 @@ import {
 } from "@/lib/plugins/trigger-schedule"
 import { useWikiStore } from "@/stores/wiki-store"
 import type { DraftSetter, SettingsDraft } from "../settings-types"
+import { AllPromptsSection } from "./all-prompts-section"
 import { BackgroundWorkerCard } from "./background-worker-card"
 import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { PluginDetailPanel } from "./plugins-section"
@@ -77,7 +78,7 @@ import { ScheduledImportSection } from "./scheduled-import-section"
 import { SourceProcessingSection, SourceWatchSection } from "./source-watch-section"
 import { IngestAiSection } from "./ingest-ai-section"
 
-export type ActivitySettingsSubsection = ActivityId | `plugin:${string}` | "manage-plugins"
+export type ActivitySettingsSubsection = ActivityId | `plugin:${string}` | "manage-plugins" | "all-prompts"
 
 export interface ActivityNavigationItem {
   id: ActivitySettingsSubsection
@@ -157,6 +158,7 @@ export function resolveInitialActivitySubsection(
       return requestedTarget as ActivityId
     }
     if (requestedTarget === "manage-plugins") return "manage-plugins"
+    if (requestedTarget === "all-prompts") return "all-prompts"
     if (requestedTarget.startsWith("plugin:")) return requestedTarget as `plugin:${string}`
     return `plugin:${requestedTarget}`
   }
@@ -1254,6 +1256,19 @@ export function ActivitySettingsSection({
             </button>
             <button
               type="button"
+              onClick={() => onSubsectionChange("all-prompts")}
+              aria-current={subsection === "all-prompts" ? "page" : undefined}
+              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                subsection === "all-prompts"
+                  ? "bg-primary/10 font-medium text-foreground ring-1 ring-primary/30"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t("settings.sections.activity.allPromptsTitle")}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onSubsectionChange("manage-plugins")}
               className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
                 subsection === "manage-plugins"
@@ -1529,6 +1544,8 @@ export function ActivitySettingsSection({
               />
             </div>
           )}
+
+          {subsection === "all-prompts" && <AllPromptsSection projectPath={project?.path} />}
 
           {subsection === "manage-plugins" && (
             <div className="space-y-5">

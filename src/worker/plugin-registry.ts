@@ -563,32 +563,37 @@ export class PluginRegistry {
     pluginId: string
     scope: "global" | "project"
     projectPath?: string
-    values: Record<string, unknown>
+    values?: Record<string, unknown>
     prompts?: Record<string, string>
   }): Promise<PluginSettingsSnapshot> {
     await this.ensureLoaded()
     const summary = this.loaded.get(options.pluginId)
     if (!summary) throw new Error(`Plugin "${options.pluginId}" is not installed`)
 
-    const cleaned: Record<string, unknown> = { ...options.values }
+    const stored = await this.loadRawSettings(options.pluginId)
+    const norm = options.projectPath ? normalizePath(options.projectPath) : undefined
+    // Without values (a prompt saved on its own), the stored values stay as they are.
+    const cleaned: Record<string, unknown> = {
+      ...(options.values ?? (options.scope === "project" && norm ? stored.projects[norm] ?? {} : stored.global)),
+    }
     for (const secretKey of secretFieldNames(summary.configSchema)) {
       delete cleaned[secretKey]
     }
 
-    const errors = validateSettingsAgainstSchema(cleaned, summary.configSchema)
-    if (errors.length > 0) {
-      throw new Error(`Invalid settings: ${errors.join("; ")}`)
+    if (options.values) {
+      const errors = validateSettingsAgainstSchema(cleaned, summary.configSchema)
+      if (errors.length > 0) {
+        throw new Error(`Invalid settings: ${errors.join("; ")}`)
+      }
     }
 
-    const stored = await this.loadRawSettings(options.pluginId)
     stored.revision += 1
     const prompts = options.prompts ? promptOverrides(options.prompts, summary.defaultPrompts) : undefined
 
     if (options.scope === "project") {
-      if (!options.projectPath) {
+      if (!norm) {
         throw new Error("projectPath is required when saving project-scoped plugin settings")
       }
-      const norm = normalizePath(options.projectPath)
       stored.projects[norm] = cleaned
       if (prompts) {
         // Drop project prompts equal to the global ones too, so a later global edit still reaches this project.

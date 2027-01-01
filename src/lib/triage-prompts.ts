@@ -125,6 +125,29 @@ export async function saveTriagePromptPartsText(projectPath: string, text: strin
   return { text: formattedText }
 }
 
+/** Saves one shared part and keeps the file's comments and the other parts. */
+export async function saveTriagePromptPart(
+  projectPath: string,
+  key: keyof TriagePromptParts,
+  value: string,
+): Promise<TriagePromptParts> {
+  const { text } = await readTriagePromptPartsText(projectPath)
+  let current: Record<string, unknown> = {}
+  try {
+    const parsed = parseCommentedJson<unknown>(text)
+    if (isRecord(parsed)) current = parsed
+  } catch {
+    // A broken file is replaced by the valid parts, starting from the defaults.
+    current = { ...DEFAULT_TRIAGE_PROMPT_PARTS }
+  }
+  const next = { ...DEFAULT_TRIAGE_PROMPT_PARTS, ...current, [key]: value }
+  await saveTriagePromptPartsText(
+    projectPath,
+    stringifyCommentedJson(next, { existingText: text, defaultHeader: TRIAGE_PROMPT_PARTS_HEADER }),
+  )
+  return loadTriagePromptParts(projectPath)
+}
+
 /** One line naming the known projects and their other names, or an empty string when there are none. */
 export function describeProjects(catalog: readonly AliasCatalogEntry[]): string {
   if (catalog.length === 0) return ""

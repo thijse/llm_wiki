@@ -863,6 +863,17 @@ rl.on("line", (line) => {
       model: "m",
     }))
     await registry.saveSettings({ pluginId: "azure-devops", scope: "project", projectPath: projectDir, values: { useAiTriage: true } })
+    // Saving a prompt on its own keeps the stored values; saving the built-in text stores no copy of it.
+    const snapBefore = await registry.getSettingsSnapshot("azure-devops", projectDir)
+    const saved = await registry.saveSettings({
+      pluginId: "azure-devops",
+      scope: "project",
+      projectPath: projectDir,
+      prompts: { triage: snapBefore.defaultPrompts.triage ?? "" },
+    })
+    expect(saved.project.useAiTriage).toBe(true)
+    const settingsJson = await fs.readFile(path.join(pluginRoot, "settings/azure-devops.json"), "utf8")
+    expect(settingsJson).not.toContain("Azure DevOps work items")
     const adoRes3 = await runner.run({
       pluginId: "azure-devops",
       projectPath: projectDir,

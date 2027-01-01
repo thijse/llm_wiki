@@ -696,6 +696,7 @@ export function PluginDetailPanel({
                 value={prompts[promptSpec.id] ?? ""}
                 defaultValue={defaultPrompts[promptSpec.id]}
                 projectPath={projectPath}
+                role={promptSpec.role}
                 saveLabel={t("settings.sections.plugins.promptEditorSave")}
                 onSave={async (text) => {
                   const next = { ...prompts, [promptSpec.id]: text }

@@ -6,7 +6,13 @@
 import type { Parent, Root, RootContent, Text } from "mdast"
 import { loadAliasCatalog } from "@/lib/alias-catalog"
 import { KNOWN_PROMPT_PLACEHOLDERS } from "@/lib/plugins/manifest"
-import { DEFAULT_TRIAGE_PROMPT_PARTS, loadTriagePromptParts, triagePlaceholderValues } from "@/lib/triage-prompts"
+import {
+  DEFAULT_TRIAGE_PROMPT_PARTS,
+  loadTriagePromptParts,
+  triagePlaceholderValues,
+  type TriageMode,
+  type TriagePromptParts,
+} from "@/lib/triage-prompts"
 
 export type PromptPlaceholderName = (typeof KNOWN_PROMPT_PLACEHOLDERS)[number]
 
@@ -18,13 +24,32 @@ export interface PromptPlaceholder {
 
 const RUN_PLACEHOLDERS = new Set<string>(["project", "projectPath", "today", "language"])
 
+/** The placeholders whose text the user edits as shared text, with the key in the prompt parts file. */
+export const SHARED_PROMPT_PARTS: Readonly<Record<string, keyof TriagePromptParts>> = {
+  owner: "owner",
+  "hr-material": "hrMaterial",
+  notes: "notes",
+}
+
+/** The ids of the given prompts that use a placeholder, for a "used by" line. */
+export function promptsUsingPlaceholder(
+  name: string,
+  prompts: readonly { id: string; text: string }[],
+): string[] {
+  const pattern = new RegExp(`\\{\\{\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`)
+  return prompts.filter((prompt) => pattern.test(prompt.text)).map((prompt) => prompt.id)
+}
+
 export const PROMPT_PLACEHOLDERS: readonly PromptPlaceholder[] = KNOWN_PROMPT_PLACEHOLDERS.map((name) => ({
   name,
   group: RUN_PLACEHOLDERS.has(name) ? "run" : "triage",
 }))
 
 /** The text each placeholder gets for this project; without a project, the triage parts use their defaults. */
-export async function loadPromptPlaceholderSamples(projectPath?: string): Promise<Record<string, string>> {
+export async function loadPromptPlaceholderSamples(
+  projectPath?: string,
+  mode: TriageMode = "value",
+): Promise<Record<string, string>> {
   const [parts, catalog] = projectPath
     ? await Promise.all([loadTriagePromptParts(projectPath), loadAliasCatalog(projectPath)])
     : [{ ...DEFAULT_TRIAGE_PROMPT_PARTS }, []]
@@ -33,7 +58,7 @@ export async function loadPromptPlaceholderSamples(projectPath?: string): Promis
     projectPath: projectPath ?? "",
     today: new Date().toISOString().slice(0, 10),
     language: "en",
-    ...triagePlaceholderValues(parts, catalog, "value"),
+    ...triagePlaceholderValues(parts, catalog, mode),
   }
 }
 

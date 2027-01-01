@@ -3,6 +3,8 @@
  * The dialog can be resized by its corner; inside, the user can drag the borders between the text, a live preview
  * with the placeholders filled in, and the list of placeholders that can be inserted, each with its current sample
  * text. A toolbar and keyboard shortcuts add Markdown, and unknown placeholders are pointed out before saving.
+ * "Try it" sends the text being edited with a sample to the model, and the shared parts of the triage prompts
+ * (owner, HR rule, notes) can be edited from their insert.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useTranslation } from "react-i18next"
@@ -18,6 +20,8 @@ import {
   ListOrdered,
   Maximize2,
   Minus,
+  Pencil,
+  Play,
   Quote,
   RotateCcw,
   SquareCode,
@@ -27,12 +31,16 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { insertText, toggleLinePrefix, wrapSelection, type TextEdit } from "@/lib/markdown-edit"
+import type { ModelRole } from "@/lib/llm-task-routing"
 import {
   loadPromptPlaceholderSamples,
   PROMPT_PLACEHOLDERS,
   remarkPromptPlaceholders,
+  SHARED_PROMPT_PARTS,
 } from "@/lib/prompt-placeholders"
+import { isTriagePrompt, tryPrompt, type PromptTryResult } from "@/lib/prompt-try"
 import { validatePromptPlaceholders } from "@/lib/plugins/manifest"
+import { loadTriagePromptParts, saveTriagePromptPart, type TriageMode } from "@/lib/triage-prompts"
 import { useAppDialog } from "@/stores/app-dialog-store"
 
 interface ToolbarAction {
@@ -71,6 +79,10 @@ export interface PromptEditorDialogProps {
   saveLabel: string
   /** Keeps the text; a rejected promise shows its message and leaves the dialog open. */
   onSave: (text: string) => Promise<void> | void
+  /** The model role the prompt runs with; with a project, it turns on "Try it". */
+  role?: ModelRole
+  /** Called after a shared prompt part was saved, so callers can show the new text. */
+  onSharedPartSaved?: () => void
 }
 
 /** The editor dialog; it starts from `value` every time it opens. */
@@ -85,15 +97,27 @@ export function PromptEditorDialog({
   projectPath,
   saveLabel,
   onSave,
+  role,
+  onSharedPartSaved,
 }: PromptEditorDialogProps) {
   const { t } = useTranslation()
   const appDialog = useAppDialog()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [text, setText] = useState(value)
   const [samples, setSamples] = useState<Record<string, string>>({})
+  const [samplesVersion, setSamplesVersion] = useState(0)
+  const [mode, setMode] = useState<TriageMode>("value")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [wasOpen, setWasOpen] = useState(false)
+  const [tryOpen, setTryOpen] = useState(false)
+  const [trySample, setTrySample] = useState("")
+  const [tryRunning, setTryRunning] = useState(false)
+  const [tryResult, setTryResult] = useState<PromptTryResult | null>(null)
+  const [tryError, setTryError] = useState<string | null>(null)
+  const [partEditing, setPartEditing] = useState<string | null>(null)
+  const [partText, setPartText] = useState("")
+  const tryAbort = useRef<AbortController | null>(null)
 
   // Start from the current value each time the dialog opens (state adjusted during render, not in an effect).
   if (open !== wasOpen) {
@@ -101,13 +125,16 @@ export function PromptEditorDialog({
     if (open) {
       setText(value)
       setError(null)
+      setTryResult(null)
+      setTryError(null)
+      setPartEditing(null)
     }
   }
 
   useEffect(() => {
     if (!open || !placeholders) return
     let active = true
-    loadPromptPlaceholderSamples(projectPath)
+    loadPromptPlaceholderSamples(projectPath, mode)
       .then((loaded) => {
         if (active) setSamples(loaded)
       })
@@ -117,7 +144,55 @@ export function PromptEditorDialog({
     return () => {
       active = false
     }
-  }, [open, placeholders, projectPath])
+  }, [open, placeholders, projectPath, mode, samplesVersion])
+
+  useEffect(() => () => tryAbort.current?.abort(), [])
+
+  const triage = placeholders && isTriagePrompt(text)
+  const canTry = placeholders && Boolean(projectPath) && role !== undefined && role !== "vision"
+
+  /** Sends the text being edited with the sample to the model and shows the answer. */
+  const runTry = () => {
+    if (!projectPath) return
+    tryAbort.current?.abort()
+    const controller = new AbortController()
+    tryAbort.current = controller
+    setTryRunning(true)
+    setTryError(null)
+    setTryResult(null)
+    tryPrompt({ projectPath, promptText: text, sample: trySample, role, mode, signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setTryResult(result)
+      })
+      .catch((e: unknown) => {
+        if (!controller.signal.aborted) setTryError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (tryAbort.current === controller) setTryRunning(false)
+      })
+  }
+
+  /** Opens the small editor for one shared part, starting from its saved text. */
+  const editPart = (name: string) => {
+    if (!projectPath) return
+    loadTriagePromptParts(projectPath)
+      .then((parts) => {
+        setPartText(parts[SHARED_PROMPT_PARTS[name]])
+        setPartEditing(name)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
+
+  const savePart = () => {
+    if (!projectPath || !partEditing) return
+    saveTriagePromptPart(projectPath, SHARED_PROMPT_PARTS[partEditing], partText)
+      .then(() => {
+        setPartEditing(null)
+        setSamplesVersion((v) => v + 1)
+        onSharedPartSaved?.()
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
 
   const unknown = placeholders ? validatePromptPlaceholders(text) : []
   const remarkPlugins = useMemo(
@@ -252,20 +327,56 @@ export function PromptEditorDialog({
                         {t(`settings.sections.plugins.promptGroup_${group}`)}
                       </p>
                       {PROMPT_PLACEHOLDERS.filter((p) => p.group === group).map((placeholder) => (
-                        <button
-                          key={placeholder.name}
-                          type="button"
-                          onClick={() => applyEdit((v, s, e) => insertText(v, s, e, `{{${placeholder.name}}}`))}
-                          className="block w-full rounded-md border px-2 py-1.5 text-left text-xs hover:bg-muted"
-                        >
-                          <span className="font-mono font-medium">{`{{${placeholder.name}}}`}</span>
-                          <span className="mt-0.5 block text-muted-foreground">
-                            {t(`settings.sections.plugins.promptPlaceholder_${placeholder.name}`)}
-                          </span>
-                          <span className="mt-1 line-clamp-3 block whitespace-pre-wrap rounded bg-muted/60 px-1.5 py-1 font-mono text-[10px] text-foreground/80">
-                            {samples[placeholder.name] || t("settings.sections.plugins.promptEditorEmptyValue")}
-                          </span>
-                        </button>
+                        <div key={placeholder.name} className="rounded-md border text-xs">
+                          <button
+                            type="button"
+                            onClick={() => applyEdit((v, s, e) => insertText(v, s, e, `{{${placeholder.name}}}`))}
+                            className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-muted"
+                          >
+                            <span className="font-mono font-medium">{`{{${placeholder.name}}}`}</span>
+                            <span className="mt-0.5 block text-muted-foreground">
+                              {t(`settings.sections.plugins.promptPlaceholder_${placeholder.name}`)}
+                            </span>
+                            {partEditing !== placeholder.name && (
+                              <span className="mt-1 line-clamp-3 block whitespace-pre-wrap rounded bg-muted/60 px-1.5 py-1 font-mono text-[10px] text-foreground/80">
+                                {samples[placeholder.name] || t("settings.sections.plugins.promptEditorEmptyValue")}
+                              </span>
+                            )}
+                          </button>
+                          {projectPath && placeholder.name in SHARED_PROMPT_PARTS && (
+                            partEditing === placeholder.name ? (
+                              <div className="space-y-1 px-2 pb-2">
+                                <textarea
+                                  value={partText}
+                                  onChange={(e) => setPartText(e.target.value)}
+                                  rows={4}
+                                  aria-label={`{{${placeholder.name}}}`}
+                                  className="w-full resize-y rounded border bg-background p-1.5 font-mono text-[11px]"
+                                />
+                                <p className="text-[10px] text-muted-foreground">
+                                  {t("settings.sections.plugins.promptSharedPartHint")}
+                                </p>
+                                <div className="flex justify-end gap-1">
+                                  <Button size="sm" variant="ghost" onClick={() => setPartEditing(null)}>
+                                    {t("settings.sections.plugins.promptEditorCancel")}
+                                  </Button>
+                                  <Button size="sm" onClick={savePart}>
+                                    {t("settings.sections.plugins.promptSharedPartSave")}
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => editPart(placeholder.name)}
+                                className="flex w-full items-center gap-1 border-t px-2 py-1 text-left text-[11px] text-primary hover:bg-muted"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                {t("settings.sections.plugins.promptSharedPartEdit")}
+                              </button>
+                            )
+                          )}
+                        </div>
                       ))}
                     </div>
                   ))}
@@ -274,6 +385,73 @@ export function PromptEditorDialog({
             </>
           )}
         </ResizablePanelGroup>
+
+        {triage && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-muted-foreground">{t("settings.sections.plugins.promptTriageMode")}</span>
+            {(["value", "scope-only"] as const).map((option) => (
+              <label key={option} className="inline-flex items-center gap-1">
+                <input type="radio" name="triage-mode" checked={mode === option} onChange={() => setMode(option)} />
+                {t(option === "value" ? "settings.sections.plugins.promptTriageModeValue" : "settings.sections.plugins.promptTriageModeScope")}
+              </label>
+            ))}
+          </div>
+        )}
+
+        {canTry && (
+          <div className="rounded-md border">
+            <button
+              type="button"
+              onClick={() => setTryOpen((prev) => !prev)}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs font-medium hover:bg-muted"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {t("settings.sections.plugins.promptTryHeading", { role })}
+            </button>
+            {tryOpen && (
+              <div className="grid gap-2 border-t p-2 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <textarea
+                    value={trySample}
+                    onChange={(e) => setTrySample(e.target.value)}
+                    rows={6}
+                    placeholder={t(triage
+                      ? "settings.sections.plugins.promptTrySampleTriage"
+                      : "settings.sections.plugins.promptTrySample")}
+                    aria-label={t("settings.sections.plugins.promptTrySampleLabel")}
+                    className="w-full resize-y rounded border bg-background p-2 font-mono text-xs"
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" disabled={tryRunning || !trySample.trim() || !text.trim()} onClick={runTry}>
+                      <Play className="mr-1 h-3 w-3" />
+                      {t(tryRunning ? "settings.sections.plugins.promptTryRunning" : "settings.sections.plugins.promptTryRun")}
+                    </Button>
+                    <span className="text-[11px] text-muted-foreground">{t("settings.sections.plugins.promptTryNote")}</span>
+                  </div>
+                </div>
+                <div className="max-h-56 min-w-0 space-y-1.5 overflow-y-auto text-xs">
+                  {tryError && <p className="text-destructive">{tryError}</p>}
+                  {tryResult && (
+                    <>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("settings.sections.plugins.promptTryAnswer", { model: tryResult.model })}
+                      </p>
+                      <pre className="whitespace-pre-wrap rounded bg-muted/60 p-2 font-mono text-[11px]">{tryResult.answer}</pre>
+                      <details>
+                        <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                          {t("settings.sections.plugins.promptTrySent")}
+                        </summary>
+                        <pre className="mt-1 whitespace-pre-wrap rounded border p-2 font-mono text-[10px]">
+                          {`${tryResult.systemPrompt}\n\n---\n\n${tryResult.userPrompt}`}
+                        </pre>
+                      </details>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {unknown.length > 0 && (
           <p className="text-xs text-destructive">

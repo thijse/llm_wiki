@@ -184,7 +184,7 @@ export function registerPluginService(
     const projectPath = isRecord(params) && typeof params.projectPath === "string"
       ? params.projectPath
       : undefined
-    const values = isRecord(params) && isRecord(params.values) ? params.values : {}
+    const values = isRecord(params) && isRecord(params.values) ? params.values : undefined
     let prompts: Record<string, string> | undefined
     if (isRecord(params) && isRecord(params.prompts)) {
       prompts = {}

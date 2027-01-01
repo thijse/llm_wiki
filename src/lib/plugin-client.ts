@@ -64,7 +64,8 @@ export async function savePluginSettings(options: {
   pluginId: string
   scope: "global" | "project"
   projectPath?: string
-  values: Record<string, unknown>
+  /** Left out to save only the prompts and keep the stored setting values. */
+  values?: Record<string, unknown>
   prompts?: Record<string, string>
 }): Promise<PluginSettingsSnapshot> {
   return workerCall<PluginSettingsSnapshot>("plugins.saveSettings", options)
