@@ -57,6 +57,8 @@
       "lookbackDays": 30,
       "skipSubjectPatterns": "Canceled:, Out of Office, Focus Time",
       "includeDeclined": false,
+      "includePrivate": false,
+      "maxInviteesUnlessAttending": 30,
       "dataClass": "internal"
     }
   }

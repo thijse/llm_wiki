@@ -14,6 +14,22 @@
       "description": "Import meetings even when your calendar response is Declined.",
       "help": "By default (off), meetings you declined in Outlook are skipped so your wiki only reflects meetings you organized, accepted, or tentatively accepted. Turn this on if you also want declined invitations recorded in raw/sources/meetings/.",
       "default": false
+    },
+    "includePrivate": {
+      "type": "boolean",
+      "title": "Include private meetings",
+      "description": "Import meetings marked private or confidential in Outlook.",
+      "help": "By default (off), meetings marked private or confidential in Outlook are left out. Turn this on only if this wiki may hold them.",
+      "default": false
+    },
+    "maxInviteesUnlessAttending": {
+      "type": "integer",
+      "title": "Large meeting limit",
+      "description": "A meeting with more invitees than this is imported only when you organised or accepted it.",
+      "help": "Large invitations you did not answer, such as company-wide announcements, are usually not worth a page. By default (30), a meeting with more than 30 invitees is left out unless you organised or accepted it. Set to 0 to import all meetings whatever their size.",
+      "default": 30,
+      "minimum": 0,
+      "maximum": 10000
     }
   }
 }

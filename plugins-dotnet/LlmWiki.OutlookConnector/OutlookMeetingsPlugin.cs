@@ -30,7 +30,12 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
         var sinceUtc = await context.ReadCursorUtcAsync("lastStartUtc", common.LookbackDays, cancellationToken)
             .ConfigureAwait(false);
 
-        var rules = new CalendarFilterRules(skipSubjects, includeDeclined, common.DataClass);
+        var rules = new CalendarFilterRules(
+            skipSubjects,
+            includeDeclined,
+            common.DataClass,
+            SkipPrivate: !context.GetConfigBool("includePrivate", false),
+            MaxInviteesUnlessAttending: Math.Max(0, context.GetConfigInt("maxInviteesUnlessAttending", 30)));
         var noFetch = context.Command.Equals("re-render", StringComparison.OrdinalIgnoreCase);
         var cached = new List<CalendarMeetingItem>();
         foreach (var item in await context.Staging.ListAsync(cancellationToken).ConfigureAwait(false))

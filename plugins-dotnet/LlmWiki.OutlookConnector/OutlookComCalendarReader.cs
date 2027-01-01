@@ -119,6 +119,8 @@ public sealed class OutlookComCalendarReader : ICalendarSourceReader
                     var body = GetProp(item, "Body") as string ?? string.Empty;
                     var isRecurring = GetProp(item, "IsRecurring") is bool rec && rec;
                     var responseCode = GetProp(item, "ResponseStatus") is int rc ? rc : 0;
+                    // Outlook's Sensitivity: 0 normal, 1 personal, 2 private, 3 confidential.
+                    var sensitivity = GetProp(item, "Sensitivity") is int sv ? sv : 0;
 
                     var attendees = string.Join(";", new[] { required, optional })
                         .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -137,7 +139,8 @@ public sealed class OutlookComCalendarReader : ICalendarSourceReader
                         StartUtc: startUtc,
                         EndUtc: endUtc,
                         Location: location,
-                        BodyText: body));
+                        BodyText: body,
+                        IsPrivate: sensitivity >= 2));
                 }
                 finally
                 {

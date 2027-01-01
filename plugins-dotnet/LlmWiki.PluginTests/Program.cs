@@ -349,6 +349,17 @@ var affected = CalendarGrouping.SelectAffectedMeetings(sampleMeetings, new[] { o
 AssertTrue(affected.Any(m => m.EntryId == "cal-4") && affected.Any(m => m.EntryId == "cal-5"), "Open month rebuilt with cached short meetings");
 Console.WriteLine("ok  CalendarGrouping keeps closed months and rebuilds open ones from the cache");
 
+// 5b. Private meetings and large meetings you did not accept are left out.
+var calRules = new CalendarFilterRules(Array.Empty<string>());
+var manyInvitees = Enumerable.Range(1, 40).Select(i => $"Person {i}").ToList();
+var baseMeeting = sampleMeetings[2];
+AssertTrue(!CalendarGrouping.IsKeptByRules(baseMeeting with { IsPrivate = true }, calRules), "Private meeting left out");
+AssertTrue(CalendarGrouping.IsKeptByRules(baseMeeting with { IsPrivate = true }, calRules with { SkipPrivate = false }), "Private meeting kept when allowed");
+AssertTrue(!CalendarGrouping.IsKeptByRules(baseMeeting with { Attendees = manyInvitees, ResponseStatus = "none" }, calRules), "Large unanswered invitation left out");
+AssertTrue(CalendarGrouping.IsKeptByRules(baseMeeting with { Attendees = manyInvitees, ResponseStatus = "accepted" }, calRules), "Large accepted meeting kept");
+AssertTrue(CalendarGrouping.IsKeptByRules(baseMeeting with { Attendees = manyInvitees, ResponseStatus = "none" }, calRules with { MaxInviteesUnlessAttending = 0 }), "Limit 0 keeps all");
+Console.WriteLine("ok  CalendarGrouping privacy and large-meeting rules");
+
 // 6. Verify OutlookPeoplePlugin writes contact photos via wiki.writeMedia, places profile card under # Heading,
 //    and PluginConfigurationException reports needsAttention cleanly without crashing.
 var samplePeople = new List<OutlookPersonRecord>

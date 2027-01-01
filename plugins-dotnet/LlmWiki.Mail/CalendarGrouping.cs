@@ -16,12 +16,21 @@ public sealed record CalendarMeetingItem(
     DateTimeOffset StartUtc,
     DateTimeOffset EndUtc,
     string Location,
-    string BodyText);
+    string BodyText,
+    /// <summary>True when the meeting is marked private or confidential in the calendar.</summary>
+    bool IsPrivate = false);
 
 public sealed record CalendarFilterRules(
     IReadOnlyList<string> SkipSubjectPatterns,
     bool IncludeDeclined = false,
-    string DataClass = "internal");
+    string DataClass = "internal",
+    /// <summary>Leave out meetings marked private or confidential.</summary>
+    bool SkipPrivate = true,
+    /// <summary>
+    /// A meeting with more invitees than this is kept only when you organised or accepted it; large
+    /// invitations you did not answer are usually announcements. 0 keeps all.
+    /// </summary>
+    int MaxInviteesUnlessAttending = 30);
 
 public static class CalendarGrouping
 {
@@ -42,6 +51,7 @@ public static class CalendarGrouping
             {
                 continue;
             }
+            if (!IsKeptByRules(item, rules)) continue;
 
             filtered.Add(item);
         }
@@ -159,6 +169,21 @@ public static class CalendarGrouping
     /// (series quarter, or month of short meetings) that received a fresh meeting. Groups whose
     /// newest month ended before <paramref name="closedBefore"/> are left as they are.
     /// </summary>
+    /// <summary>
+    /// The privacy and size rules: private meetings are left out, and a meeting with many invitees is kept
+    /// only when you organised or accepted it.
+    /// </summary>
+    public static bool IsKeptByRules(CalendarMeetingItem item, CalendarFilterRules rules)
+    {
+        if (rules.SkipPrivate && item.IsPrivate) return false;
+        var attending = item.ResponseStatus is "organized" or "accepted";
+        if (rules.MaxInviteesUnlessAttending > 0 && item.Attendees.Count > rules.MaxInviteesUnlessAttending && !attending)
+        {
+            return false;
+        }
+        return true;
+    }
+
     public static IReadOnlyList<CalendarMeetingItem> SelectAffectedMeetings(
         IEnumerable<CalendarMeetingItem> allCached,
         IEnumerable<CalendarMeetingItem> fresh,
