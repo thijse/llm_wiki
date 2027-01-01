@@ -96,6 +96,7 @@ function InstructionFileEditor({ projectPath, file }: { projectPath: string; fil
       description={t(`settings.sections.sourceProcessing.ai.${key}Description`)}
       hoverHelp={t(`settings.sections.sourceProcessing.ai.${key}Hover`)}
       rawTextMode
+      markdown
       loadFile={loadFile}
       saveFile={saveFile}
     />

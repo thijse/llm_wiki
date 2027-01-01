@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { FolderPlus, HelpCircle, KeyRound, RefreshCw, RotateCcw, Trash2 } from "lucide-react"
+import { FolderPlus, HelpCircle, KeyRound, RefreshCw, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -51,6 +51,7 @@ import { useWikiStore } from "@/stores/wiki-store"
 import { CommentedJsonFileEditor } from "./commented-json-file-editor"
 import { FolderListFieldInput } from "./folder-list-field"
 import { PluginCustomPanel } from "./plugin-custom-panel"
+import { PromptField } from "./prompt-editor-dialog"
 
 /** Puts the setting fields in the groups the plugin asks for; fields in no group come last. */
 function orderedFields(
@@ -378,12 +379,15 @@ function SchemaFieldInput({
       <div className="space-y-1">
         <FieldLabelWithHover fieldKey={fieldKey} prop={prop} />
         {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
-        <textarea
-          rows={4}
+        <PromptField
+          title={label}
+          description={prop.description}
           value={strVal}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+          defaultValue={typeof prop.default === "string" ? prop.default : undefined}
+          saveLabel={t("settings.sections.plugins.promptEditorApply")}
+          onSave={(text) => onChange(text)}
         />
+        <p className="text-[11px] text-muted-foreground">{t("settings.sections.plugins.promptEditorApplyHint")}</p>
       </div>
     )
   }
@@ -682,30 +686,28 @@ export function PluginDetailPanel({
                     {t("settings.sections.plugins.promptHover", { role: promptSpec.role })}
                   </TooltipContent>
                 </Tooltip>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setPrompts((prev) => ({
-                      ...prev,
-                      [promptSpec.id]: defaultPrompts[promptSpec.id] ?? "",
-                    }))
-                  }
-                >
-                  <RotateCcw className="mr-1 h-3 w-3" />
-                  {t("settings.sections.plugins.restoreDefaultPrompt")}
-                </Button>
               </div>
               {promptSpec.description && (
                 <p className="text-xs text-muted-foreground">{promptSpec.description}</p>
               )}
-              <textarea
-                rows={4}
+              <PromptField
+                title={promptSpec.title}
+                description={promptSpec.description}
                 value={prompts[promptSpec.id] ?? ""}
-                onChange={(e) =>
-                  setPrompts((prev) => ({ ...prev, [promptSpec.id]: e.target.value }))
-                }
-                className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+                defaultValue={defaultPrompts[promptSpec.id]}
+                projectPath={projectPath}
+                saveLabel={t("settings.sections.plugins.promptEditorSave")}
+                onSave={async (text) => {
+                  const next = { ...prompts, [promptSpec.id]: text }
+                  await savePluginSettings({
+                    pluginId: plugin.manifest.id,
+                    scope: scope === "project" && projectPath ? "project" : "global",
+                    projectPath,
+                    values,
+                    prompts: next,
+                  })
+                  setPrompts(next)
+                }}
               />
             </div>
           ))}

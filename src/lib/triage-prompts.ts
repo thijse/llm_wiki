@@ -135,6 +135,22 @@ export function describeProjects(catalog: readonly AliasCatalogEntry[]): string 
   return `Known projects: ${items.join("; ")}. Items about these projects are work.`
 }
 
+/** The text each triage placeholder is replaced with. */
+export function triagePlaceholderValues(
+  parts: TriagePromptParts,
+  catalog: readonly AliasCatalogEntry[],
+  mode: TriageMode,
+): Record<string, string> {
+  return {
+    owner: parts.owner,
+    "hr-material": parts.hrMaterial,
+    notes: parts.notes,
+    projects: describeProjects(catalog),
+    "json-only": JSON_ONLY,
+    "verdict-format": mode === "scope-only" ? SCOPE_FORMAT : VALUE_FORMAT,
+  }
+}
+
 /** Fills the triage placeholders of a prompt and removes the lines that end up empty. */
 export function renderTriagePrompt(
   template: string,
@@ -142,14 +158,7 @@ export function renderTriagePrompt(
   catalog: readonly AliasCatalogEntry[],
   mode: TriageMode,
 ): string {
-  const filled = renderPromptTemplate(template, {
-    owner: parts.owner,
-    "hr-material": parts.hrMaterial,
-    notes: parts.notes,
-    projects: describeProjects(catalog),
-    "json-only": JSON_ONLY,
-    "verdict-format": mode === "scope-only" ? SCOPE_FORMAT : VALUE_FORMAT,
-  })
+  const filled = renderPromptTemplate(template, triagePlaceholderValues(parts, catalog, mode))
   // A placeholder with an empty value leaves a blank line; keep at most one blank line in a row.
   return filled.replace(/\n[ \t]*(?=\n)/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
 }

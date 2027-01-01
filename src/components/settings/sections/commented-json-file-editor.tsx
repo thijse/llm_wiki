@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronDown, ChevronRight, FileCode2, HelpCircle, RefreshCw, RotateCcw } from "lucide-react"
+import { ChevronDown, ChevronRight, FileCode2, HelpCircle, Maximize2, RefreshCw, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import {
@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { parseCommentedJson } from "@/lib/commented-json"
+import { PromptEditorDialog } from "./prompt-editor-dialog"
 
 export interface CommentedJsonFileEditorProps {
   title: string
@@ -24,6 +25,8 @@ export interface CommentedJsonFileEditorProps {
   defaultOpen?: boolean
   /** When true, skip JSON syntax validation (for plain text rule files such as exclude.txt). */
   rawTextMode?: boolean
+  /** The file is Markdown for the AI: offer the large editor with toolbar and preview. */
+  markdown?: boolean
   loadFile: () => Promise<{ text: string; defaultText: string }>
   saveFile: (text: string) => Promise<{ text: string }>
   onSaved?: () => void
@@ -38,12 +41,14 @@ export function CommentedJsonFileEditor({
   disabled = false,
   defaultOpen = false,
   rawTextMode = false,
+  markdown = false,
   loadFile,
   saveFile,
   onSaved,
 }: CommentedJsonFileEditorProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(defaultOpen)
+  const [bigEditorOpen, setBigEditorOpen] = useState(false)
   const [text, setText] = useState("")
   const [defaultText, setDefaultText] = useState("")
   const [loading, setLoading] = useState(false)
@@ -165,6 +170,17 @@ export function CommentedJsonFileEditor({
                 {t("settings.sections.plugins.managedFileCommentNote")}
               </Label>
               <div className="flex items-center gap-1.5">
+                {markdown && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled || loading || saving}
+                    onClick={() => setBigEditorOpen(true)}
+                  >
+                    <Maximize2 className="mr-1 h-3 w-3" />
+                    {t("settings.sections.plugins.promptEditorOpen")}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -213,6 +229,22 @@ export function CommentedJsonFileEditor({
               </Button>
             </div>
           </div>
+        )}
+        {markdown && (
+          <PromptEditorDialog
+            open={bigEditorOpen}
+            onOpenChange={setBigEditorOpen}
+            title={title}
+            description={description}
+            value={text}
+            placeholders={false}
+            saveLabel={t("settings.sections.plugins.saveManagedFile")}
+            onSave={async (next) => {
+              const res = await saveFile(next)
+              setText(res.text)
+              onSaved?.()
+            }}
+          />
         )}
       </div>
     </TooltipProvider>
