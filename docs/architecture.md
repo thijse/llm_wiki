@@ -135,7 +135,8 @@ Important files in `.llm-wiki/`:
 | Plugin index entries and overviews | `index-entries.json`, `overviews.json` |
 | Project identity | `project.json` |
 | Watched folder and plugin imports | `file-snapshot.json`, `scheduled-import-db.json`, `staging/`, `importers/` |
-| Triage of incoming items | `triage-cache.json`, `triage-inbox.json`, `triage-digests/`, `exclude.txt` |
+| Triage of incoming items | `triage-cache.json`, `triage-inbox.json`, `triage-digests/`, `exclude.txt`, `triage-prompt-parts.json` |
+| Rules for attachments, and each connector's own rules | `attachment-rules.json`, `mail-rules.json` (and other `managedFiles` of plugins) |
 | Data policy for restricted sources | `data-policy.json` |
 
 Each internal file has exactly one owner that writes it. For example, when the worker runs, only the worker writes `review.json` and `runs.json`; the window sends it changes instead.
@@ -218,7 +219,8 @@ Plugins add importers (bring in sources), librarians (maintain the wiki) and too
 - **Any language.** Node is the default, because the app ships Node. There are SDKs for TypeScript, Python (run with `python` or `uv`) and C#. Shared test cases keep the SDKs in step.
 - **Services, not file access.** Plugins never write wiki files directly. Anything that touches shared state, needs a secret or must be checked is a service the host offers: `wiki.read`, `wiki.search`, `changes.submit`, `sources.submit`, `index.register`, `models.generate` and others. One way in means one place to enforce the rules. Each service needs the matching capability in the plugin's manifest.
 - **Safe imports.** An importer that lists all its items can let the host delete sources that disappeared, but only when it marks the listing as complete. A large deletion is held until the user confirms it.
-- **Shared import steps.** Connectors keep what they fetched in a staging cache (`staging.*`), so files can be rebuilt without fetching again. A shared triage step (`sources.triage`) hides secrets, drops bulk mail, asks the light and medium models, and holds unclear items for the Triage tab; low-value items become lines in a weekly digest. Attachments are turned into text by `attachments.process`, which uses the same document reader as ingest.
+- **Shared import steps.** Connectors keep what they fetched in a staging cache (`staging.*`), so files can be rebuilt without fetching again. Attachments are turned into text by `attachments.process`, which uses the same document reader as ingest; the question asked for each image and the names of decoration images are in `attachment-rules.json`.
+- **Triage in two parts.** A connector that imports many small items first applies its own rules, which cost nothing: a rules file the user can edit (`managedFiles`), cleaning, and a short `triageText` per item. Then the host's shared triage step (`sources.triage`) hides secrets, drops bulk mail, reuses earlier verdicts, and, when the user turned AI filtering on, asks a model with the connector's own prompt. Prompts share editable parts (owner, HR rule, notes, project names from `purpose.md`). Items the model is unsure about get a second look from a stronger model and then wait in the Triage tab; low-value items become lines in a weekly digest. A verdict stores a fingerprint of its prompt, so a changed prompt leads to a new judgement, while the user's own choices are never replaced. `examples/plugins/triage-template-node` shows the whole pattern, with an optional AI rewrite of kept items.
 - **Settings from a schema.** Settings forms are generated from a JSON schema in the plugin. Custom screens are optional and run in a sandbox.
 - **Trust.** Protection is against mistakes, not malice. Plugins run with the user's rights, so install only plugins you trust.
 - **Plain code first.** The built-in librarians are rule-based. On real data, plain code fixed more problems than AI linking, at no model cost.
@@ -258,6 +260,10 @@ The separate Lint screen was removed and its findings moved to the Review page; 
 ### Mail through a plugin
 
 A built-in `.eml` mail import was added and then removed (`cbd792e`). Mail now comes in through an Outlook connector written as a C# plugin, on top of the C# plugin SDK and a shared mail library.
+
+### Triage prompts belong to the connector
+
+At first one host prompt judged every kind of item, and the prompt a connector declared was never used. Mail, chat and AI conversations need different questions: an AI chat is judged by the questions asked, a chat week by who said what, and a mail thread by its senders and list headers. Each connector now brings its own editable prompt and its own short view of an item, and the host keeps what all of them share: secret hiding, the verdict cache, precedents, the inbox and the digest. Rules without a model run first, because they are free and the user can see why an item was left out.
 
 ### Choices that were reversed
 
