@@ -324,4 +324,35 @@ describe("raw staging cache, triage engine, exclusions, and alias catalog", () =
     // Neither failure was saved, so a later run with a working model judges the item.
     expect((await loadTriageCache(projectDir))["mail::m9"]).toBeUndefined()
   })
+
+  it("saves nothing in a dry run, ignores answers without a valid verdict, and keeps precedents per plugin", async () => {
+    const item = { id: "n1", title: "Plan", content: "The plan for next week." }
+    mockGenerateWithModelRole.mockResolvedValue({ text: '{"scope":"work","value":"high"}', role: "light", provider: "p", model: "m" })
+    const dry = await triageSourceCandidates(projectDir, "mail", [item], { useAi: true, persist: false })
+    expect(dry[0].action).toBe("high")
+    expect(await loadTriageCache(projectDir)).toEqual({})
+
+    // An answer with only a reason is not a verdict: both looks fail, so nothing is saved and the item is kept.
+    mockGenerateWithModelRole.mockReset()
+    mockGenerateWithModelRole.mockResolvedValue({ text: '{"reason":"hmm"}', role: "light", provider: "p", model: "m" })
+    const vague = await triageSourceCandidates(projectDir, "mail", [item], { useAi: true })
+    expect(vague[0].verdict.reason).toBe("The model gave no usable answer; kept")
+    expect(mockGenerateWithModelRole).toHaveBeenCalledTimes(2)
+    expect(await loadTriageCache(projectDir)).toEqual({})
+
+    const cache = {
+      "chats::a": { id: "a", pluginId: "chats", title: "Plan review", scope: "work", value: "high", messageCount: 1, attachmentCount: 0, by: "user", updatedAt: "2026-01-01" },
+      "mail::b": { id: "b", pluginId: "mail", title: "Plan review", scope: "work", value: "low", messageCount: 1, attachmentCount: 0, by: "user", updatedAt: "2026-01-01" },
+    } as const
+    const same = selectPrecedents(cache as never, { id: "x", title: "Plan review notes", pluginId: "mail" })
+    expect(same.map((p) => p.id)).toEqual(["b"])
+
+    // Editing the shared parts does not make items be judged again.
+    mockGenerateWithModelRole.mockReset()
+    mockGenerateWithModelRole.mockResolvedValue({ text: '{"scope":"work","value":"high"}', role: "light", provider: "p", model: "m" })
+    await triageSourceCandidates(projectDir, "mail", [item], { useAi: true })
+    await fs.writeFile(path.join(projectDir, ".llm-wiki", "triage-prompt-parts.json"), '{ "owner": "Someone Else" }')
+    await triageSourceCandidates(projectDir, "mail", [item], { useAi: true })
+    expect(mockGenerateWithModelRole).toHaveBeenCalledTimes(1)
+  })
 })

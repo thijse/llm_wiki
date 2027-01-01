@@ -357,8 +357,9 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
       visitedActivities: ["plugin:teams-people"],
     })
 
-    // Wait for teams-chats to run automatically via afterActivities!
-    const deadline = Date.now() + 8_000
+    // Wait for teams-chats to run automatically via afterActivities. The chained run starts a Node process,
+    // which can take several seconds when the whole test suite runs at once.
+    const deadline = Date.now() + 20_000
     let chatFiles: string[] = []
     while (Date.now() < deadline) {
       const monthDir = path.join(projectDir, "raw/sources/teams/2026-11")
@@ -384,7 +385,7 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
     expect(aiFiles.some((f) => f.includes("streaming-signal-generator"))).toBe(true)
 
     automation.engine.dispose()
-  }, 20_000)
+  }, 40_000)
 
   it("reports clean setup guidance instead of crashing when connectors run unconfigured, and syncs live via msteams-mcp stdio", async () => {
     const registry = new PluginRegistry(pluginRoot, EXAMPLES_DIR)
@@ -770,6 +771,12 @@ rl.on("line", (line) => {
     expect(saved).toContain("**Summary:** Release on Friday.")
     expect(saved).toContain("Ship on Friday.")
     expect(saved).not.toContain("Company footer")
+
+    // A second run reuses the saved verdicts and the saved rewrite: no model call at all.
+    const callsBefore = mockGenerate.mock.calls.length
+    const again = await runner.run({ pluginId: "triage-template", projectPath: projectDir, trigger: "manual" })
+    expect(again.state).toBe("done")
+    expect(mockGenerate.mock.calls.length).toBe(callsBefore)
   })
 
   it("runs azure-devops and documents-importer connectors with version-family grouping", async () => {

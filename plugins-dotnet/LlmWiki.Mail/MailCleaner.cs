@@ -58,9 +58,13 @@ public static partial class MailCleaner
     [GeneratedRegex(@"^\s*(?:\[external\]|(?:caution|external|warning)\b[^\n]{0,80}\b(?:originated|came|comes|is) from outside\b[^\n]{0,160})\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex ExternalBannerRegex();
 
-    // The start of a legal disclaimer; everything from here to the end of the message is dropped.
-    [GeneratedRegex(@"^\s*(?:this (?:e-?mail|message)(?: and any attachments)? (?:is|are|may be) (?:confidential|intended)|the information (?:contained )?in this (?:e-?mail|message)|disclaimer\s*:)", RegexOptions.IgnoreCase)]
+    // The start of a legal disclaimer: a line that speaks of the message with legal words such as confidential,
+    // privileged or "intended only for the recipient". It is cut only near the end of a message (see CleanBody).
+    [GeneratedRegex(@"^\s*(?:disclaimer\s*:|(?:this|the information (?:contained )?in this) (?:e-?mail|message|communication)\b[^\n]{0,120}\b(?:confidential|privileged|unauthori[sz]ed|intended (?:only|solely|exclusively) for (?:the )?(?:use of the )?(?:named )?(?:recipient|addressee|individual)))", RegexOptions.IgnoreCase)]
     private static partial Regex DisclaimerStartRegex();
+
+    /// <summary>A disclaimer is only cut when at most this many characters follow it, so real text is never lost.</summary>
+    private const int MaxDisclaimerChars = 1_500;
 
     [GeneratedRegex(@"^\s*(?:sent from my|get outlook for)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SentFromRegex();
@@ -96,38 +100,35 @@ public static partial class MailCleaner
         var keptLines = new List<string>();
         var rawLines = normalized.Split('\n');
         // A forward keeps the first forwarded message; a second quoted message after it still ends the text.
-        var forwardHeadersLeft = keepForwarded ? 1 : 0;
+        var forwardsLeft = keepForwarded ? 1 : 0;
 
         for (var i = 0; i < rawLines.Length; i++)
         {
             var line = rawLines[i].TrimEnd();
             var trimmed = line.Trim();
 
-            var quoteStart =
-                trimmed.StartsWith("-----Original Message-----", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("---------- Forwarded message", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("________________________________", StringComparison.Ordinal) ||
-                (trimmed.StartsWith("From:", StringComparison.OrdinalIgnoreCase) &&
-                 i + 1 < rawLines.Length &&
-                 (rawLines[i + 1].TrimStart().StartsWith("Sent:", StringComparison.OrdinalIgnoreCase) ||
-                  rawLines[i + 1].TrimStart().StartsWith("Date:", StringComparison.OrdinalIgnoreCase)));
             // Stop at a quoted earlier message so it is not repeated, unless it is the text being forwarded.
-            if (quoteStart)
+            if (IsQuoteStart(rawLines, i))
             {
-                if (forwardHeadersLeft-- > 0)
-                {
-                    keptLines.Add(line);
-                    continue;
-                }
-                break;
+                if (forwardsLeft-- <= 0) break;
+                // Keep the separator and its header block (From, Sent, To, Subject) up to the first blank line,
+                // so the header lines are not taken for a second quote.
+                var end = QuoteHeaderEnd(rawLines, i);
+                for (var j = i; j <= end; j++) keptLines.Add(rawLines[j].TrimEnd());
+                i = end;
+                continue;
             }
             if (trimmed.StartsWith("On ", StringComparison.Ordinal) &&
                 trimmed.EndsWith("wrote:", StringComparison.OrdinalIgnoreCase))
             {
                 break;
             }
-            // A disclaimer runs to the end of the message.
-            if (DisclaimerStartRegex().IsMatch(trimmed)) break;
+            // A disclaimer runs to the end of the message; it is cut only when little text follows it.
+            if (DisclaimerStartRegex().IsMatch(trimmed) &&
+                rawLines.Skip(i).Sum(l => l.Length + 1) <= MaxDisclaimerChars)
+            {
+                break;
+            }
             if (trimmed.StartsWith('>') || ExternalBannerRegex().IsMatch(trimmed) || SentFromRegex().IsMatch(trimmed))
             {
                 continue;
@@ -139,4 +140,40 @@ public static partial class MailCleaner
         var joined = BlankLinesRegex().Replace(string.Join('\n', keptLines).Trim(), "\n\n");
         return joined.Length <= maxChars ? joined : joined[..maxChars].TrimEnd() + "\n\n[Message shortened]";
     }
+
+    /// <summary>True when line <paramref name="i"/> starts a quoted earlier message: a separator line, or a header block.</summary>
+    private static bool IsQuoteStart(string[] lines, int i)
+    {
+        var trimmed = lines[i].Trim();
+        if (trimmed.StartsWith("-----Original Message-----", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("---------- Forwarded message", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("________________________________", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return trimmed.StartsWith("From:", StringComparison.OrdinalIgnoreCase) &&
+               i + 1 < lines.Length &&
+               (lines[i + 1].TrimStart().StartsWith("Sent:", StringComparison.OrdinalIgnoreCase) ||
+                lines[i + 1].TrimStart().StartsWith("Date:", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The last line of the quote header that starts at <paramref name="start"/>: the separator, then header lines
+    /// such as "From:" and "Sent:", up to the first blank line or line that is not a header.
+    /// </summary>
+    private static int QuoteHeaderEnd(string[] lines, int start)
+    {
+        var end = start;
+        for (var j = start + 1; j < lines.Length && j <= start + 8; j++)
+        {
+            var t = lines[j].Trim();
+            if (t.Length == 0) break;
+            if (!QuoteHeaderLineRegex().IsMatch(t)) break;
+            end = j;
+        }
+        return end;
+    }
+
+    [GeneratedRegex(@"^(?:from|sent|date|to|cc|subject|reply-to)\s*:", RegexOptions.IgnoreCase)]
+    private static partial Regex QuoteHeaderLineRegex();
 }

@@ -254,11 +254,17 @@ AssertTrue(MailRules.KeepNotes(new[] { ruleMsg with { Subject = "Budget 2027" } 
 var dirty = "[EXTERNAL]\nHi team,\u200B the plan is ready.\nSent from my phone\n\nThis email is confidential and intended only for the recipient.\nLegal text.";
 var cleanedBody = MailCleaner.CleanBody(dirty);
 AssertEqual(cleanedBody, "Hi team, the plan is ready.", "Banner, invisible characters, phone line and disclaimer removed");
-var forward = "FYI\n---------- Forwarded message ---------\nFrom: Kim Lee\nThe release moves to May.\n-----Original Message-----\nOlder text";
-var forwardClean = MailCleaner.CleanBody(forward, keepForwarded: true);
-AssertTrue(forwardClean.Contains("The release moves to May.", StringComparison.Ordinal), "Forwarded text kept");
-AssertTrue(!forwardClean.Contains("Older text", StringComparison.Ordinal), "Older quoted text still removed");
-AssertTrue(!MailCleaner.CleanBody(forward).Contains("release", StringComparison.Ordinal), "A reply drops the quoted text");
+foreach (var separator in new[] { "________________________________", "---------- Forwarded message ---------", "-----Original Message-----" })
+{
+    var forward = $"FYI\n{separator}\nFrom: Kim Lee <kim@example.org>\nSent: Monday, 3 November 2026 10:00\nTo: Sam Example\nSubject: Release\n\nThe release moves to May.\n\nFrom: Jan Jansen\nSent: Friday\nOlder text";
+    var forwardClean = MailCleaner.CleanBody(forward, keepForwarded: true);
+    AssertTrue(forwardClean.Contains("The release moves to May.", StringComparison.Ordinal), $"Forwarded text kept after {separator}");
+    AssertTrue(!forwardClean.Contains("Older text", StringComparison.Ordinal), $"Older quoted text removed after {separator}");
+    AssertTrue(!MailCleaner.CleanBody(forward).Contains("release", StringComparison.Ordinal), $"A reply drops the quoted text after {separator}");
+}
+AssertEqual(MailCleaner.CleanBody("This email is intended as a reminder of the plan.\nMore text."), "This email is intended as a reminder of the plan.\nMore text.", "Ordinary 'this email is intended' line kept");
+var longTail = "This message is confidential.\n" + new string('x', 2_000);
+AssertTrue(MailCleaner.CleanBody(longTail).Contains("confidential", StringComparison.Ordinal), "A long text after a disclaimer line is not cut");
 AssertTrue(MailCleaner.CleanBody(new string('a', 50), maxChars: 10).EndsWith("[Message shortened]", StringComparison.Ordinal), "Long body shortened");
 
 var triageText = MailGrouping.TriageText(attachMessages);
@@ -269,9 +275,10 @@ var bulkFacts = MailGrouping.TriageFacts(new[] { attachMessages[0] with { IsMine
 AssertEqual(bulkFacts.Signals!.Count, 1, "List-Id is a signal; Auto-Submitted: no is not");
 AssertEqual(bulkFacts.Group, "me@example.org", "Group is the first other sender");
 
-var withAttachments = "## 2026 - A\n\nText\n\n### Attachment: logo.png\n\nA logo\n\n### Attachment: plan.docx\n\nThe plan\n\n## 2026 - B\n\nMore";
-var trimmed = MailGrouping.RemoveAttachmentSections(withAttachments, new[] { "logo.png" });
-AssertTrue(!trimmed.Contains("A logo", StringComparison.Ordinal) && trimmed.Contains("The plan", StringComparison.Ordinal) && trimmed.Contains("More", StringComparison.Ordinal), "Only the dropped attachment removed");
+var withAttachments = "## 2026-11-03 10:00 UTC - A\n\nText\n\n### Attachment: notes.docx\n\nIntro\n\n## A heading inside the document\n\nSecret part\n\n### Attachment: plan.docx\n\nThe plan\n\n## 2026-11-04 10:00 UTC - B\n\nMore";
+var trimmed = MailGrouping.RemoveAttachmentSections(withAttachments, new[] { "notes.docx" });
+AssertTrue(!trimmed.Contains("Intro", StringComparison.Ordinal) && !trimmed.Contains("Secret part", StringComparison.Ordinal), "Dropped attachment removed, headings inside it too");
+AssertTrue(trimmed.Contains("The plan", StringComparison.Ordinal) && trimmed.Contains("More", StringComparison.Ordinal), "Other attachment and next message kept");
 Console.WriteLine("ok  Mail rules, body cleaning, triage text and attachment removal");
 
 // 5. Verify CalendarGrouping and OutlookMeetingsPlugin over the shared C# library.

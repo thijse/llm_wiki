@@ -24,7 +24,9 @@ export const DEFAULT_IMAGE_PROMPT =
 
 export const DEFAULT_ATTACHMENT_RULES: AttachmentRules = {
   imagePrompt: DEFAULT_IMAGE_PROMPT,
-  decorativeNamePatterns: ["^image\\d{3}\\.(png|jpe?g|gif)$", "logo", "banner", "signature", "^outlook-.*\\.png$"],
+  // Whole words only, so "signature-page-scan.png" is still described; "image001.png" is how mail clients name
+  // images in a signature.
+  decorativeNamePatterns: ["^image\\d{3}\\.(png|jpe?g|gif)$", "^(logo|banner|signature)(\\d+)?\\.(png|jpe?g|gif|svg)$", "^outlook-.*\\.png$"],
   blockedNamePatterns: [],
 }
 

@@ -139,6 +139,10 @@ export interface TriageRunOptions {
   role?: ModelRole
   /** `"keep"` (default) keeps items the model could not judge; `"leave-out"` skips them for this run. */
   onModelFailure?: TriageModelFailure
+  /** False for a dry run: decide as usual, but save nothing to the cache or the inbox. */
+  persist?: boolean
+  /** Stops model calls when the run is stopped. */
+  signal?: AbortSignal
 }
 
 export interface TriageCandidateDecision {
@@ -324,7 +328,7 @@ function cacheKey(pluginId: string, id: string): string {
  */
 export function selectPrecedents(
   cache: Readonly<Record<string, TriageVerdict>>,
-  item: { id: string; title: string; participants?: readonly string[]; group?: string },
+  item: { id: string; title: string; participants?: readonly string[]; group?: string; pluginId?: string },
   limit = 6,
 ): TriageVerdict[] {
   const group = item.group?.trim().toLowerCase()
@@ -339,6 +343,8 @@ export function selectPrecedents(
   const scored: Array<{ score: number; verdict: TriageVerdict }> = []
   for (const verdict of Object.values(cache)) {
     if (verdict.id === item.id) continue
+    // Another connector judges other kinds of items, often with other questions, so its verdicts are no example.
+    if (item.pluginId && verdict.pluginId && verdict.pluginId !== item.pluginId) continue
     let score = verdict.by === "user" ? 10 : 1
     const vTitleWords = verdict.title
       .toLowerCase()
@@ -447,13 +453,14 @@ export async function triageSourceCandidates(
     if (systemPrompt === null) {
       const base = await buildTriageSystemPrompt(projectPath, options.systemPrompt, mode)
       systemPrompt = options.instructions?.trim() ? `${base}\n\n${options.instructions.trim()}` : base
-      promptHash = textFingerprint(`${mode}\n${firstRole}\n${systemPrompt}`)
     }
     return systemPrompt
   }
-  // With AI on, a verdict from an older prompt is no longer trusted; without AI there is nothing to compare.
-  const anyAi = options.useAi === true || candidates.some((c) => c.useAi === true)
-  if (anyAi) await ensurePrompt()
+  // The fingerprint covers what the connector and the user chose for this connector: its prompt text, the
+  // extra instructions, the mode and the role. Edits to the shared parts or to purpose.md do not make every
+  // item be judged again.
+  promptHash = textFingerprint(`${mode}\n${firstRole}\n${options.systemPrompt ?? ""}\n${options.instructions ?? ""}`)
+  const persist = options.persist !== false
 
   for (const item of candidates) {
     const redactedContent = redactSensitiveText(item.content)
@@ -530,6 +537,7 @@ export async function triageSourceCandidates(
       title: item.title,
       participants: item.people,
       group: item.group,
+      pluginId,
     })
     const userPrompt = buildTriageUserPrompt(item, redactedContent, precedents, purposeText, mode)
     const system = await ensurePrompt()
@@ -558,9 +566,10 @@ export async function triageSourceCandidates(
         userPrompt,
         dataClass: item.dataClass ?? "internal",
         maxTokens: 500,
+        signal: options.signal,
       })
       const parsed1 = parseJsonObjectFromModel(stage1.text)
-      if (parsed1) {
+      if (parsed1 && hasUsableVerdict(parsed1, mode)) {
         verdict = mergeModelTriageResult(verdict, parsed1, "light", mode)
         answered = true
       }
@@ -574,9 +583,10 @@ export async function triageSourceCandidates(
           userPrompt: `${userPrompt}\n\nA first look was unsure (${verdict.reason ?? "no clear answer"}). Make a careful decision.`,
           dataClass: item.dataClass ?? "internal",
           maxTokens: 600,
+          signal: options.signal,
         })
         const parsed2 = parseJsonObjectFromModel(stage2.text)
-        if (parsed2) {
+        if (parsed2 && hasUsableVerdict(parsed2, mode)) {
           verdict = mergeModelTriageResult(verdict, parsed2, "medium", mode)
           answered = true
         }
@@ -641,9 +651,17 @@ export async function triageSourceCandidates(
     })
   }
 
-  if (cacheDirty) await saveTriageCache(projectPath, cache)
-  if (inboxDirty) await saveTriageInbox(projectPath, Array.from(inboxMap.values()))
+  if (persist && cacheDirty) await saveTriageCache(projectPath, cache)
+  if (persist && inboxDirty) await saveTriageInbox(projectPath, Array.from(inboxMap.values()))
   return decisions
+}
+
+/** True when the model's answer holds a valid scope, and in value mode also a valid value. */
+function hasUsableVerdict(parsed: Record<string, unknown>, mode: TriageMode): boolean {
+  const scopeOk = parsed.scope === "work" || parsed.scope === "personal" || parsed.scope === "unsure"
+  if (mode === "scope-only") return scopeOk
+  const valueOk = parsed.value === "high" || parsed.value === "low" || parsed.value === "none" || parsed.value === "unsure"
+  return scopeOk && valueOk
 }
 
 /**

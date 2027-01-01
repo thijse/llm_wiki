@@ -15,8 +15,11 @@ public sealed record MailTriageFacts(
     /// <summary>The sender of the first message not written by you, used to group related threads.</summary>
     string? Group = null);
 
-public static class MailGrouping
+public static partial class MailGrouping
 {
+    [System.Text.RegularExpressions.GeneratedRegex(@"^## \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")]
+    private static partial System.Text.RegularExpressions.Regex MessageHeaderRegex();
+
     /// <summary>The headers that show a message was sent to a list or by a machine.</summary>
     private static readonly string[] MassHeaders = { "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted" };
 
@@ -198,7 +201,7 @@ public static class MailGrouping
 
         foreach (var msg in ordered)
         {
-            var cleanedLen = MailCleaner.CleanBody(msg.BodyText).Length + 250;
+            var cleanedLen = MailCleaner.CleanBody(msg.BodyText, MailCleaner.IsForward(msg.Subject)).Length + 250;
             if (current.Count > 0 && currentLen + cleanedLen > maxChars)
             {
                 parts.Add(current);
@@ -376,11 +379,13 @@ public static class MailGrouping
         var dropping = false;
         foreach (var line in lines)
         {
+            // Document text can hold its own headings, so a dropped section ends only at the next attachment
+            // or the next message header ("## yyyy-MM-dd HH:mm UTC").
             if (line.StartsWith("### Attachment: ", StringComparison.Ordinal))
             {
                 dropping = names.Contains(line["### Attachment: ".Length..].Trim(), StringComparer.OrdinalIgnoreCase);
             }
-            else if (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("### ", StringComparison.Ordinal))
+            else if (MessageHeaderRegex().IsMatch(line))
             {
                 dropping = false;
             }

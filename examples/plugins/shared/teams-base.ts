@@ -719,10 +719,14 @@ export async function syncDirectoryProfilesToWiki(
 const SYSTEM_CHAT_RE = /^48:/
 // Call-log and meeting system lines that Teams adds as messages.
 const CALL_LOG_RE = /^(?:call started|call ended|started a call|missed call|meeting started|meeting ended|recording (?:started|stopped)|transcription (?:started|stopped))\b/i
-// A message that shares a password, code or key; it is removed before anything is stored or sent to a model.
-const CREDENTIAL_RE = /\b(?:password|passwd|pwd|passcode|pin|wachtwoord|otp|one[- ]time code|api[ _-]?key|secret|token)\b\s*(?:is|:|=)?\s*\S{4,}/i
-// Words that make a short message a greeting or thanks with no content.
-const SMALL_TALK_RE = /^(?:hi|hello|hey|morning|good (?:morning|afternoon|evening)|thanks|thank you|thx|ty|ok|okay|k|sure|yes|no|np|great|nice|cool|noted|perfect|bye|see you|cheers|lol|ha+|:\)|:-\)|\p{Extended_Pictographic})[\s!.,?]*/iu
+// A shared password, code or key: a keyword, then ":", "=" or "is", then a value that holds a digit or a symbol.
+// Only the value is masked, so "pin this message" or "the token budget" stay as they are.
+const CREDENTIAL_RE =
+  /\b(password|passwd|pwd|passcode|pin|otp|one[- ]time code|api[ _-]?key|secret|token)(\s*(?::|=|\bis\b)\s*["']?)(?=[^\s"']*[\d!@#$%^&*_+=~-])[^\s"']{4,}/gi
+// Words that make a short message a greeting or thanks with no content. Longer words come first, and a word
+// must end there, so "okay" is not read as "ok" plus "ay".
+const SMALL_TALK_RE =
+  /^(?:good (?:morning|afternoon|evening)|thank you|see you|thanks|hello|morning|okay|noted|perfect|cheers|great|sure|nice|cool|hey|thx|bye|lol|yes|hi|ty|ok|no|np|k|ha+)(?![\p{L}\p{N}])[\s!.,?]*|^(?::-?\)|(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)+)[\s!.,?]*/iu
 
 /** The rules-only part of Teams triage: what to leave out and what to clean before anything else. */
 export interface TeamsTriageRules {
@@ -730,8 +734,8 @@ export interface TeamsTriageRules {
   skipSystemChats: boolean
   /** Remove call-log lines ("Call started", "Recording stopped"). */
   dropCallLogs: boolean
-  /** Remove messages that share a password, code or key. */
-  dropCredentialMessages: boolean
+  /** Mask passwords, codes and keys shared in messages. */
+  maskCredentials: boolean
   /** A week in which every message is at most this many words of greeting or thanks, with no files, is left out. */
   trivialWordLimit: number
 }
@@ -739,7 +743,7 @@ export interface TeamsTriageRules {
 export const DEFAULT_TEAMS_TRIAGE_RULES: TeamsTriageRules = {
   skipSystemChats: true,
   dropCallLogs: true,
-  dropCredentialMessages: true,
+  maskCredentials: true,
   trivialWordLimit: 6,
 }
 
@@ -755,12 +759,18 @@ export function isSmallTalk(body: string, wordLimit: number): boolean {
     if (next === rest) break
     rest = next
   }
-  return rest === "" || /^[\s\p{P}\p{Emoji_Presentation}]*$/u.test(rest)
+  return rest === "" || /^[\s\p{P}\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]*$/u.test(rest)
+}
+
+/** Replaces the value of a shared password, code or key with a placeholder; the rest of the message stays. */
+export function maskCredentials(text: string): string {
+  return text.replace(CREDENTIAL_RE, (_m, word: string, sep: string) => `${word}${sep}[REDACTED_SECRET]`)
 }
 
 /**
- * Applies the Teams rules to conversations before they are grouped: leaves out system chats and removes
- * call-log and credential messages. Returns the cleaned conversations and how many messages were removed.
+ * Applies the Teams rules to conversations before they are grouped: leaves out system chats, removes call-log
+ * messages and masks shared passwords and codes. Returns the cleaned conversations and how many messages were
+ * removed.
  */
 export function applyTeamsRules(
   chats: readonly TeamsConversation[],
@@ -774,19 +784,16 @@ export function applyTeamsRules(
       skippedChats += 1
       continue
     }
-    const keep = (m: TeamsChatMessage): boolean => {
-      const text = m.body.trim()
-      if (rules.dropCallLogs && CALL_LOG_RE.test(text)) return false
-      if (rules.dropCredentialMessages && CREDENTIAL_RE.test(text)) return false
-      return true
-    }
+    const keep = (m: TeamsChatMessage): boolean => !(rules.dropCallLogs && CALL_LOG_RE.test(m.body.trim()))
+    const clean = (m: TeamsChatMessage): TeamsChatMessage =>
+      rules.maskCredentials ? { ...m, body: maskCredentials(m.body) } : m
     const messages = chat.messages
       .filter((m) => {
         const k = keep(m)
         if (!k) removedMessages += 1
         return k
       })
-      .map((m) => (m.replies ? { ...m, replies: m.replies.filter(keep) } : m))
+      .map((m) => clean(m.replies ? { ...m, replies: m.replies.filter(keep).map(clean) } : m))
     if (messages.length > 0) out.push({ ...chat, messages })
     else skippedChats += 1
   }
@@ -813,16 +820,17 @@ export function chatTriageText(
   people: readonly string[],
   roles: ReadonlyMap<string, string> = new Map(),
 ): string {
-  const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 3).trimEnd()}...`)
+  const cut = (s: string, n: number) =>
+    s.length <= n ? s : n <= 3 ? s.slice(0, Math.max(0, n)) : `${s.slice(0, n - 3).trimEnd()}...`
   const lines = [`Chat: ${label}`]
   lines.push(
     `People: ${people.map((p) => (roles.get(p.toLowerCase()) ? `${p} (${roles.get(p.toLowerCase())})` : p)).join(", ")}`,
     "",
   )
   let used = lines.join("\n").length
-  const files = new Set<string>()
+  // File names are collected first, so files shared after the cap are still listed.
+  const files = new Set(messages.flatMap((m) => (m.attachments ?? []).map((a) => a.name)))
   for (const m of messages) {
-    for (const a of m.attachments ?? []) files.add(a.name)
     const parts = [m, ...(m.replies ?? [])]
     for (const p of parts) {
       const line = `${p.senderName}: ${cut(p.body.replace(/\s+/g, " ").trim(), 2_000)}`
@@ -850,6 +858,10 @@ export interface ChatTriageInfo {
   trivial: boolean
   /** The line for the weekly digest if triage rates the week low: how many messages and the last one. */
   digestLine: string
+  /** Messages and replies in the week; triage judges the week again when it grows. */
+  messageCount: number
+  /** Files shared in the week. */
+  attachmentCount: number
 }
 
 export async function buildChatSourceRecords(
@@ -970,6 +982,8 @@ export async function buildChatSourceRecords(
       group: bucket.chat.id,
       trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit),
       digestLine: `${ordered.length} messages, last from ${ordered[ordered.length - 1].senderName}: ${ordered[ordered.length - 1].body.replace(/\s+/g, " ").trim().slice(0, 160)}`,
+      messageCount: ordered.reduce((n, m) => n + 1 + (m.replies?.length ?? 0), 0),
+      attachmentCount: ordered.reduce((n, m) => n + (m.attachments?.length ?? 0), 0),
     })
     records.push({
       id: `teams:${bucket.weekKey}:${hash}`,

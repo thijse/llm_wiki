@@ -7,6 +7,7 @@ import {
   buildChatSourceRecords,
   chatTriageText,
   isSmallTalk,
+  maskCredentials,
   type ChatTriageInfo,
   mergeConversation,
   parseTeamsChatsArray,
@@ -114,7 +115,7 @@ describe("teams-base cache merge", () => {
 })
 
 describe("teams-base triage rules", () => {
-  it("leaves out system chats, call logs and credential messages", () => {
+  it("leaves out system chats and call logs, and masks shared passwords", () => {
     const chats: TeamsConversation[] = [
       { id: "48:notes", chatType: "oneOnOne", participants: [], messages: [msg("s1", "2026-11-02T09:00:00Z", "Note to self")] },
       {
@@ -130,14 +131,25 @@ describe("teams-base triage rules", () => {
     ]
     const out = applyTeamsRules(chats)
     expect(out.skippedChats).toBe(1)
-    expect(out.removedMessages).toBe(2)
+    expect(out.removedMessages).toBe(1)
     expect(out.chats).toHaveLength(1)
-    expect(out.chats[0].messages.map((m) => m.id)).toEqual(["c"])
+    expect(out.chats[0].messages.map((m) => m.id)).toEqual(["b", "c"])
+    expect(out.chats[0].messages[0].body).toBe("The password is [REDACTED_SECRET]")
+
+    // Ordinary sentences with these words are not touched.
+    for (const text of ["pin this message", "secret santa on Friday", "the token ring", "I forgot my password again", "token budget is high"]) {
+      expect(maskCredentials(text)).toBe(text)
+    }
+    expect(maskCredentials("api key: abc123XYZ")).toBe("api key: [REDACTED_SECRET]")
   })
 
   it("marks a week of only greetings as trivial and builds a short triage text", async () => {
     expect(isSmallTalk("Thanks! 👍", 6)).toBe(true)
     expect(isSmallTalk("ok", 6)).toBe(true)
+    expect(isSmallTalk("okay", 6)).toBe(true)
+    expect(isSmallTalk("noted, thanks", 6)).toBe(true)
+    expect(isSmallTalk("❤️", 6)).toBe(true)
+    expect(isSmallTalk("hire him", 6)).toBe(false)
     expect(isSmallTalk("Can you review the plan today?", 6)).toBe(false)
 
     const chat: TeamsConversation = {
@@ -157,7 +169,11 @@ describe("teams-base triage rules", () => {
 
     const text = chatTriageText("Planning", [msg("x", "2026-11-03T10:00:00Z", "Ship it Friday")], ["Sara Lind"], new Map([["sara lind", "Product owner"]]))
     expect(text).toBe("Chat: Planning\nPeople: Sara Lind (Product owner)\n\nSara Lind: Ship it Friday")
-    const long = chatTriageText("Long", [msg("y", "2026-11-03T10:00:00Z", "word ".repeat(2_000))], [])
+    const many = Array.from({ length: 40 }, (_, i) => msg(`m${i}`, "2026-11-03T10:00:00Z", "word ".repeat(30)))
+    const withFile = [...many, { ...msg("f", "2026-11-03T11:00:00Z", "see file"), attachments: [{ name: "plan.docx" }] }]
+    const long = chatTriageText("Long", withFile, [])
     expect(long.length).toBeLessThanOrEqual(3_100)
+    expect(long.endsWith("Shared files: plan.docx")).toBe(true)
+    expect(info.get(record.id)?.messageCount).toBe(3)
   })
 })

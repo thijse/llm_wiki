@@ -2257,6 +2257,15 @@ function isRecord(value) {
 }
 //#endregion
 //#region src/plugin-sdk/index.ts
+/** Returns the first 16 bytes of the SHA-256 hash of the text as hex, used as the page version for wiki writes. */
+async function contentVersionHex(content) {
+	const bytes = new TextEncoder().encode(content);
+	const digest = await crypto.subtle.digest("SHA-256", bytes);
+	const view = new Uint8Array(digest, 0, 16);
+	let hex = "";
+	for (let i = 0; i < view.length; i += 1) hex += view[i].toString(16).padStart(2, "0");
+	return hex;
+}
 /**
 * Thrown when a connector or plugin needs user setup (for example choosing a folder or signing in)
 * before it can run. Reported cleanly as `needsAttention` rather than a process crash.
@@ -2737,7 +2746,7 @@ async function fetchNotes(ctx, folder, dataClass) {
 	for (const entry of entries) {
 		if (ctx.signal.aborted) break;
 		if (!entry.isFile() || !/\.(md|txt)$/i.test(entry.name)) continue;
-		const content = await fs.readFile(path.join(folder, entry.name), "utf8");
+		const content = (await fs.readFile(path.join(folder, entry.name), "utf8")).replace(/\r\n?/g, "\n");
 		const stem = entry.name.replace(/\.[^.]+$/, "");
 		records.push({
 			id: `note:${entry.name.toLowerCase()}`,
@@ -2792,6 +2801,8 @@ async function importNotes(ctx) {
 			content: d?.inShortBlock ? `${d.inShortBlock}\n\n${body}` : body
 		});
 	}
+	const state = await ctx.state.read();
+	const rewrites = typeof state.rewrites === "object" && state.rewrites !== null ? state.rewrites : {};
 	if (ctx.config.rewriteWithAi === true && ctx.prompts.rewrite) for (let i = 0; i < kept.length; i += 1) {
 		if (ctx.signal.aborted) break;
 		ctx.progress({
@@ -2799,20 +2810,26 @@ async function importNotes(ctx) {
 			completed: i + 1,
 			total: kept.length
 		});
-		try {
-			const res = await ctx.models.generate({
+		const version = await contentVersionHex(`${ctx.prompts.rewrite}\n${kept[i].content}`);
+		let text = rewrites[kept[i].id]?.version === version ? rewrites[kept[i].id].text : "";
+		if (!text) try {
+			text = (await ctx.models.generate({
 				role: "medium",
 				systemPrompt: ctx.prompts.rewrite,
 				userPrompt: kept[i].content.slice(0, 12e3),
 				dataClass: kept[i].dataClass
-			});
-			if (res.text.trim()) kept[i] = {
-				...kept[i],
-				content: `${res.text.trim()}\n\n---\n\n${kept[i].content}`
+			})).text.trim();
+			if (text) rewrites[kept[i].id] = {
+				version,
+				text
 			};
 		} catch (err) {
 			ctx.log(`Rewrite of "${kept[i].title}" failed; kept as it is: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" });
 		}
+		if (text) kept[i] = {
+			...kept[i],
+			content: `${text}\n\n---\n\n${kept[i].content}`
+		};
 	}
 	return submitConnectorBatch(ctx, {
 		records: kept,
@@ -2823,6 +2840,10 @@ async function importNotes(ctx) {
 		extraStats: {
 			found: fetched.length,
 			afterRules: ruled.length
+		},
+		nextState: {
+			...state,
+			rewrites
 		}
 	});
 }

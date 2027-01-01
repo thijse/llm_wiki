@@ -102,11 +102,11 @@ async function syncTeamsChats(ctx: PluginRunContext) {
     }
   }
 
-  // Triage, step 1: rules without a model. System chats, call logs and messages sharing a password or code
-  // are removed; weeks of only small talk are left out below.
+  // Triage, step 1: rules without a model. System chats and call logs are removed, shared passwords and codes
+  // are masked, and weeks of only small talk are left out below.
   const ruled = applyTeamsRules(renderChats)
   if (ruled.removedMessages > 0 || ruled.skippedChats > 0) {
-    ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log or credential message(s)`)
+    ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log message(s)`)
   }
   // Job titles from the export folder's people file, when there is one, help the model judge who said what.
   const roles = new Map<string, string>()
@@ -144,6 +144,8 @@ async function syncTeamsChats(ctx: PluginRunContext) {
           triageText: triageInfo.get(r.id)?.triageText,
           group: triageInfo.get(r.id)?.group,
           digestLine: triageInfo.get(r.id)?.digestLine,
+          messageCount: triageInfo.get(r.id)?.messageCount,
+          attachmentCount: triageInfo.get(r.id)?.attachmentCount,
           date: r.date,
           relativePath: r.relativePath,
           dataClass: r.dataClass,

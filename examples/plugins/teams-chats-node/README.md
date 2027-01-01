@@ -6,7 +6,7 @@ Conversations are kept in the plugin's staging cache, and a week file is rebuilt
 
 ## Filtering chats
 
-1. **Rules (no AI).** Teams system chats (ids starting `48:`), call-log lines and messages that share a password or code are always left out. With **Leave out small-talk weeks** on (the default), a chat week in which every message is six words or fewer of greetings, thanks or OK, with no shared files, is left out too.
+1. **Rules (no AI).** Teams system chats (ids starting `48:`) and call-log lines are always left out, and passwords, codes and keys shared in a message are replaced by `[REDACTED_SECRET]`. With **Leave out small-talk weeks** on (the default), a chat week in which every message is six words or fewer of greetings, thanks or OK, with no shared files, is left out too.
 2. **Triage.** Each remaining chat week goes to the host's triage step with a short view (`Sender: text` lines, capped at 3,000 characters, with people's job titles when the export folder has a people file) and the chat id as a group key, so your earlier decisions on that chat guide the model. With **Filter items with AI** on, the model uses this plugin's triage prompt (editable under Settings). The plugin's own weekly digests skip triage.
 
 Shares `examples/plugins/shared/teams-base.ts` with `teams-people-node`, and chains automatically after `Teams People Directory` finishes via `afterActivities: ["plugin:teams-people"]`.

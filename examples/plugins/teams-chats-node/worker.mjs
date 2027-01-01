@@ -3019,12 +3019,12 @@ function selectTouchedWeeks(merged, fresh) {
 }
 var SYSTEM_CHAT_RE = /^48:/;
 var CALL_LOG_RE = /^(?:call started|call ended|started a call|missed call|meeting started|meeting ended|recording (?:started|stopped)|transcription (?:started|stopped))\b/i;
-var CREDENTIAL_RE = /\b(?:password|passwd|pwd|passcode|pin|wachtwoord|otp|one[- ]time code|api[ _-]?key|secret|token)\b\s*(?:is|:|=)?\s*\S{4,}/i;
-var SMALL_TALK_RE = /^(?:hi|hello|hey|morning|good (?:morning|afternoon|evening)|thanks|thank you|thx|ty|ok|okay|k|sure|yes|no|np|great|nice|cool|noted|perfect|bye|see you|cheers|lol|ha+|:\)|:-\)|\p{Extended_Pictographic})[\s!.,?]*/iu;
+var CREDENTIAL_RE = /\b(password|passwd|pwd|passcode|pin|otp|one[- ]time code|api[ _-]?key|secret|token)(\s*(?::|=|\bis\b)\s*["']?)(?=[^\s"']*[\d!@#$%^&*_+=~-])[^\s"']{4,}/gi;
+var SMALL_TALK_RE = /^(?:good (?:morning|afternoon|evening)|thank you|see you|thanks|hello|morning|okay|noted|perfect|cheers|great|sure|nice|cool|hey|thx|bye|lol|yes|hi|ty|ok|no|np|k|ha+)(?![\p{L}\p{N}])[\s!.,?]*|^(?::-?\)|(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)+)[\s!.,?]*/iu;
 var DEFAULT_TEAMS_TRIAGE_RULES = {
 	skipSystemChats: true,
 	dropCallLogs: true,
-	dropCredentialMessages: true,
+	maskCredentials: true,
 	trivialWordLimit: 6
 };
 /** True when the message is only a greeting, thanks or short acknowledgement within the word limit. */
@@ -3038,11 +3038,16 @@ function isSmallTalk(body, wordLimit) {
 		if (next === rest) break;
 		rest = next;
 	}
-	return rest === "" || /^[\s\p{P}\p{Emoji_Presentation}]*$/u.test(rest);
+	return rest === "" || /^[\s\p{P}\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]*$/u.test(rest);
+}
+/** Replaces the value of a shared password, code or key with a placeholder; the rest of the message stays. */
+function maskCredentials(text) {
+	return text.replace(CREDENTIAL_RE, (_m, word, sep) => `${word}${sep}[REDACTED_SECRET]`);
 }
 /**
-* Applies the Teams rules to conversations before they are grouped: leaves out system chats and removes
-* call-log and credential messages. Returns the cleaned conversations and how many messages were removed.
+* Applies the Teams rules to conversations before they are grouped: leaves out system chats, removes call-log
+* messages and masks shared passwords and codes. Returns the cleaned conversations and how many messages were
+* removed.
 */
 function applyTeamsRules(chats, rules = DEFAULT_TEAMS_TRIAGE_RULES) {
 	let removedMessages = 0;
@@ -3053,20 +3058,19 @@ function applyTeamsRules(chats, rules = DEFAULT_TEAMS_TRIAGE_RULES) {
 			skippedChats += 1;
 			continue;
 		}
-		const keep = (m) => {
-			const text = m.body.trim();
-			if (rules.dropCallLogs && CALL_LOG_RE.test(text)) return false;
-			if (rules.dropCredentialMessages && CREDENTIAL_RE.test(text)) return false;
-			return true;
-		};
+		const keep = (m) => !(rules.dropCallLogs && CALL_LOG_RE.test(m.body.trim()));
+		const clean = (m) => rules.maskCredentials ? {
+			...m,
+			body: maskCredentials(m.body)
+		} : m;
 		const messages = chat.messages.filter((m) => {
 			const k = keep(m);
 			if (!k) removedMessages += 1;
 			return k;
-		}).map((m) => m.replies ? {
+		}).map((m) => clean(m.replies ? {
 			...m,
-			replies: m.replies.filter(keep)
-		} : m);
+			replies: m.replies.filter(keep).map(clean)
+		} : m));
 		if (messages.length > 0) out.push({
 			...chat,
 			messages
@@ -3088,13 +3092,12 @@ function isTrivialWeek(messages, wordLimit) {
 * "Sender: text" line per message (each cut to 2,000 characters, all to 3,000) and the names of shared files.
 */
 function chatTriageText(label, messages, people, roles = /* @__PURE__ */ new Map()) {
-	const cut = (s, n) => s.length <= n ? s : `${s.slice(0, n - 3).trimEnd()}...`;
+	const cut = (s, n) => s.length <= n ? s : n <= 3 ? s.slice(0, Math.max(0, n)) : `${s.slice(0, n - 3).trimEnd()}...`;
 	const lines = [`Chat: ${label}`];
 	lines.push(`People: ${people.map((p) => roles.get(p.toLowerCase()) ? `${p} (${roles.get(p.toLowerCase())})` : p).join(", ")}`, "");
 	let used = lines.join("\n").length;
-	const files = /* @__PURE__ */ new Set();
+	const files = new Set(messages.flatMap((m) => (m.attachments ?? []).map((a) => a.name)));
 	for (const m of messages) {
-		for (const a of m.attachments ?? []) files.add(a.name);
 		const parts = [m, ...m.replies ?? []];
 		for (const p of parts) {
 			const line = `${p.senderName}: ${cut(p.body.replace(/\s+/g, " ").trim(), 2e3)}`;
@@ -3193,7 +3196,9 @@ async function buildChatSourceRecords(chats, options) {
 			triageText: chatTriageText(label, ordered, people, options.roles),
 			group: bucket.chat.id,
 			trivial: isTrivialWeek(ordered, options.trivialWordLimit ?? DEFAULT_TEAMS_TRIAGE_RULES.trivialWordLimit),
-			digestLine: `${ordered.length} messages, last from ${ordered[ordered.length - 1].senderName}: ${ordered[ordered.length - 1].body.replace(/\s+/g, " ").trim().slice(0, 160)}`
+			digestLine: `${ordered.length} messages, last from ${ordered[ordered.length - 1].senderName}: ${ordered[ordered.length - 1].body.replace(/\s+/g, " ").trim().slice(0, 160)}`,
+			messageCount: ordered.reduce((n, m) => n + 1 + (m.replies?.length ?? 0), 0),
+			attachmentCount: ordered.reduce((n, m) => n + (m.attachments?.length ?? 0), 0)
 		});
 		records.push({
 			id: `teams:${bucket.weekKey}:${hash}`,
@@ -3641,7 +3646,7 @@ async function syncTeamsChats(ctx) {
 		});
 	}
 	const ruled = applyTeamsRules(renderChats);
-	if (ruled.removedMessages > 0 || ruled.skippedChats > 0) ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log or credential message(s)`);
+	if (ruled.removedMessages > 0 || ruled.skippedChats > 0) ctx.log(`Rules left out ${ruled.skippedChats} system or empty chat(s) and ${ruled.removedMessages} call-log message(s)`);
 	const roles = /* @__PURE__ */ new Map();
 	if (exportFolder && common.useAiTriage) {
 		for (const p of await readTeamsPeopleFromFolder(exportFolder).catch(() => {
@@ -3668,6 +3673,8 @@ async function syncTeamsChats(ctx) {
 			triageText: triageInfo.get(r.id)?.triageText,
 			group: triageInfo.get(r.id)?.group,
 			digestLine: triageInfo.get(r.id)?.digestLine,
+			messageCount: triageInfo.get(r.id)?.messageCount,
+			attachmentCount: triageInfo.get(r.id)?.attachmentCount,
 			date: r.date,
 			relativePath: r.relativePath,
 			dataClass: r.dataClass,

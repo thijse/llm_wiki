@@ -11,24 +11,20 @@ namespace LlmWiki.Mail;
 /// </summary>
 public sealed record MailRule(string Field, string Pattern, string Action, string? Note = null)
 {
-    private Regex? _regex;
+    /// <summary>The compiled pattern, or null when it is not a valid regular expression (it then never matches).</summary>
+    private Regex? Regex { get; } = Compile(Pattern);
 
-    /// <summary>The compiled pattern; an invalid pattern never matches.</summary>
-    private Regex? Regex
+    /// <summary>Compiles a pattern once; a pattern the user typed wrongly gives null instead of stopping the sync.</summary>
+    private static Regex? Compile(string pattern)
     {
-        get
+        try
         {
-            if (_regex is not null) return _regex;
-            try
-            {
-                _regex = new Regex(Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
-            }
-            catch (ArgumentException)
-            {
-                // A pattern the user typed wrongly is ignored instead of stopping the whole sync.
-                return null;
-            }
-            return _regex;
+            return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        }
+        catch (ArgumentException)
+        {
+            // Ignored on purpose: the rule is skipped.
+            return null;
         }
     }
 

@@ -71,6 +71,9 @@ export async function resolveTriageInboxItem(
     asks: prev?.asks,
     peopleRoles: prev?.peopleRoles,
     participants: target?.people ?? prev?.participants,
+    // The group and category let this choice guide the model on similar items later.
+    group: prev?.group,
+    category: target?.category ?? prev?.category,
     by: "user",
     reason: `Resolved by user as ${action}`,
     updatedAt: new Date().toISOString(),

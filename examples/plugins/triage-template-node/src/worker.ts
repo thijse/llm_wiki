@@ -14,6 +14,7 @@ import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import {
   PluginConfigurationError,
+  contentVersionHex,
   definePlugin,
   readCommonConnectorConfig,
   requireConfiguredFolder,
@@ -92,7 +93,8 @@ async function fetchNotes(ctx: PluginRunContext, folder: string, dataClass: Plug
   for (const entry of entries) {
     if (ctx.signal.aborted) break
     if (!entry.isFile() || !/\.(md|txt)$/i.test(entry.name)) continue
-    const content = await fs.readFile(path.join(folder, entry.name), "utf8")
+    // One kind of line ending, so the rules' patterns work the same on every system.
+    const content = (await fs.readFile(path.join(folder, entry.name), "utf8")).replace(/\r\n?/g, "\n")
     const stem = entry.name.replace(/\.[^.]+$/, "")
     records.push({
       id: `note:${entry.name.toLowerCase()}`,
@@ -149,22 +151,33 @@ async function importNotes(ctx: PluginRunContext) {
     kept.push({ ...record, content: d?.inShortBlock ? `${d.inShortBlock}\n\n${body}` : body })
   }
 
-  // 4. AI rewrite: one call per kept item. A failed call keeps the item as it is.
+  // 4. AI rewrite: one call per kept item that changed. The answer is saved in the plugin state with a
+  // fingerprint of the note and the prompt, so an unchanged note is not rewritten (and not ingested again)
+  // on every run. A failed call keeps the item as it is.
+  const state = await ctx.state.read()
+  const rewrites: Record<string, { version: string; text: string }> =
+    typeof state.rewrites === "object" && state.rewrites !== null ? (state.rewrites as Record<string, { version: string; text: string }>) : {}
   if (ctx.config.rewriteWithAi === true && ctx.prompts.rewrite) {
     for (let i = 0; i < kept.length; i += 1) {
       if (ctx.signal.aborted) break
       ctx.progress({ message: `Rewriting ${i + 1} of ${kept.length}`, completed: i + 1, total: kept.length })
-      try {
-        const res = await ctx.models.generate({
-          role: "medium",
-          systemPrompt: ctx.prompts.rewrite,
-          userPrompt: kept[i].content.slice(0, 12_000),
-          dataClass: kept[i].dataClass,
-        })
-        if (res.text.trim()) kept[i] = { ...kept[i], content: `${res.text.trim()}\n\n---\n\n${kept[i].content}` }
-      } catch (err) {
-        ctx.log(`Rewrite of "${kept[i].title}" failed; kept as it is: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" })
+      const version = await contentVersionHex(`${ctx.prompts.rewrite}\n${kept[i].content}`)
+      let text = rewrites[kept[i].id]?.version === version ? rewrites[kept[i].id].text : ""
+      if (!text) {
+        try {
+          const res = await ctx.models.generate({
+            role: "medium",
+            systemPrompt: ctx.prompts.rewrite,
+            userPrompt: kept[i].content.slice(0, 12_000),
+            dataClass: kept[i].dataClass,
+          })
+          text = res.text.trim()
+          if (text) rewrites[kept[i].id] = { version, text }
+        } catch (err) {
+          ctx.log(`Rewrite of "${kept[i].title}" failed; kept as it is: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" })
+        }
       }
+      if (text) kept[i] = { ...kept[i], content: `${text}\n\n---\n\n${kept[i].content}` }
     }
   }
 
@@ -175,6 +188,7 @@ async function importNotes(ctx: PluginRunContext) {
     itemLabel: "note",
     totalSourceItems: fetched.length,
     extraStats: { found: fetched.length, afterRules: ruled.length },
+    nextState: { ...state, rewrites },
   })
 }
 

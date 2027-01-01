@@ -842,6 +842,9 @@ export class PluginRunner {
             mode: p.mode === "scope-only" ? "scope-only" : "value",
             role: roleRaw === "medium" || roleRaw === "heavy" ? roleRaw : "light",
             onModelFailure: p.onModelFailure === "leave-out" ? "leave-out" : "keep",
+            // A preview decides as usual but saves nothing, and Stop ends the model calls.
+            persist: !dryRun,
+            signal: abortController.signal,
           })
           if (!dryRun) {
             const byId = new Map(candidates.map((c) => [c.id, c]))
