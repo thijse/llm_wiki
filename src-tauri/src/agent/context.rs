@@ -26,11 +26,31 @@ const MAX_EXPLICIT_CONTEXT_FILES: usize = 8;
 const MAX_EXPLICIT_CONTEXT_CHARS: usize = 24_000;
 const MAX_EXPLICIT_FILE_CHARS: usize = 8_000;
 
+/// The agent's built-in opening instructions. The window's prompt editor has the same text
+/// (`chat-agent` in src/lib/builtin-prompts.ts); a test there keeps the two equal.
+pub const DEFAULT_AGENT_INSTRUCTIONS: &str = "You are the LLM Wiki backend Agent.\nAnswer using the current project context, available tools, and cited references.\nIf evidence is insufficient, say what is missing instead of inventing facts.\nWhen using references, mention the relevant page paths naturally.\nDo not claim that internet or local-source search is unavailable when those tools are enabled; use the provided tool context and tool hints.";
+
+const MAX_INSTRUCTIONS_CHARS: usize = 8_000;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectContext {
     pub overview: Option<String>,
     pub schema: Option<String>,
     pub agent_workspace: String,
+    /// The project's own opening instructions for the agent, from `.llm-wiki/prompts.json`.
+    pub instructions: Option<String>,
+}
+
+/// Reads the `chat-agent` text from the project's `.llm-wiki/prompts.json`; None when it is missing or empty.
+fn read_agent_instructions(root: &Path) -> Option<String> {
+    let raw = fs::read_to_string(root.join(".llm-wiki").join("prompts.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let text = value.get("chat-agent")?.as_str()?.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(trim_chars(text, MAX_INSTRUCTIONS_CHARS))
+    }
 }
 
 /// Reads overview.md and schema.md from the project root, or from its wiki
@@ -43,6 +63,7 @@ pub fn load_project_context(project_path: &str) -> ProjectContext {
         schema: read_trimmed(root.join("schema.md"), MAX_SCHEMA_CHARS)
             .or_else(|| read_trimmed(root.join("wiki").join("schema.md"), MAX_SCHEMA_CHARS)),
         agent_workspace: agent_workspace_display(root),
+        instructions: read_agent_instructions(root),
     }
 }
 
@@ -79,14 +100,10 @@ fn build_system_context(
     skills: &[AgentSkill],
     skill_mode: AgentSkillMode,
 ) -> String {
-    let mut out = [
-        "You are the LLM Wiki backend Agent.",
-        "Answer using the current project context, available tools, and cited references.",
-        "If evidence is insufficient, say what is missing instead of inventing facts.",
-        "When using references, mention the relevant page paths naturally.",
-        "Do not claim that internet or local-source search is unavailable when those tools are enabled; use the provided tool context and tool hints.",
-    ]
-    .join("\n");
+    let mut out = project
+        .instructions
+        .clone()
+        .unwrap_or_else(|| DEFAULT_AGENT_INSTRUCTIONS.to_string());
 
     out.push_str("\n\nTool policy:\n");
     out.push_str("- wiki.search retrieves pages for factual or topical questions.\n");
@@ -408,6 +425,7 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+            instructions: None,
         };
         let router = route_query("alpha", AgentMode::Standard, &AgentToolOptions::default());
         let references = vec![AgentReference {
@@ -487,6 +505,7 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+            instructions: None,
         };
         let router = route_query(
             "real request",
@@ -519,6 +538,7 @@ mod tests {
             overview: Some("Project overview text".to_string()),
             schema: Some("Schema text".to_string()),
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+            instructions: None,
         };
         let router = route_query(
             "latest policy",
@@ -550,6 +570,7 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+            instructions: None,
         };
         let router = route_query(
             "draw an article image",
@@ -629,6 +650,7 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+            instructions: None,
         };
         let router = route_query(
             "使用这些技能",
@@ -666,5 +688,34 @@ mod tests {
     #[test]
     fn trim_chars_is_utf8_safe() {
         assert_eq!(trim_chars("煤矿安全治理", 5), "煤矿...");
+    }
+
+    #[test]
+    fn project_instructions_replace_the_built_in_opening() {
+        let root =
+            std::env::temp_dir().join(format!("llm-wiki-agent-prompt-{}", std::process::id()));
+        fs::remove_dir_all(&root).ok();
+        fs::create_dir_all(root.join(".llm-wiki")).unwrap();
+        let project = load_project_context(root.to_str().unwrap());
+        assert_eq!(project.instructions, None);
+
+        fs::write(
+            root.join(".llm-wiki").join("prompts.json"),
+            r#"{ "chat-agent": "You are a careful assistant for a demo wiki." }"#,
+        )
+        .unwrap();
+        let project = load_project_context(root.to_str().unwrap());
+        let router = route_query("hello", AgentMode::Standard, &AgentToolOptions::default());
+        let system = build_system_context(&project, &router, &[], AgentSkillMode::Auto);
+        assert!(system.starts_with("You are a careful assistant for a demo wiki."));
+        assert!(!system.contains("You are the LLM Wiki backend Agent."));
+        assert!(system.contains("Tool policy:"));
+
+        fs::write(root.join(".llm-wiki").join("prompts.json"), "not json").unwrap();
+        assert_eq!(
+            load_project_context(root.to_str().unwrap()).instructions,
+            None
+        );
+        fs::remove_dir_all(root).ok();
     }
 }

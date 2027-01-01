@@ -4825,6 +4825,7 @@ mod tests {
             overview: Some("generated overview evidence".to_string()),
             schema: Some("domain schema evidence".to_string()),
             agent_workspace: "/project/agent-workspace".to_string(),
+            instructions: None,
         };
 
         let faithful =

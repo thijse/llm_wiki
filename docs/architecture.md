@@ -138,6 +138,7 @@ Important files in `.llm-wiki/`:
 | Triage of incoming items | `triage-cache.json`, `triage-inbox.json`, `triage-digests/`, `exclude.txt`, `triage-prompt-parts.json` |
 | Rules for attachments, and each connector's own rules | `attachment-rules.json`, `mail-rules.json` (and other `managedFiles` of plugins) |
 | Data policy for restricted sources | `data-policy.json` |
+| The project's own versions of the app's prompts | `prompts.json` |
 
 Each internal file has exactly one owner that writes it. For example, when the worker runs, only the worker writes `review.json` and `runs.json`; the window sends it changes instead.
 
@@ -264,6 +265,10 @@ A built-in `.eml` mail import was added and then removed (`cbd792e`). Mail now c
 ### Triage prompts belong to the connector
 
 At first one host prompt judged every kind of item, and the prompt a connector declared was never used. Mail, chat and AI conversations need different questions: an AI chat is judged by the questions asked, a chat week by who said what, and a mail thread by its senders and list headers. Each connector now brings its own editable prompt and its own short view of an item, and the host keeps what all of them share: secret hiding, the verdict cache, precedents, the inbox and the digest. Rules without a model run first, because they are free and the user can see why an item was left out.
+
+### Prompts the user can change
+
+Every prompt opens in the same editor in Settings (Activity, All prompts): a Markdown toolbar, a preview with the `{{placeholders}}` filled in, a list of inserts with their current text, and Try it, which sends the text with a sample to the model. Plugin prompts are stored with the plugin's settings. The app's own prompts (ingest analysis, writing rules and merging, the AI lint check, image descriptions and the chat agent's opening) are stored per project in `.llm-wiki/prompts.json` (`src/lib/builtin-prompts.ts`). Only the instructions can be changed: the answer format the app parses, the output language and the project context are always added by the code, so a changed prompt cannot break the parser. In both places only texts that differ from the built-in ones are stored, so an improved built-in prompt still reaches everyone who did not change it. The Rust chat agent reads the same file; a test keeps its built-in text equal to the window's copy. Image descriptions made with a changed prompt get their own cache entries.
 
 ### Choices that were reversed
 

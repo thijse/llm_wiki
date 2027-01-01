@@ -42,6 +42,7 @@ import { captionImage } from "@/lib/vision-caption"
 import type { LlmConfig } from "@/stores/wiki-store"
 import { normalizePath } from "@/lib/path-utils"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
+import { textFingerprint } from "@/lib/triage-prompts"
 
 interface CaptionEntry {
   caption: string
@@ -114,10 +115,11 @@ function normalizeCaptionLanguage(outputLanguage?: string): string {
   return language.normalize("NFKC").toLowerCase()
 }
 
-/** Builds the cache key from the image hash and, if one is set, the caption language. */
-function captionCacheKey(imageHash: string, outputLanguage?: string): string {
+/** Builds the cache key from the image hash and, if set, the caption language and the project's own instructions. */
+function captionCacheKey(imageHash: string, outputLanguage?: string, instructions?: string): string {
   const language = normalizeCaptionLanguage(outputLanguage)
-  return language ? `${imageHash}::language:${encodeURIComponent(language)}` : imageHash
+  const base = language ? `${imageHash}::language:${encodeURIComponent(language)}` : imageHash
+  return instructions?.trim() ? `${base}::prompt:${textFingerprint(instructions.trim())}` : base
 }
 
 /** Reads the project's caption cache. A missing or damaged file gives an empty cache. */
@@ -401,6 +403,8 @@ export interface CaptionPipelineOptions {
   concurrency?: number
   /** Language requested for factual captions (for example, "German"). */
   outputLanguage?: string
+  /** The project's own description instructions; a change gives new captions. */
+  instructions?: string
   /**
    * Progress hook fired after each image finishes (ok or failed),
    * with running counts. Used by ingest to update the activity
@@ -524,7 +528,7 @@ export async function captionMarkdownImages(
     }
 
     const hash = await sha256OfBase64(bytes.base64)
-    const cacheKey = captionCacheKey(hash, options?.outputLanguage)
+    const cacheKey = captionCacheKey(hash, options?.outputLanguage, options?.instructions)
     const hit = cache[cacheKey]
     if (hit) {
       captionByUrl.set(ref.url, hit.caption)
@@ -548,6 +552,7 @@ export async function captionMarkdownImages(
           contextBefore: before,
           contextAfter: after,
           outputLanguage: options?.outputLanguage,
+          instructions: options?.instructions,
         },
       )
       cache[cacheKey] = {

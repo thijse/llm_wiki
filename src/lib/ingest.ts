@@ -59,6 +59,12 @@ import {
 } from "@/lib/image-caption-pipeline"
 import type { MultimodalConfig } from "@/stores/wiki-store"
 import { GENERATION_WIKI_TYPES } from "@/lib/wiki-page-types"
+import {
+  BUILTIN_PROMPT_DEFAULTS,
+  ENTITY_ANALYSIS_RULES,
+  isBuiltinPromptChanged,
+  loadBuiltinPrompts,
+} from "@/lib/builtin-prompts"
 import { computeContextBudget } from "@/lib/context-budget"
 import { persistParsedMarkdown } from "@/lib/parsed-source-output"
 import { PROJECT_LOCAL_TERM_QUERY_RULES } from "@/lib/research-query-grounding"
@@ -959,6 +965,7 @@ async function autoIngestImpl(
         } else {
           const captionLlm = resolveCaptionConfig(mmCfg, llmConfig)
           if (captionLlm) {
+            const instructions = await captionInstructions(pp)
             try {
               await withProjectLock(`${pp}\0image-caption-cache`, () =>
                 captionMarkdownImages(pp, appendSavedImageRefsForCaption(sourceContent, savedImages), captionLlm, {
@@ -968,6 +975,7 @@ async function autoIngestImpl(
                   urlToAbsPath: (url) => promptImageUrlToAbs(pp, url),
                   concurrency: mmCfg.concurrency,
                   outputLanguage: getLanguagePromptName(getOutputLanguage(sourceContent)),
+                  instructions,
                   onProgress: (done, total) =>
                     activity.updateItem(activityId, {
                       detail: `Captioning images... ${done}/${total}`,
@@ -1107,6 +1115,7 @@ async function autoIngestImpl(
   ) {
     activity.updateItem(activityId, { detail: "Captioning images..." })
     const ourMediaPrefix = `${pp}/wiki/media/${sourceSummarySlug}/`
+    const instructions = await captionInstructions(pp)
     try {
       const result = await withProjectLock(`${pp}\0image-caption-cache`, () =>
         captionMarkdownImages(pp, enrichedSourceContent, captionLlm, {
@@ -1120,6 +1129,7 @@ async function autoIngestImpl(
           urlToAbsPath: (url) => promptImageUrlToAbs(pp, url),
           concurrency: mmCfg.concurrency,
           outputLanguage: getLanguagePromptName(getOutputLanguage(enrichedSourceContent)),
+          instructions,
           onProgress: (done, total) =>
             activity.updateItem(activityId, {
               detail: `Captioning images... ${done}/${total}`,
@@ -1140,6 +1150,7 @@ async function autoIngestImpl(
     }
   }
 
+  const prompts = await loadBuiltinPrompts(pp)
   const stableContextLength = schema.length + purpose.length + index.length + overview.length
   const sourceBudget = computeIngestSourceBudget(llmConfig.maxContextSize, stableContextLength)
   let sourceContext = enrichedSourceContent
@@ -1220,7 +1231,7 @@ async function autoIngestImpl(
     await streamIngestChat(
       llmConfig,
       [
-        { role: "system", content: buildAnalysisPrompt(purpose, index, sourceContext, schema) },
+        { role: "system", content: buildAnalysisPrompt(purpose, index, sourceContext, schema, prompts["ingest-analysis"]) },
         { role: "user", content: `Analyze this source document:\n\n**File:** ${sourceIdentity}${folderContext ? `\n**Folder context:** ${folderContext}` : ""}\n\n---\n\n${sourceContext}` },
       ],
       {
@@ -1301,7 +1312,7 @@ async function autoIngestImpl(
         await streamIngestChat(
           llmConfig,
           [
-            { role: "system", content: buildGenerationPrompt(schema, purpose, index, sourceIdentity, overview, section.text, sourceSummaryPath, await listPagesFromSource(pp, sourceIdentity), await listPagesMentioned(pp, sourceIdentity, section.notes)) },
+            { role: "system", content: buildGenerationPrompt(schema, purpose, index, sourceIdentity, overview, section.text, sourceSummaryPath, await listPagesFromSource(pp, sourceIdentity), await listPagesMentioned(pp, sourceIdentity, section.notes), prompts["ingest-writing-rules"]) },
             { role: "user", content: buildLongSourceSectionPrompt(sourceIdentity, sectionNumber, sectionTotal, longSourceDigest, section, emittedPaths) },
           ],
           {
@@ -1377,7 +1388,7 @@ async function autoIngestImpl(
     await streamIngestChat(
       llmConfig,
       [
-        { role: "system", content: buildGenerationPrompt(schema, purpose, index, sourceIdentity, overview, sourceContext, sourceSummaryPath, await listPagesFromSource(pp, sourceIdentity), await listPagesMentioned(pp, sourceIdentity, analysis)) },
+        { role: "system", content: buildGenerationPrompt(schema, purpose, index, sourceIdentity, overview, sourceContext, sourceSummaryPath, await listPagesFromSource(pp, sourceIdentity), await listPagesMentioned(pp, sourceIdentity, analysis), prompts["ingest-writing-rules"]) },
         {
           role: "user",
           content: [
@@ -2722,7 +2733,7 @@ async function writeFileBlocks(
         const merged = await mergePageContent(
           content,
           existing || null,
-          buildPageMerger(llmConfig),
+          buildPageMerger(llmConfig, (await loadBuiltinPrompts(projectPath))["ingest-merge"]),
           {
             sourceFileName,
             pagePath: relativePath,
@@ -3006,22 +3017,6 @@ function shouldRunDedicatedReviewStage(generation: string): boolean {
     || /---REVIEW:\s*[\w-]+\s*\|[\s\S]*$/i.test(generation)
 }
 
-const ENTITY_ANALYSIS_RULES = [
-  "Apply a standalone-page significance threshold: page-worthy subjects are central to the source, recur meaningfully, carry substantive claims, or are reusable across the wiki.",
-  "Do not mark passing mentions, ordinary story props, unnamed or generic-role people, chapter/part labels, or internal workflow artifacts as page-worthy unless the source makes them independently important knowledge subjects.",
-  "For every candidate, output `Page-worthy: yes` or `Page-worthy: no` plus one short justification. Keep non-page-worthy candidates only as context for the source summary.",
-  "Canonical naming priority: reuse the exact title of an existing wiki page first; otherwise preserve the source spelling. Widely used localized names may be recorded as aliases, but never invent or phonetically guess a name.",
-] as const
-
-const ANALYSIS_OUTPUT_LIMITS = [
-  "HARD OUTPUT LIMITS: a response exceeding these limits is invalid.",
-  "- Key Entities: at most 25 candidates, one compact line per candidate, no table.",
-  "- Key Concepts: at most 25 entries.",
-  "- Main Arguments & Findings: at most 15 entries.",
-  "- Connections, Contradictions, and Recommendations: at most 8 entries per section.",
-  "- Total response: at most 16,000 characters. Prefer high-value reusable knowledge over exhaustive enumeration.",
-] as const
-
 const ENTITY_PAGE_RULES = [
   "Create a standalone entity page only for a candidate explicitly marked `Page-worthy: yes`. Keep other mentions as plain prose in the source summary, or as wikilinks only when the target already exists in the current wiki index.",
   "Canonical naming priority: reuse the exact title of an existing wiki page first; otherwise preserve the source spelling. A widely used localized name may be an alias, but never invent or phonetically guess a name.",
@@ -3044,53 +3039,12 @@ export function buildAnalysisPrompt(
   index: string,
   sourceContent: string = "",
   schema: string = "",
+  instructions: string = BUILTIN_PROMPT_DEFAULTS["ingest-analysis"],
 ): string {
   return [
-    "You are an expert research analyst. Read the source document and produce a structured analysis.",
-    "Do not output chain-of-thought, hidden reasoning, or a thinking transcript. Reason internally and write only the concise final analysis.",
+    instructions,
     "",
     languageRule(sourceContent),
-    "",
-    "Your analysis should cover:",
-    ...ANALYSIS_OUTPUT_LIMITS,
-    "",
-    "## Key Entities",
-    "List candidate named people, organizations, products, datasets, and tools. For each:",
-    "- Name and type",
-    "- Role and significance in the source",
-    "- Whether it likely already exists in the wiki (check the index)",
-    ...ENTITY_ANALYSIS_RULES,
-    "",
-    "## Key Concepts",
-    "List theories, methods, techniques, phenomena. For each:",
-    "- Name and brief definition",
-    "- Why it matters in this source",
-    "- Whether it likely already exists in the wiki",
-    "",
-    "## Main Arguments & Findings",
-    "- What are the core claims or results?",
-    "- What evidence supports them?",
-    "- How strong is the evidence?",
-    "- Which named subject is each claim about? Do not transfer claims, limits, or evaluations from one entity/model/product/method to another just because they share keywords.",
-    "- Preserve structured source data verbatim in the analysis when present: include SQL DDL / CREATE TABLE statements, schema definitions, API signatures, configuration, and tables in fenced code blocks or Markdown tables. Do not reduce exact field names, types, constraints, keys, or indexes to prose.",
-    "",
-    "## Connections to Existing Wiki",
-    "- What existing pages does this source relate to?",
-    "- Does it strengthen, challenge, or extend existing knowledge?",
-    "",
-    "## Contradictions & Tensions",
-    "- Does anything in this source conflict with existing wiki content?",
-    "- Are there internal tensions or caveats?",
-    "",
-    "## Recommendations",
-    "- What wiki pages should be created or updated?",
-    "- If the project schema (below) defines page types beyond entity/concept (e.g. goal, habit, reflection, finding, decision, meeting), and the source genuinely contains matching content, recommend pages of those types — name the type explicitly. Only when the source actually supports it; never invent goals/habits/journal entries that aren't in the source.",
-    "- What should be emphasized vs. de-emphasized?",
-    "- Any open questions worth flagging for the user?",
-    "",
-    "Be thorough but concise. Focus on what's genuinely important.",
-    "",
-    "If a folder context is provided, use it as a hint for categorization — the folder structure often reflects the user's organizational intent (e.g., 'papers/energy' suggests the file is an energy-related paper).",
     "",
     schema
       ? `## Project Schema (page types available — map source content to schema-defined types when it fits)\n${schema}`
@@ -3113,6 +3067,7 @@ export function buildGenerationPrompt(
   sourceSummaryPath?: string,
   existingSourcePages: string[] = [],
   mentionedPages: string[] = [],
+  writingRules: string = BUILTIN_PROMPT_DEFAULTS["ingest-writing-rules"],
 ): string {
   // Use original filename (without extension) as the source summary page name
   const sourceBaseName = sourceFileName.replace(/\.[^.]+$/, "")
@@ -3206,16 +3161,7 @@ export function buildGenerationPrompt(
     "    Body content goes here. Use [[wikilink]] syntax in the body for cross-references.",
     "",
     "Other rules:",
-    "- Use [[wikilink]] syntax in the BODY for cross-references between pages",
-    "- If you include images, use wiki-root-relative paths such as `media/source-slug/image.png`; never output absolute filesystem paths.",
-    "- Preserve subject boundaries: when a source discusses multiple entities/models/products/methods, keep claims, evaluations, limitations, benchmark results, and recommendations attached to the exact subject they describe.",
-    "- Do not merge or generalize a claim about one subject into another subject's page solely because they share terms (for example context window size, benchmark name, dataset, architecture, or feature name).",
-    "- If a page needs to mention another subject for comparison, write it explicitly as a comparison and cite which source/frontmatter `sources` entry supports that statement.",
-    "- Use kebab-case for Latin-script filenames; for Chinese/Japanese/Korean titles keep the CJK characters (do NOT romanize to pinyin/romaji or translate to English)",
-    "- Derive filenames from the page title in the mandatory output language, but short proper nouns and technical identifiers take precedence: preserve names such as OpenAI, GPT-5, Transformer, CLIP, ImageNet, PyTorch, CUDA, GitHub, arXiv, React, LanceDB, AnyTXT, MinerU, model names, dataset names, tool names, and code identifiers in their standard original form. Do not put raw URLs, citation strings, or full paper titles directly into file paths; convert surrounding descriptive prose to a safe readable title. For Chinese/Japanese/Korean prose titles, keep readable CJK characters in the filename instead of translating the slug to English.",
-    "- Preserve structured source data verbatim: copy SQL DDL / CREATE TABLE statements, schema definitions, API signatures, configuration, and tabular data into fenced code blocks (or Markdown tables) in the source summary page instead of paraphrasing them. Exact column names, types, constraints, primary/foreign keys, and indexes must survive ingest — a prose-only summary that drops them loses the structure the user imported the source to keep.",
-    "- Follow the analysis recommendations on what to emphasize",
-    "- If the analysis found connections to existing pages, add cross-references",
+    writingRules,
     "",
     "## Review block types",
     "",
@@ -4143,15 +4089,21 @@ async function analyzeLongSourceInChunks(
   }
 }
 
+/** The project's own image description instructions, or undefined when it uses the built-in ones. */
+async function captionInstructions(projectPath: string): Promise<string | undefined> {
+  const text = (await loadBuiltinPrompts(projectPath))["image-caption"]
+  return isBuiltinPromptChanged("image-caption", text) ? text : undefined
+}
+
 /**
  * Build a MergeFn for a given LLM config. The returned function asks
  * the model to merge two versions of the same wiki page into one.
  * Page-merge.ts handles all the sanity-checking and fallback paths;
  * this is just the "stream the LLM" wrapper.
  */
-function buildPageMerger(llmConfig: LlmConfig): MergeFn {
+function buildPageMerger(llmConfig: LlmConfig, instructions?: string): MergeFn {
   return async (existingContent, incomingContent, sourceFileName, signal, recentChanges) => {
-    const systemPrompt = buildPageMergeSystemPrompt()
+    const systemPrompt = buildPageMergeSystemPrompt(instructions)
     const sanitizeProvenance = (value: string) => value
       .replace(/[\r\n#`]+/g, " ")
       .replace(/---+/g, " ")
@@ -4220,25 +4172,9 @@ function buildPageMerger(llmConfig: LlmConfig): MergeFn {
 }
 
 /** Builds the instructions for merging new material into an existing page without losing any facts. */
-export function buildPageMergeSystemPrompt(): string {
+export function buildPageMergeSystemPrompt(instructions: string = BUILTIN_PROMPT_DEFAULTS["ingest-merge"]): string {
   return [
-    "You are merging source-backed material for the same wiki page into one coherent document.",
-    "The inputs are internal containers, not revisions or competing versions.",
-    "Either input may mention additional subjects for comparison or context.",
-    "",
-    "Output ONE merged version that:",
-    "- Preserves every factual claim from both inputs (do not drop content)",
-    "- Eliminates redundancy when both inputs state the same fact",
-    "- Preserves subject/source boundaries: if either input mentions other entities/models/products/methods for comparison, keep those comparisons attribution-exact and do not fold them into claims about the main page subject",
-    "- When claims conflict or apply to different subjects, keep them separated; attribute a claim to a real source filename only when the supporting file is unambiguous, otherwise do not guess",
-    "- When in doubt whether two similar-looking claims describe the same fact, prefer keeping them separate",
-    "- Reorganizes sections so the structure is logical for the merged topic,",
-    "  not just a concatenation of the two inputs",
-    "- Uses consistent markdown structure (headings, tables, lists, callouts)",
-    "- Keeps `[[wikilink]]` references intact",
-    "- Never describe the merge inputs as existing/new/original/old versions in headings, prose, notes, or table columns",
-    "- Never create comparison sections/tables about the merge inputs themselves",
-    "- Never invent URLs, citations, source names, or placeholder references",
+    instructions,
     "",
     "Output requirements:",
     "- The FIRST character of your response MUST be `-` (the opening of `---`)",

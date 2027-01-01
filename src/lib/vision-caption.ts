@@ -40,6 +40,7 @@
 import type { LlmConfig } from "@/stores/wiki-store"
 import { streamChat, type ChatMessage } from "./llm-client"
 import { resolveIngestReasoning } from "@/lib/reasoning-capabilities"
+import { BUILTIN_PROMPT_DEFAULTS } from "@/lib/builtin-prompts"
 
 /**
  * The "no surrounding text" prompt — same factual / verbatim /
@@ -67,8 +68,7 @@ import { resolveIngestReasoning } from "@/lib/reasoning-capabilities"
  *     when we splice it as alt text (`![CAPTION](path)` — newlines
  *     or markdown inside CAPTION corrupt the surrounding doc).
  */
-export const CAPTION_PROMPT =
-  "Describe this image factually for a knowledge-base index. Include: any visible text verbatim, chart axes and values, diagram structure (boxes/arrows/labels), key visual elements. Do NOT speculate or editorialize. 2 to 4 sentences. Output plain text only — no markdown, no preamble."
+export const CAPTION_PROMPT = BUILTIN_PROMPT_DEFAULTS["image-caption"]
 
 /** An extra instruction to write the caption in the chosen language; empty when the language is automatic. */
 function captionLanguageInstruction(outputLanguage?: string): string {
@@ -92,6 +92,7 @@ export function buildCaptionPromptWithContext(
   before: string,
   after: string,
   outputLanguage?: string,
+  instructions?: string,
 ): string {
   const fmt = (s: string) => {
     const trimmed = s.trim()
@@ -108,7 +109,9 @@ export function buildCaptionPromptWithContext(
     "",
     "This surrounding text MAY help describe the image — for example, a sentence like \"Figure 3: Q2 revenue chart\" tells you what the chart actually plots. It MAY ALSO be unrelated body text that just happens to flank the image. Use your judgment: if a passage clearly identifies, references, or labels the image, anchor your caption to it; if not, ignore the surrounding text and describe what you see.",
     "",
-    "Now describe the image factually for a knowledge-base index. Include: any visible text verbatim, chart axes and values, diagram structure (boxes/arrows/labels), key visual elements. If the surrounding text contains a relevant figure number / caption / referent, incorporate that specifically. Do NOT invent details that aren't visible in the image or directly stated in the surrounding text. 2 to 4 sentences. Output plain text only — no markdown, no preamble.",
+    instructions && instructions.trim() !== CAPTION_PROMPT
+      ? `${instructions.trim()}\nIf the surrounding text contains a relevant figure number / caption / referent, incorporate that specifically. Do NOT invent details that aren't visible in the image or directly stated in the surrounding text.`
+      : "Now describe the image factually for a knowledge-base index. Include: any visible text verbatim, chart axes and values, diagram structure (boxes/arrows/labels), key visual elements. If the surrounding text contains a relevant figure number / caption / referent, incorporate that specifically. Do NOT invent details that aren't visible in the image or directly stated in the surrounding text. 2 to 4 sentences. Output plain text only — no markdown, no preamble.",
     captionLanguageInstruction(outputLanguage),
   ].filter(Boolean).join("\n")
 }
@@ -146,6 +149,8 @@ export interface CaptionOptions {
   contextAfter?: string
   /** Output language for the description. Visible source text stays verbatim. */
   outputLanguage?: string
+  /** The project's own description instructions, when it changed the built-in ones. */
+  instructions?: string
 }
 
 /**
@@ -184,8 +189,8 @@ export async function captionImage(
   const after = options?.contextAfter?.trim() ?? ""
   const promptText =
     before.length > 0 || after.length > 0
-      ? buildCaptionPromptWithContext(before, after, options?.outputLanguage)
-      : [CAPTION_PROMPT, captionLanguageInstruction(options?.outputLanguage)]
+      ? buildCaptionPromptWithContext(before, after, options?.outputLanguage, options?.instructions)
+      : [options?.instructions?.trim() || CAPTION_PROMPT, captionLanguageInstruction(options?.outputLanguage)]
           .filter(Boolean)
           .join("\n")
 

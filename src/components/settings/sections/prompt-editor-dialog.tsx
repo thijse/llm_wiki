@@ -79,7 +79,7 @@ export interface PromptEditorDialogProps {
   saveLabel: string
   /** Keeps the text; a rejected promise shows its message and leaves the dialog open. */
   onSave: (text: string) => Promise<void> | void
-  /** The model role the prompt runs with; with a project, it turns on "Try it". */
+  /** The model role the prompt runs with; with a project, it turns on "Try it" (not for vision prompts). */
   role?: ModelRole
   /** Called after a shared prompt part was saved, so callers can show the new text. */
   onSharedPartSaved?: () => void
@@ -149,7 +149,7 @@ export function PromptEditorDialog({
   useEffect(() => () => tryAbort.current?.abort(), [])
 
   const triage = placeholders && isTriagePrompt(text)
-  const canTry = placeholders && Boolean(projectPath) && role !== undefined && role !== "vision"
+  const canTry = Boolean(projectPath) && role !== undefined && role !== "vision"
 
   /** Sends the text being edited with the sample to the model and shows the answer. */
   const runTry = () => {

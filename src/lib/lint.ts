@@ -10,6 +10,7 @@ import type { FileNode } from "@/types/wiki"
 import { activity as activityPort } from "@/ports"
 import { getFileName, getRelativePath, normalizePath } from "@/lib/path-utils"
 import { buildLanguageDirective } from "@/lib/output-language"
+import { loadBuiltinPrompts } from "@/lib/builtin-prompts"
 import { normalizeReviewTitle } from "@/lib/review-utils"
 import {
   computeStructuralLint,
@@ -286,8 +287,9 @@ export async function runSemanticLint(
   // so non-English wikis get a matching language directive.
   const summarySample = summaries.join("\n").slice(0, 2000)
 
+  const instructions = (await loadBuiltinPrompts(pp))["lint-semantic"]
   const prompt = [
-    "You are a wiki quality analyst. Review the following wiki page summaries and identify issues.",
+    instructions,
     "",
     buildLanguageDirective(summarySample),
     "",
@@ -298,18 +300,8 @@ export async function runSemanticLint(
     "PAGES: page1.md, page2.md",
     "---END LINT---",
     "",
-    "Types:",
-    "- contradiction: two or more pages make conflicting claims",
-    "- stale: information that appears outdated or superseded",
-    "- missing-page: an important concept is heavily referenced but has no dedicated page",
-    "- suggestion: a question or source worth adding to the wiki",
-    "For missing-page findings, Short title must be only the exact missing concept or entity name, without explanatory prefixes or suffixes.",
-    "",
-    "Severities:",
-    "- warning: should be addressed",
-    "- info: nice to have",
-    "",
-    "Only report genuine issues. Do not invent problems. Output ONLY the ---LINT--- blocks, no other text.",
+    "Type is one of: contradiction, stale, missing-page, suggestion. Severity is one of: warning, info.",
+    "Output ONLY the ---LINT--- blocks, no other text.",
     "",
     "## Wiki Pages",
     "",
