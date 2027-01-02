@@ -44,6 +44,7 @@ function App() {
   const setSelectedFile = useWikiStore((s) => s.setSelectedFile)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const zoomLevel = useZoomStore((s) => s.level)
+  const [showProjectSwitcher, setShowProjectSwitcher] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -463,6 +464,7 @@ function App() {
       await resetProjectState()
 
       setProject(proj)
+      setShowProjectSwitcher(false)
       const projectLlmOverride = await loadProjectLlmOverride(proj.id)
       const llmState = useWikiStore.getState()
       const { resolveProjectLlmConfig } = await import("@/lib/llm-task-routing")
@@ -658,9 +660,21 @@ function App() {
     // so old data cannot leak in via any async render pass.
     const { resetProjectState } = await import("@/lib/reset-project-state")
     await resetProjectState()
-    setProject(null)
     setFileTree([])
     setSelectedFile(null)
+    setShowProjectSwitcher(true)
+  }
+
+  /** Opens another project straight from the header menu, closing the current one first. */
+  async function handleSwitchToProject(proj: WikiProject) {
+    await handleSwitchProject()
+    await handleSelectRecent(proj)
+  }
+
+  async function handleReturnToProject() {
+    const currentProject = useWikiStore.getState().project
+    if (!currentProject) return
+    await handleProjectOpened(currentProject)
   }
 
   if (loading) {
@@ -671,10 +685,12 @@ function App() {
     )
   }
 
-  if (!project) {
+  if (!project || showProjectSwitcher) {
     return (
       <>
         <WelcomeScreen
+          currentProject={project}
+          onReturnToProject={handleReturnToProject}
           onCreateProject={() => setShowCreateDialog(true)}
           onOpenProject={handleOpenProject}
           onSelectProject={handleSelectRecent}
@@ -690,7 +706,7 @@ function App() {
 
   return (
     <>
-      <AppLayout onSwitchProject={handleSwitchProject} />
+      <AppLayout onSwitchProject={handleSwitchProject} onSelectProject={handleSwitchToProject} />
       <CreateProjectDialog
         open={showCreateDialog}
         onOpenChange={setShowCreateDialog}

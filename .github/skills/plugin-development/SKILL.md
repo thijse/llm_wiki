@@ -49,6 +49,7 @@ Load only the reference you need.
   4. Skip triage for the plugin's own digest records, and leave out attachments whose `attachmentNotes` say `keep: false`.
   5. AI steps are off until the user turns them on; the connector must work without a model.
   6. A connector that sends a full listing but leaves out items triage rejected must list them in `presentIds`, or the host treats their earlier files as deleted.
+  7. Optionally propose rules from repeated low-value verdicts in a second managed file with `suggestsFor`; the user accepts or dismisses them on the Review page. Never apply them yourself. See `suggestsFor` in `docs/plugins/manifest-and-hooks.md`.
 - A connector that writes a few summary files that change slowly (for example one file per Git repository) needs only rules, not an AI filter.
 
 ## Keeping the SDKs in step

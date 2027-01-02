@@ -94,13 +94,15 @@ export async function readPluginManagedFile(
   })
 }
 
-/** Saves new text for a plugin's user-editable file. */
+/**
+ * Saves a plugin's user-editable file: either the full text, or new data that is written below the file's
+ * existing comment header.
+ */
 export async function savePluginManagedFile(options: {
   pluginId: string
   fileId: string
   projectPath?: string
-  text: string
-}): Promise<{ id: string; path: string; text: string; data: unknown }> {
+} & ({ text: string } | { data: unknown })): Promise<{ id: string; path: string; text: string; data: unknown }> {
   return workerCall<{ id: string; path: string; text: string; data: unknown }>(
     "plugins.saveManagedFile",
     options,

@@ -30,6 +30,9 @@
     "settings": "设置",
     "settingsShortcut": " (Cmd/Ctrl+,)",
     "switchProject": "切换项目",
+    "allProjects": "所有项目...",
+    "noOtherProjects": "没有其他最近的项目",
+    "currentProject": "当前项目：{{name}}",
     "updateAvailable": "有可用更新",
     "updateAvailableSuffix": " · 有更新"
   },
@@ -44,6 +47,8 @@
   "welcome": {
     "newProject": "新建项目",
     "openProject": "打开项目",
+    "returnToProject": "返回 {{name}}",
+    "currentProject": "当前项目：{{name}}",
     "recentProjects": "最近项目",
     "folderMissing": "找不到文件夹",
     "forgetProject": "从列表移除并清除此项目的设置",
@@ -499,6 +504,28 @@
     "issues": "{{count}} 个问题",
     "issues_plural": "{{count}} 个问题"
   },
+  "suggestionsReview": {
+    "title": "建议的规则",
+    "description": "插件多次看到同类条目后提出这些建议。“接受”会把规则加入插件的文件；“忽略”会删除这条建议。",
+    "groupHeading": "{{plugin}}：用于 {{target}}",
+    "accept": "接受",
+    "dismiss": "忽略",
+    "evidence": "依据：",
+    "chooseOption": "匹配方式（最精确的在前）：",
+    "pattern": "{{field}} 的匹配模式（{{action}}），可以修改：",
+    "invalidPattern": "这不是有效的正则表达式。",
+    "matches": "匹配",
+    "noMatch": "不匹配",
+    "noneLeft": "没有待审阅的建议了。",
+    "applyTitle": "{{plugin}}：将 {{target}} 应用到已导入的条目",
+    "applyHint": "先检查当前规则会删除或重建多少已导入的文件，在修改前会先询问。",
+    "applyButton": "检查并应用...",
+    "applyChecking": "处理中...",
+    "applyNothing": "当前规则不会改变已导入的条目。",
+    "applyConfirmTitle": "将规则应用到已导入的条目？",
+    "applyConfirm": "将从维基中删除 {{removed}} 个已导入的文件，以及只由它们生成的页面。{{rebuilt}} 个文件将去掉匹配的邮件后重建，{{digest}} 封邮件将移入每周摘要。邮件仍保留在插件的本地副本中：要恢复它们，请删除该规则并运行“从缓存重新生成”。",
+    "applyConfirmButton": "应用"
+  },
   "triageReview": {
     "title": "待筛选收件箱",
     "description": "经过两轮自动筛选后仍不确定的条目会暂存于此，不会写入 raw/sources/。你的决定会锁定判断并指导后续运行。",
@@ -515,7 +542,7 @@
     }
   },
   "review": {
-    "tabs": { "items": "待审阅 ({{count}})", "people": "人物 ({{count}})", "triage": "筛选收件箱", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
+    "tabs": { "items": "待审阅 ({{count}})", "people": "人物 ({{count}})", "triage": "筛选收件箱", "suggestions": "建议 ({{count}})", "lint": "检查结果 ({{count}})", "duplicates": "重复项 ({{count}})" },
     "title": "待审阅",
     "clearResolved": "清除已解决",
     "refresh": "刷新",
@@ -1656,6 +1683,10 @@
     "processing": "处理中：{{title}}",
     "done": "已完成：{{title}}",
     "clearCompleted": "清除已完成",
+    "queueTab": "队列",
+    "runStarted": "已开始",
+    "stopRun": "停止",
+    "runsActive": "正在运行的活动：{{count}}",
     "ingestQueue": "摄取队列",
     "ingestQueuePaused": "摄取队列（已暂停）",
     "pauseQueue": "暂停",

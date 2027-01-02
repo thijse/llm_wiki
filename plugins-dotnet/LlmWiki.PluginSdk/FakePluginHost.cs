@@ -21,6 +21,8 @@ public sealed class FakePluginHost
     public IDictionary<string, string> WikiPages => _wikiPages;
     public IDictionary<string, string> ManagedFiles => _managedFiles;
     public IReadOnlyDictionary<string, JsonElement> SavedState => _state;
+    /// <summary>Source ids that sources.status reports as accepted (present in the wiki), for tests.</summary>
+    public HashSet<string> AcceptedSourceIds { get; } = new(StringComparer.Ordinal);
     /// <summary>The parameters of every sources.triage request, for tests.</summary>
     public List<JsonElement> TriageRequests { get; } = new();
 
@@ -188,7 +190,7 @@ public sealed class FakePluginHost
                 else if (method == "sources.status" && hasId)
                 {
                     var pathOrId = reqParams.GetProperty("path").GetString() ?? string.Empty;
-                    await ReplyAsync(hostWriter, reqId, new { path = pathOrId, accepted = false, processed = false, searchable = false }).ConfigureAwait(false);
+                    await ReplyAsync(hostWriter, reqId, new { path = pathOrId, accepted = AcceptedSourceIds.Contains(pathOrId), processed = false, searchable = false }).ConfigureAwait(false);
                 }
                 else if (method == "files.read" && hasId)
                 {

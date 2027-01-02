@@ -139,6 +139,22 @@ export interface PluginManagedFileSpec {
   help?: string
   defaultHeader: string[]
   defaultContent: unknown
+  /**
+   * Set when this file holds suggestions for another managed file of the same plugin, such as suggested rules.
+   * The Review page then shows them; accepting one appends it to `list` in the file `file`.
+   */
+  suggestsFor?: PluginManagedFileSuggestionTarget
+}
+
+/** Where accepted suggestions go: the id of another managed file and the name of its list. */
+export interface PluginManagedFileSuggestionTarget {
+  file: string
+  list: string
+  /**
+   * A command that applies the target file's rules to items imported earlier. The Review page first runs it as
+   * a preview (dry run) to show what would change, then for real after the user confirms.
+   */
+  applyCommand?: string
 }
 
 export type PluginSettingsPresetId =
@@ -249,9 +265,9 @@ const PRESET_DEFINITIONS: Record<
     properties: {
       lookbackDays: {
         type: "integer",
-        title: "Initial lookback (days)",
-        description: "How many days back to read on the first run when no checkpoint exists yet.",
-        help: "Sets how far back in time the connector looks the very first time it runs (default: 30 days). After the first run, the plugin saves its last sync date in the app's plugin state folder and only reads newer items.",
+        title: "First-sync lookback (days)",
+        description: "How far back to read only when this connector has no saved checkpoint yet.",
+        help: "Sets the earliest date for the first successful sync, or after you deliberately clear this connector's saved state. For example, enter 365 to import about one year of mail. Later syncs use the saved checkpoint and read only newer items, with a small overlap to keep conversations together. Changing this value does not re-import older items after the first successful sync.",
         default: 30,
         minimum: 1,
         maximum: 3650,
@@ -734,7 +750,7 @@ function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('Manifest "managedFiles" must be an array')
   const seenIds = new Set<string>()
-  return raw.map((item, idx) => {
+  const specs = raw.map((item, idx) => {
     if (!isRecord(item)) throw new Error(`managedFiles[${idx}] must be an object`)
     const id = requireString(item, "id", `managedFiles[${idx}]`)
     if (!PLUGIN_ID_RE.test(id)) {
@@ -766,6 +782,7 @@ function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
           "Comments (// or /* ... */) and trailing commas are allowed and preserved.",
         ]
     const defaultContent = item.defaultContent !== undefined ? item.defaultContent : {}
+    const suggestsFor = parseSuggestionTarget(item.suggestsFor, `managedFiles[${idx}].suggestsFor`)
     return {
       id,
       title,
@@ -775,8 +792,29 @@ function parseManagedFiles(raw: unknown): PluginManagedFileSpec[] {
       help,
       defaultHeader,
       defaultContent,
+      ...(suggestsFor ? { suggestsFor } : {}),
     }
   })
+  // A suggestion file must point at another managed file of the same plugin.
+  for (const spec of specs) {
+    const target = spec.suggestsFor?.file
+    if (target && (target === spec.id || !seenIds.has(target))) {
+      throw new Error(`managedFiles "${spec.id}".suggestsFor.file "${target}" must be another managed file of this plugin`)
+    }
+  }
+  return specs
+}
+
+/** Reads `suggestsFor` of a managed file: the target file id and the list that accepted suggestions go to. */
+function parseSuggestionTarget(raw: unknown, where: string): PluginManagedFileSuggestionTarget | undefined {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${where} must be an object`)
+  const file = requireString(raw, "file", where)
+  const list = requireString(raw, "list", where)
+  if (!PLUGIN_ID_RE.test(file)) throw new Error(`${where}.file "${file}" is not a managed file id`)
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(list)) throw new Error(`${where}.list "${list}" is not a valid list name`)
+  const applyCommand = raw.applyCommand === undefined ? undefined : requireString(raw, "applyCommand", where)
+  return applyCommand ? { file, list, applyCommand } : { file, list }
 }
 
 /** Reads the plugin's own panels (small web pages shown in the app); each entry file must stay in the plugin folder. */
@@ -866,6 +904,12 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
       : undefined
   const panels = parsePanels(rawPanels)
   const managedFiles = parseManagedFiles(raw.managedFiles)
+  for (const file of managedFiles) {
+    const applyCommand = file.suggestsFor?.applyCommand
+    if (applyCommand && !commands.some((c) => c.id === applyCommand)) {
+      throw new Error(`managedFiles "${file.id}".suggestsFor.applyCommand "${applyCommand}" is not a command of this plugin`)
+    }
+  }
 
   let configuration: PluginManifest["configuration"]
   if (isRecord(raw.configuration)) {

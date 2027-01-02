@@ -14,7 +14,7 @@
 
 - Setup, commands and checks for people: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Builds: `npm run build:fast` for local use (output in `src-tauri/target/fast/`) or `npm run build:release` (link-time optimisation, much slower).
-- `scripts/deploy-local.ps1` builds and installs the app on Windows. It runs the standard checks first; use `-SkipChecks` only when the user asks for it.
+- `scripts/deploy-local.ps1` builds and installs the app on Windows. It runs the standard checks first; use `-SkipChecks` only when the user asks for it. When only plugins changed, `-PluginsOnly` runs the quick checks and copies the rebuilt plugins in without stopping the app.
 - Settings for one machine (install folders, local toolchain, local design documents) go in `.github/instructions/local.instructions.md`, which git ignores. Don't put them in this file.
 
 ## Architecture

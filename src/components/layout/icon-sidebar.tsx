@@ -43,8 +43,9 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
   const { t } = useTranslation()
   const activeView = useWikiStore((s) => s.activeView)
   const setActiveView = useWikiStore((s) => s.setActiveView)
+  const project = useWikiStore((s) => s.project)
   const pendingCount = useReviewStore((s) => s.items.filter((i) => !i.resolved).length)
-  const projectPath = useWikiStore((s) => s.project?.path)
+  const projectPath = project?.path
   const activityAttention = useRunStore((s) => (projectPath ? attentionCount(s.runs, projectPath, s.seenAt) : 0)) +
     useWorkerStatusStore((s) => (workerWarning(s.status, s.downSince) ? 1 : 0))
   const activityRunning = useRunStore((s) => s.runs.some((r) => r.state === "running"))
@@ -106,7 +107,8 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
                     (activeView === "lint" ||
                       activeView === "duplicates" ||
                       activeView === "people-review" ||
-                      activeView === "triage-review"))
+                      activeView === "triage-review" ||
+                      activeView === "suggestions-review"))
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
                 }`}
@@ -222,10 +224,19 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
             <TooltipTrigger
               onClick={onSwitchProject}
               className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+              aria-label={project ? t("nav.currentProject", { name: project.name }) : t("nav.switchProject")}
             >
               <ArrowLeftRight className="h-5 w-5" />
             </TooltipTrigger>
-            <TooltipContent side="right">{t("nav.switchProject")}</TooltipContent>
+            <TooltipContent side="right" className="max-w-80">
+              {project ? (
+                <div className="space-y-1">
+                  <p className="font-medium">{t("nav.currentProject", { name: project.name })}</p>
+                  <p className="break-all text-xs text-muted-foreground">{project.path}</p>
+                  <p>{t("nav.switchProject")}</p>
+                </div>
+              ) : t("nav.switchProject")}
+            </TooltipContent>
           </Tooltip>
         </div>
       </div>

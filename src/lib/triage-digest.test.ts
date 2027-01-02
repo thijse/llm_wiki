@@ -70,5 +70,7 @@ describe("triage digest", () => {
     ])
     expect(out.content.indexOf("Earlier")).toBeLessThan(out.content.indexOf("Later"))
     expect(out.dataClass).toBe("public")
+    // The heading comes from source submission; a second one here would show the title twice.
+    expect(out.content).not.toMatch(/^# /m)
   })
 })

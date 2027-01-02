@@ -5,13 +5,18 @@
 #   -NoBuild     install the existing build of the chosen profile
 #   -Force       stop the app even while an ingest or another run is working (the ingest queue and
 #                resumable plugin runs start again after the restart; other runs show as interrupted)
+#   -PluginsOnly quick checks, rebuild the bundled plugins and copy them in WITHOUT stopping the app.
+#                Each plugin starts as a new process per run, so the next run uses the new files.
+#                A plugin that is running now is skipped. Changes to plugin.json need Settings > Plugins > Reload.
+#                Changes to the app, the worker or the host APIs still need a full deploy.
 # Windows only. The app's settings and projects are shared with any other install of the same app.
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\LLM Wiki Source",
     [switch]$Release,
     [switch]$SkipChecks,
     [switch]$NoBuild,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$PluginsOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +28,7 @@ $health = 'http://127.0.0.1:19828/health'
 
 $mode = if ($SkipChecks) { 'no checks' } elseif ($Release) { 'needs a passed full check' } else { 'standard checks' }
 Write-Host "deploy-local: $buildProfile build, $mode$(if ($NoBuild) { ', existing build' }) -> $InstallDir"
-Write-Host '  Options: -Release (needs npm run quality:full first), -SkipChecks (urgent fix), -NoBuild (reuse the build), -Force (stop while work is running), -InstallDir <folder>.'
+Write-Host '  Options: -Release (needs npm run quality:full first), -SkipChecks (urgent fix), -NoBuild (reuse the build), -Force (stop while work is running), -PluginsOnly (plugins only, app keeps running), -InstallDir <folder>.'
 
 # What still works in the last opened project: the ingest queues and runs.json (saved within ~2 s of a change).
 function Get-BusyWork {
@@ -51,6 +56,38 @@ function Stop-App {
     Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -like '*com.llmwiki.app*' |
         ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
     if (Get-Process llm-wiki -ErrorAction SilentlyContinue) { throw 'llm-wiki is still running.' }
+}
+
+# Plugin-only deploy: the app keeps running; only plugin folders that are not in use are replaced.
+if ($PluginsOnly) {
+    Push-Location $repo
+    try {
+        if ($SkipChecks) { Write-Warning 'Deploying plugins WITHOUT checks.' }
+        else {
+            npm run check
+            if ($LASTEXITCODE -ne 0) { throw 'The quick checks failed. Fix them, or deploy anyway with -SkipChecks.' }
+        }
+        if (-not $NoBuild) {
+            npm run build:plugins
+            if ($LASTEXITCODE -ne 0) { throw 'The plugin build failed.' }
+        }
+    } finally {
+        Pop-Location
+    }
+    $busy = @(Get-BusyWork)
+    $copied = @(); $skipped = @()
+    foreach ($dir in Get-ChildItem "$repo\dist-plugins" -Directory) {
+        $id = (Get-Content "$($dir.FullName)\plugin.json" -Raw | ConvertFrom-Json).id
+        if ($busy -contains "plugin:$id") { $skipped += $id; continue }
+        robocopy $dir.FullName "$InstallDir\plugins\$($dir.Name)" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy $($dir.Name) failed ($LASTEXITCODE)" }
+        $copied += $id
+    }
+    Write-Host "Updated $($copied.Count) plugins without restarting the app. The next run of each plugin uses the new files."
+    if ($skipped.Count -gt 0) { Write-Warning "Skipped because they are running now: $($skipped -join ', '). Run this again when they are done." }
+    Write-Host 'If a plugin.json changed (settings, commands, managed files), press Reload in Settings > Plugins.'
+    Write-Host 'A full deploy (scripts/deploy-local.ps1) is still needed for app, worker or host API changes.'
+    exit 0
 }
 
 Push-Location $repo

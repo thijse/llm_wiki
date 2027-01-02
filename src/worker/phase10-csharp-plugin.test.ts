@@ -240,6 +240,7 @@ describe("Phase 10 C# Outlook Mail Connector plugin", () => {
       pluginId: "outlook-mail",
       projectPath: projectDir,
       input: { fixtureMessages },
+      overrides: { syncOverlapDays: 0 },
     })
     expect(run1.state).toBe("done")
     expect(run1.stats?.messagesRead).toBe(2)
@@ -263,6 +264,7 @@ describe("Phase 10 C# Outlook Mail Connector plugin", () => {
       pluginId: "outlook-mail",
       projectPath: projectDir,
       input: { fixtureMessages },
+      overrides: { syncOverlapDays: 0 },
     })
     expect(run2.state).toBe("done")
     expect(run2.stats?.messagesRead).toBe(0)

@@ -19,6 +19,7 @@
     "sources.status",
     "models.generate",
     "files.read",
+    "files.write",
     "state.read",
     "state.write"
   ],
@@ -28,15 +29,17 @@
       "title": "Mail rules",
       "path": ".llm-wiki/mail-rules.json",
       "scope": "project",
-      "description": "Rules that leave out messages, put them in the weekly digest, or ask the AI filter to keep them.",
-      "help": "Each rule matches a regular expression against the sender, subject or body of a message. By default calendar replies, automatic replies, delivery reports and read receipts are left out. Add a rule with action \"keep\" and a note to tell the AI filter what always matters to you. Comments (// or /* ... */) are kept.",
+      "description": "Rules that run before AI triage to leave out messages, put them in the weekly digest, or tell the AI filter what to keep.",
+      "help": "Each rule matches a regular expression against the sender, subject or body of a message before an AI model is asked. By default calendar replies, automatic replies, delivery reports and read receipts are left out. Add a skip or digest rule for predictable routine mail, or a keep rule with a note to tell the AI filter what always matters to you. Comments (// or /* ... */) are kept.",
       "defaultHeader": [
         "Mail rules (.llm-wiki/mail-rules.json)",
+        "This is the configurable prefilter. Rules run before AI triage, so predictable mail costs no model call.",
         "Each rule matches a regular expression (ignoring upper and lower case) against one message.",
         "  \"field\": \"sender\" (name and address), \"subject\" or \"body\".",
         "  \"action\": \"skip\" (leave the message out), \"digest\" (one line in the weekly mail digest) or",
         "            \"keep\" (tell the AI filter you want it kept).",
         "  \"note\": why the rule exists; a keep rule's note is shown to the AI filter.",
+        "Example: { \"field\": \"subject\", \"pattern\": \"routine report\", \"action\": \"digest\", \"note\": \"Routine mail\" }.",
         "The first matching skip or digest rule wins. Comments and trailing commas are allowed."
       ],
       "defaultContent": {
@@ -47,6 +50,24 @@
           { "field": "subject", "pattern": "^read\\s*:", "action": "skip", "note": "Read receipts" }
         ]
       }
+    },
+    {
+      "id": "mail-rule-suggestions",
+      "title": "Suggested mail rules",
+      "path": ".llm-wiki/mail-rule-suggestions.json",
+      "scope": "project",
+      "description": "Repeated low-value mail patterns that may be worth adding to Mail rules.",
+      "help": "The connector records a suggestion only after at least three separate low-value or automated threads support a narrow sender or subject rule. Suggestions never filter mail by themselves. Review them on the Review page (Suggestions tab): Accept adds the rule to Mail rules, Dismiss removes it. The connector never suggests body rules or uses model text as a regular expression.",
+      "defaultHeader": [
+        "Suggested mail rules (.llm-wiki/mail-rule-suggestions.json)",
+        "These are observations only. They do not change the active Mail rules file.",
+        "Each suggestion needs three separate threads and uses a narrow exact sender or subject-prefix pattern.",
+        "Accept or dismiss them on the Review page (Suggestions tab), or edit this file. Comments and trailing commas are allowed."
+      ],
+      "defaultContent": {
+        "suggestions": []
+      },
+      "suggestsFor": { "file": "mail-rules", "list": "rules", "applyCommand": "apply-rules" }
     }
   ],
   "commands": [
@@ -54,6 +75,18 @@
       "id": "run",
       "title": "Sync new Outlook mail",
       "description": "Read messages newer than the last checkpoint from Classic Outlook.",
+      "supportsCancel": true
+    },
+    {
+      "id": "backfill",
+      "title": "Backfill Outlook mail",
+      "description": "Import mail from the configured historical start date without repeatedly scanning that range on scheduled syncs.",
+      "supportsCancel": true
+    },
+    {
+      "id": "apply-rules",
+      "title": "Apply mail rules to imported mail",
+      "description": "Apply the current Mail rules to mail imported earlier: remove thread files the rules now leave out, rebuild threads that lose messages, and move digested messages to the weekly digest. Run a preview first to see the numbers. Does not read Outlook.",
       "supportsCancel": true
     },
     {
@@ -90,10 +123,14 @@
     "schema": "schemas/config.json",
     "defaults": {
       "folders": "Inbox, Sent Items",
+      "includeSubfolders": false,
+      "startOutlookIfNeeded": false,
+      "historicalStartDate": "",
+      "syncOverlapDays": 1,
       "lookbackDays": 30,
       "skipSenderPatterns": "noreply@, no-reply@, notifications@",
       "digestSubjectPatterns": "newsletter, digest, notification",
-      "useAiTriage": false,
+      "useAiTriage": true,
       "modelRole": "light",
       "dataClass": "internal"
     }

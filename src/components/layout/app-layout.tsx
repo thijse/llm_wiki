@@ -20,6 +20,8 @@ import { getAppLayoutVisibility } from "./app-layout-visibility"
 import { PanelResizeHandle, panelMaxWidth, panelOuterWidth, panelReserve } from "./panel-resize-handle"
 import { PanelLeftOpen } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { ProjectMenu } from "./project-menu"
+import type { WikiProject } from "@/types/wiki"
 
 const LEFT_PANEL_COLLAPSED_KEY = "llm-wiki:left-panel-collapsed"
 const COLLAPSED_LEFT_PANEL_WIDTH = 36
@@ -28,10 +30,11 @@ const MIN_RIGHT_WIDTH = 250
 
 interface AppLayoutProps {
   onSwitchProject: () => void
+  onSelectProject: (project: WikiProject) => void
 }
 
 /** Draws the main screen and keeps the panel widths within the window. */
-export function AppLayout({ onSwitchProject }: AppLayoutProps) {
+export function AppLayout({ onSwitchProject, onSelectProject }: AppLayoutProps) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const activeView = useWikiStore((s) => s.activeView)
@@ -82,71 +85,78 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
       <div className="flex min-h-0 flex-1">
         <IconSidebar onSwitchProject={onSwitchProject} />
         <div className="relative flex min-w-0 flex-1 overflow-hidden">
-          {showLeftPanel && !leftCollapsed && (
-            <>
-              {/* Left: File tree + Activity */}
-              <div
-                className="flex shrink-0 flex-col overflow-hidden border-r"
-                style={{ width: leftWidth, maxWidth: panelMaxWidth(leftReserve) }}
-              >
-                <div className="flex-1 overflow-hidden">
-                  <SidebarPanel onCollapse={toggleLeftPanel} />
-                </div>
-                <ActivityPanel />
-              </div>
-              <PanelResizeHandle
-                side="left"
-                width={leftWidth}
-                min={MIN_LEFT_WIDTH}
-                reserve={leftReserve}
-                label={t("layout.resizePanel")}
-                onResize={setLeftWidth}
-              />
-            </>
-          )}
-
-          {showLeftPanel && leftCollapsed && (
-            <div className="flex w-9 shrink-0 justify-center border-r bg-muted/20 pt-2">
-              <button
-                type="button"
-                onClick={toggleLeftPanel}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                title={t("layout.showSidebar", "Show sidebar")}
-                aria-label={t("layout.showSidebar", "Show sidebar")}
-              >
-                <PanelLeftOpen className="h-4 w-4" />
-              </button>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex h-9 shrink-0 items-center border-b bg-muted/20 px-2">
+              <ProjectMenu project={project} onSelectProject={onSelectProject} onShowAllProjects={onSwitchProject} />
             </div>
-          )}
+            <div className="relative flex min-h-0 flex-1 overflow-hidden">
+              {/* Left: File tree + Activity */}
+              {showLeftPanel && !leftCollapsed && (
+                <>
+                  <div
+                    className="flex shrink-0 flex-col overflow-hidden border-r"
+                    style={{ width: leftWidth, maxWidth: panelMaxWidth(leftReserve) }}
+                  >
+                    <div className="flex-1 overflow-hidden">
+                      <SidebarPanel onCollapse={toggleLeftPanel} />
+                    </div>
+                    <ActivityPanel />
+                  </div>
+                  <PanelResizeHandle
+                    side="left"
+                    width={leftWidth}
+                    min={MIN_LEFT_WIDTH}
+                    reserve={leftReserve}
+                    label={t("layout.resizePanel")}
+                    onResize={setLeftWidth}
+                  />
+                </>
+              )}
 
-          {/* Center: Chat, wiki preview, or tool view */}
-          <div className="min-w-0 flex-1 overflow-hidden">
-            <ErrorBoundary>
-              <ContentArea />
-            </ErrorBoundary>
-          </div>
+              {showLeftPanel && leftCollapsed && (
+                <div className="flex w-9 shrink-0 justify-center border-r bg-muted/20 pt-2">
+                  <button
+                    type="button"
+                    onClick={toggleLeftPanel}
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    title={t("layout.showSidebar", "Show sidebar")}
+                    aria-label={t("layout.showSidebar", "Show sidebar")}
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
 
-          {/* Right panels */}
-          {hasRightPanel && (
-            <>
-              <PanelResizeHandle
-                side="right"
-                width={rightWidth}
-                min={MIN_RIGHT_WIDTH}
-                reserve={rightReserve}
-                label={t("layout.resizePanel")}
-                onResize={setRightWidth}
-              />
-              <div
-                className="flex shrink-0 flex-col overflow-hidden border-l"
-                style={{ width: rightWidth, maxWidth: panelMaxWidth(rightReserve) }}
-              >
+              {/* Center: Chat, wiki preview, or tool view */}
+              <div className="min-w-0 flex-1 overflow-hidden">
                 <ErrorBoundary>
-                  <ResearchPanel />
+                  <ContentArea />
                 </ErrorBoundary>
               </div>
-            </>
-          )}
+
+              {/* Right panels */}
+              {hasRightPanel && (
+                <>
+                  <PanelResizeHandle
+                    side="right"
+                    width={rightWidth}
+                    min={MIN_RIGHT_WIDTH}
+                    reserve={rightReserve}
+                    label={t("layout.resizePanel")}
+                    onResize={setRightWidth}
+                  />
+                  <div
+                    className="flex shrink-0 flex-col overflow-hidden border-l"
+                    style={{ width: rightWidth, maxWidth: panelMaxWidth(rightReserve) }}
+                  >
+                    <ErrorBoundary>
+                      <ResearchPanel />
+                    </ErrorBoundary>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

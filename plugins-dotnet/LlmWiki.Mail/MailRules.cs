@@ -4,10 +4,9 @@ using System.Text.RegularExpressions;
 namespace LlmWiki.Mail;
 
 /// <summary>
-/// The mail rules the user can edit in <c>.llm-wiki/mail-rules.json</c>. Each rule matches a regular expression
-/// against the sender, the subject or the body of one message and says what to do with it: leave it out
-/// ("skip"), put it in the weekly digest ("digest"), or tell the triage step that the user wants it kept ("keep").
-/// These rules run before any model is asked, so they cost nothing.
+/// The mail rules the user can edit in <c>.llm-wiki/mail-rules.json</c>. They are a configurable prefilter:
+/// each rule matches a regular expression against one message before the connector asks an AI model. A rule can
+/// leave the message out ("skip"), put it in the weekly digest ("digest"), or tell triage it matters ("keep").
 /// </summary>
 public sealed record MailRule(string Field, string Pattern, string Action, string? Note = null)
 {
@@ -82,6 +81,7 @@ public static class MailRules
         "  \"action\": \"skip\" (leave the message out), \"digest\" (one line in the weekly mail digest) or",
         "            \"keep\" (tell the AI filter you want it kept).",
         "  \"note\": why the rule exists; a keep rule's note is shown to the AI filter.",
+        "Example: { \"field\": \"subject\", \"pattern\": \"routine report\", \"action\": \"digest\", \"note\": \"Routine mail\" }.",
         "The first matching skip or digest rule wins. Comments and trailing commas are allowed.",
     };
 

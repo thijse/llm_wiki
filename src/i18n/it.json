@@ -30,6 +30,9 @@
     "settings": "Impostazioni",
     "settingsShortcut": " (Cmd/Ctrl+,)",
     "switchProject": "Cambia progetto",
+    "allProjects": "Tutti i progetti...",
+    "noOtherProjects": "Nessun altro progetto recente",
+    "currentProject": "Progetto corrente: {{name}}",
     "updateAvailable": "Aggiornamento disponibile",
     "updateAvailableSuffix": " · aggiorna"
   },
@@ -44,6 +47,8 @@
   "welcome": {
     "newProject": "Nuovo progetto",
     "openProject": "Apri progetto",
+    "returnToProject": "Torna a {{name}}",
+    "currentProject": "Progetto corrente: {{name}}",
     "recentProjects": "Progetti recenti",
     "folderMissing": "Cartella non trovata",
     "forgetProject": "Rimuovi dall'elenco e cancella le impostazioni di questo progetto",
@@ -499,6 +504,28 @@
     "issues": "{{count}} problema",
     "issues_plural": "{{count}} problemi"
   },
+  "suggestionsReview": {
+    "title": "Regole suggerite",
+    "description": "Un plugin le propone dopo aver visto più volte lo stesso tipo di elemento. Accetta aggiunge la regola al file del plugin; Ignora rimuove la proposta.",
+    "groupHeading": "{{plugin}}: per {{target}}",
+    "accept": "Accetta",
+    "dismiss": "Ignora",
+    "evidence": "In base a:",
+    "chooseOption": "Come riconoscerla (dalla più precisa):",
+    "pattern": "Espressione per {{field}} ({{action}}); puoi modificarla:",
+    "invalidPattern": "Non è un'espressione regolare valida.",
+    "matches": "corrisponde",
+    "noMatch": "non corrisponde",
+    "noneLeft": "Nessun suggerimento da rivedere.",
+    "applyTitle": "{{plugin}}: applica {{target}} agli elementi già importati",
+    "applyHint": "Controlla prima quanti file importati le regole attuali rimuoverebbero o ricostruirebbero, e chiede conferma prima di cambiare qualcosa.",
+    "applyButton": "Controlla e applica...",
+    "applyChecking": "In corso...",
+    "applyNothing": "Le regole attuali non cambiano nulla negli elementi già importati.",
+    "applyConfirmTitle": "Applicare le regole agli elementi importati?",
+    "applyConfirm": "{{removed}} file importati verrebbero rimossi dal wiki, con le pagine create solo da essi. {{rebuilt}} file verrebbero ricostruiti senza i messaggi corrispondenti e {{digest}} messaggi passerebbero al riepilogo settimanale. I messaggi restano nella copia locale del plugin: per riportarli, rimuovi la regola ed esegui Ricostruisci dalla cache.",
+    "applyConfirmButton": "Applica"
+  },
   "triageReview": {
     "title": "Posta da classificare",
     "description": "Elementi incerti tenuti fuori da raw/sources/ dopo i controlli automatici. La tua scelta blocca il giudizio e istruisce le esecuzioni future.",
@@ -515,7 +542,7 @@
     }
   },
   "review": {
-    "tabs": { "items": "Da revisionare ({{count}})", "people": "Persone ({{count}})", "triage": "Classificazione", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
+    "tabs": { "items": "Da revisionare ({{count}})", "people": "Persone ({{count}})", "triage": "Classificazione", "suggestions": "Suggerimenti ({{count}})", "lint": "Risultati del lint ({{count}})", "duplicates": "Duplicati ({{count}})" },
     "title": "Revisione",
     "clearResolved": "Rimuovi i risolti",
     "refresh": "Aggiorna",
@@ -1656,6 +1683,10 @@
     "processing": "Elaborazione: {{title}}",
     "done": "Completato: {{title}}",
     "clearCompleted": "Rimuovi i completati",
+    "queueTab": "Coda",
+    "runStarted": "Avviata",
+    "stopRun": "Ferma",
+    "runsActive": "Attività in corso: {{count}}",
     "ingestQueue": "Coda di elaborazione",
     "ingestQueuePaused": "Coda di elaborazione (in pausa)",
     "pauseQueue": "Pausa",

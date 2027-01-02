@@ -8,6 +8,36 @@
       "help": "Lists which folders in your open Classic Outlook desktop app are scanned for emails, separated by commas. By default it reads 'Inbox, Sent Items' so both incoming mail and your own replies are included in each monthly email thread inside raw/sources/mail/.",
       "default": "Inbox, Sent Items"
     },
+    "includeSubfolders": {
+      "type": "boolean",
+      "title": "Include folders below these folders",
+      "description": "Also reads every nested folder under each selected Outlook folder.",
+      "help": "When this is on, the connector reads each selected Outlook folder and every folder below it. Use it for a project folder whose subfolders change over time. Leave it off to scan only the exact folders named above. It is off by default so Inbox and Sent Items do not unexpectedly include their subfolders.",
+      "default": false
+    },
+    "startOutlookIfNeeded": {
+      "type": "boolean",
+      "title": "Open Classic Outlook when needed",
+      "description": "Start Classic Outlook if it is closed when a mail sync begins.",
+      "help": "When this is on, the connector starts outlook.exe if Classic Outlook is not already running, then waits up to two minutes for its normal desktop session to be ready. It does not close Outlook after the sync. Leave this off (the default) if you want mail capture to run only while Outlook is already open.",
+      "default": false
+    },
+    "historicalStartDate": {
+      "type": "string",
+      "title": "Historical import start date",
+      "description": "Earliest date for the separate Backfill Outlook mail action, in YYYY-MM-DD format.",
+      "help": "Use this only when you choose Backfill Outlook mail from the activity actions. For example, enter 2026-01-01 to import mail from that date onward. The normal scheduled sync does not repeatedly scan this historical range. You can move this date earlier later and run Backfill Outlook mail again to add older messages.",
+      "default": ""
+    },
+    "syncOverlapDays": {
+      "type": "integer",
+      "title": "Ongoing sync overlap (days)",
+      "description": "How many recent days to re-read on each normal sync.",
+      "help": "Normal syncs re-read this small recent window before the saved checkpoint so delayed mail and updates to active conversations are not missed. Existing message identifiers and deterministic files prevent duplicates. The default is 1 day. This does not control historical imports.",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 30
+    },
     "skipSenderPatterns": {
       "type": "string",
       "title": "Skipped sender patterns",

@@ -360,19 +360,18 @@ describe("Separate multi-connector plugins and after-activity triggers", () => {
 
     // Wait for teams-chats to run automatically via afterActivities. The chained run starts a Node process,
     // which can take several seconds when the whole test suite runs at once.
+    // The run writes the chat files and the digest one after the other, so wait for both.
     const deadline = Date.now() + 20_000
+    const digestPath = path.join(projectDir, "raw/sources/teams/teams-digest-2026-w48.md")
     let chatFiles: string[] = []
+    let digestExists = false
     while (Date.now() < deadline) {
-      const monthDir = path.join(projectDir, "raw/sources/teams/2026-11")
-      chatFiles = await fs.readdir(monthDir).catch(() => [])
-      if (chatFiles.length > 0) break
+      chatFiles = await fs.readdir(path.join(projectDir, "raw/sources/teams/2026-11")).catch(() => [])
+      digestExists = await fs.stat(digestPath).then(() => true).catch(() => false)
+      if (digestExists && chatFiles.some((f) => f.includes("chat-with-sara-lind"))) break
       await new Promise((r) => setTimeout(r, 100))
     }
     expect(chatFiles.some((f) => f.includes("chat-with-sara-lind"))).toBe(true)
-    const digestExists = await fs
-      .stat(path.join(projectDir, "raw/sources/teams/teams-digest-2026-w48.md"))
-      .then(() => true)
-      .catch(() => false)
     expect(digestExists).toBe(true)
 
     // Also verify ai-chats-importer writes dated AI chat source Markdown.

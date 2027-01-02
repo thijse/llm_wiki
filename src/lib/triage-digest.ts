@@ -84,9 +84,8 @@ export function renderDigest(pluginId: string, week: string, entries: readonly T
     "public",
   )
   const title = `${pluginId} digest ${week.toUpperCase()}`
+  // Source submission adds the title as the page heading, so the body starts with the intro line.
   const lines = [
-    `# ${title}`,
-    "",
     "Short items that were judged worth a line but not a page of their own.",
     "",
     ...sorted.map((e) => `- **${e.date ?? "undated"}** ${e.title}: ${e.summary}`),

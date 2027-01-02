@@ -4,8 +4,11 @@
  *
  * The user can pause and resume the queue, reorder waiting files, retry, cancel or remove tasks one by one
  * or as a selection, retry or ignore failed file changes, and open the pages an activity wrote.
+ *
+ * Other activities that are running now, such as a plugin import, each get a tab next to the queue; the
+ * tab goes away when the run ends.
  */
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import {
   ChevronUp, ChevronDown, Loader2, CheckCircle2, AlertCircle,
   FileText, Users, Lightbulb, BookOpen, GitMerge, BarChart3, HelpCircle, Layout,
@@ -47,6 +50,8 @@ import {
 } from "@/commands/file-sync"
 import { inferWikiTypeFromPath, wikiTypeLabel } from "@/lib/wiki-page-types"
 import { normalizeSourceWatchConfig } from "@/lib/source-watch-config"
+import { useRunStore } from "@/stores/run-store"
+import { ActivityTabStrip, QUEUE_TAB, RunTabContent, runsWithOwnTab } from "./activity-run-tabs"
 
 const FILE_TYPE_ICONS: Record<string, typeof FileText> = {
   sources: BookOpen,
@@ -75,6 +80,75 @@ const WIKI_TYPE_ICON_KEYS: Record<string, keyof typeof FILE_TYPE_ICONS> = {
 }
 
 const MAX_VISIBLE_QUEUE_TASKS = 300
+
+const PANEL_HEIGHT_KEY = "llm-wiki:activity-panel-height"
+const DEFAULT_PANEL_HEIGHT = 256
+const MIN_PANEL_HEIGHT = 80
+const HEIGHT_KEY_STEP = 32
+
+/** The list height the user last chose, or the default. */
+function loadPanelHeight(): number {
+  const saved = Number(localStorage.getItem(PANEL_HEIGHT_KEY))
+  return Number.isFinite(saved) && saved >= MIN_PANEL_HEIGHT ? saved : DEFAULT_PANEL_HEIGHT
+}
+
+/** Keeps a dragged height between the minimum and most of the window. */
+function clampPanelHeight(height: number, windowHeight: number): number {
+  return Math.round(Math.max(MIN_PANEL_HEIGHT, Math.min(windowHeight * 0.8, height)))
+}
+
+/** The line above the panel that the user drags up or down (or moves with the arrow keys) to change its height. */
+function HeightResizeHandle({ height, label, onResize, onDone }: {
+  height: number
+  label: string
+  onResize: (height: number) => void
+  onDone: (height: number) => void
+}) {
+  const dragRef = useRef<{ y: number; height: number; last: number } | null>(null)
+  const endDrag = () => {
+    if (!dragRef.current) return
+    onDone(dragRef.current.last)
+    dragRef.current = null
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+  }
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={label}
+      aria-valuenow={Math.round(height)}
+      aria-valuemin={MIN_PANEL_HEIGHT}
+      tabIndex={0}
+      className="h-1.5 cursor-row-resize bg-border/40 transition-colors hover:bg-primary/30 focus-visible:bg-primary/40 focus-visible:outline-none active:bg-primary/40"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        dragRef.current = { y: event.clientY, height, last: height }
+        event.currentTarget.setPointerCapture(event.pointerId)
+        document.body.style.cursor = "row-resize"
+        document.body.style.userSelect = "none"
+      }}
+      onPointerMove={(event) => {
+        if (!dragRef.current) return
+        // Dragging up makes the panel taller.
+        const next = clampPanelHeight(dragRef.current.height + dragRef.current.y - event.clientY, window.innerHeight)
+        dragRef.current.last = next
+        onResize(next)
+      }}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+        event.preventDefault()
+        const next = clampPanelHeight(height + (event.key === "ArrowUp" ? HEIGHT_KEY_STEP : -HEIGHT_KEY_STEP), window.innerHeight)
+        onResize(next)
+        onDone(next)
+      }}
+    />
+  )
+}
 
 /** Writes a failed queue action, such as a retry or cancel, to the console. */
 function reportQueueActionError(error: unknown): void {
@@ -109,9 +183,16 @@ export function ActivityPanel() {
   const setFileSyncTasks = useFileSyncStore((s) => s.setTasks)
   const fileSyncError = useFileSyncStore((s) => s.lastError)
   const [expanded, setExpanded] = useState(false)
+  const [bodyHeight, setBodyHeight] = useState(() => loadPanelHeight())
   const [queueTasks, setQueueTasks] = useState<IngestTask[]>(() => [...getQueue()])
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set())
   const prevRunningRef = useRef(0)
+  const runs = useRunStore((s) => s.runs)
+  const tabRuns = useMemo(() => runsWithOwnTab(runs, project?.path), [runs, project?.path])
+  const [selectedTab, setSelectedTab] = useState(QUEUE_TAB)
+  // A finished run's tab disappears; the queue tab is then shown again.
+  const selectedRun = tabRuns.find((r) => r.id === selectedTab)
+  const prevTabRunsRef = useRef(0)
 
   const runningCount = items.filter((i) => i.status === "running").length
   const hasItems = items.length > 0
@@ -277,18 +358,26 @@ export function ActivityPanel() {
       .catch((err) => useFileSyncStore.getState().setLastError(String(err)))
   }, [project, setFileSyncTasks])
 
-  // Auto-expand when a new task starts running
+  // Open only when work starts or first appears, so the user can still fold the panel while it runs.
   useEffect(() => {
-    if (runningCount > 0 && prevRunningRef.current === 0) {
-      setExpanded(true)
-    }
-    if ((hasQueue || hasFileSync) && !expanded) {
-      setExpanded(true)
-    }
+    if (runningCount > 0 && prevRunningRef.current === 0) setExpanded(true)
     prevRunningRef.current = runningCount
-  }, [runningCount, hasQueue, hasFileSync, expanded])
+  }, [runningCount])
 
-  if (!hasItems && !hasQueue && !hasFileSync) return null
+  const hasPendingWork = hasQueue || hasFileSync
+  const prevPendingWorkRef = useRef(false)
+  useEffect(() => {
+    if (hasPendingWork && !prevPendingWorkRef.current) setExpanded(true)
+    prevPendingWorkRef.current = hasPendingWork
+  }, [hasPendingWork])
+
+  // Open the panel when another activity starts, so its new tab is visible.
+  useEffect(() => {
+    if (tabRuns.length > prevTabRunsRef.current) setExpanded(true)
+    prevTabRunsRef.current = tabRuns.length
+  }, [tabRuns.length])
+
+  if (!hasItems && !hasQueue && !hasFileSync && tabRuns.length === 0) return null
 
   const latestItem = items[0]
 
@@ -313,11 +402,13 @@ export function ActivityPanel() {
     statusText = `File sync: ${fileSyncFailed} failed`
   } else if (fileSyncError) {
     statusText = "File sync failed"
+  } else if (tabRuns.length > 0) {
+    statusText = t("activity.runsActive", { count: tabRuns.length })
   } else {
     statusText = `Done: ${latestItem?.title ?? "All tasks complete"}`
   }
 
-  const isActive = runningCount > 0 || queueSummary.processing > 0 || queueSummary.pending > 0 || fileSyncProcessing > 0 || fileSyncPending > 0
+  const isActive = tabRuns.length > 0 || runningCount > 0 || queueSummary.processing > 0 || queueSummary.pending > 0 || fileSyncProcessing > 0 || fileSyncPending > 0
   const orderedQueueTasks = [
     ...queueTasks.filter((task) => task.status === "processing"),
     ...queueTasks.filter((task) => task.status === "pending"),
@@ -328,6 +419,14 @@ export function ActivityPanel() {
 
   return (
     <div className="border-t bg-muted/30">
+      {expanded && (
+        <HeightResizeHandle
+          height={bodyHeight}
+          label={t("layout.resizePanel")}
+          onResize={setBodyHeight}
+          onDone={(h) => localStorage.setItem(PANEL_HEIGHT_KEY, String(Math.round(h)))}
+        />
+      )}
       <button
         onClick={() => setExpanded(!expanded)}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent/50"
@@ -349,8 +448,16 @@ export function ActivityPanel() {
         )}
       </button>
 
-      {expanded && (
-        <div className="max-h-64 overflow-y-auto border-t">
+      {expanded && tabRuns.length > 0 && (
+        <ActivityTabStrip runs={tabRuns} selected={selectedRun ? selectedRun.id : QUEUE_TAB} onSelect={setSelectedTab} />
+      )}
+      {expanded && selectedRun && (
+        <div className="overflow-y-auto" style={{ maxHeight: bodyHeight }}>
+          <RunTabContent run={selectedRun} />
+        </div>
+      )}
+      {expanded && !selectedRun && (
+        <div className="overflow-y-auto border-t" style={{ maxHeight: bodyHeight }}>
           {queueSummary.persistenceError && (
             <div role="alert" className="flex items-start gap-2 border-b border-border/50 px-3 py-1.5 text-[10px] text-destructive">
               <span className="min-w-0 flex-1 break-words">{queueSummary.persistenceError}</span>

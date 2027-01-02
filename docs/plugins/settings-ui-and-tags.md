@@ -75,7 +75,8 @@ If your plugin depends on a JSON rulebook or mapping file (for example `.llm-wik
 1. Declare the file in `managedFiles` in `plugin.json` with `id`, `title`, `path`, `scope` (`"project"` for `.llm-wiki/*.json` or `"plugin"` for cross-project files), `description`, `help`, `defaultHeader`, and `defaultContent`.
 2. Write `defaultHeader` in plain, everyday English explaining what the file controls, what each field means, an example entry, and what happens when left at its default (for example `[]`).
 3. LLM Wiki automatically renders a collapsible **Data and rule files** editor inside the plugin's Settings panel with hover help, syntax validation (`parseCommentedJson`), **Reload**, **Restore default**, and **Save file**.
-4. Both the UI editor and `files.write` / `stringifyCommentedJson` preserve `//` and `/* ... */` comments (the top explanatory header, property comments, per-rule `"id"` comments, and trailing comments) across programmatic updates.
+4. When the plugin proposes entries for such a file (for example suggested mail rules), put them in a second managed file with `suggestsFor` (see [manifest-and-hooks.md](manifest-and-hooks.md#managed-data-and-rule-files-managedfiles)). The user then accepts or dismisses them on the Review page instead of copying JSON by hand.
+5. Both the UI editor and `files.write` / `stringifyCommentedJson` preserve `//` and `/* ... */` comments (the top explanatory header, property comments, per-rule `"id"` comments, and trailing comments) across programmatic updates.
 
 ## Publishing tags, people, projects, and data class
 

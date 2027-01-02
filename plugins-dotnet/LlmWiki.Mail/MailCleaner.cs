@@ -146,15 +146,18 @@ public static partial class MailCleaner
     {
         var trimmed = lines[i].Trim();
         if (trimmed.StartsWith("-----Original Message-----", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("-----Original Appointment-----", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("---------- Forwarded message", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("________________________________", StringComparison.Ordinal))
         {
             return true;
         }
-        return trimmed.StartsWith("From:", StringComparison.OrdinalIgnoreCase) &&
-               i + 1 < lines.Length &&
-               (lines[i + 1].TrimStart().StartsWith("Sent:", StringComparison.OrdinalIgnoreCase) ||
-                lines[i + 1].TrimStart().StartsWith("Date:", StringComparison.OrdinalIgnoreCase));
+        // English and Dutch Outlook header blocks ("Van:" / "Verzonden:").
+        var next = i + 1 < lines.Length ? lines[i + 1].TrimStart() : string.Empty;
+        return (trimmed.StartsWith("From:", StringComparison.OrdinalIgnoreCase) &&
+                (next.StartsWith("Sent:", StringComparison.OrdinalIgnoreCase) || next.StartsWith("Date:", StringComparison.OrdinalIgnoreCase))) ||
+               (trimmed.StartsWith("Van:", StringComparison.OrdinalIgnoreCase) &&
+                (next.StartsWith("Verzonden:", StringComparison.OrdinalIgnoreCase) || next.StartsWith("Datum:", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>

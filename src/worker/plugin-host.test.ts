@@ -158,6 +158,32 @@ describe("plugin manifest, resources, and host execution", () => {
       }),
     ).toThrow(/inside the plugin folder/)
 
+    // A suggestions file must point at another managed file of the same plugin.
+    const withSuggestions = (target: string) => ({
+      manifestVersion: 1,
+      id: "rules-plugin",
+      name: "Rules",
+      version: "0.1.0",
+      runtime: { kind: "node", entry: "worker.mjs" },
+      managedFiles: [
+        { id: "rules", title: "Rules", path: ".llm-wiki/rules.json" },
+        { id: "rule-ideas", title: "Ideas", path: ".llm-wiki/rule-ideas.json", suggestsFor: { file: target, list: "rules" } },
+      ],
+    })
+    expect(parsePluginManifest(withSuggestions("rules")).managedFiles?.[1].suggestsFor).toEqual({ file: "rules", list: "rules" })
+    expect(() => parsePluginManifest(withSuggestions("missing"))).toThrow(/another managed file/)
+    expect(() => parsePluginManifest(withSuggestions("rule-ideas"))).toThrow(/another managed file/)
+    const withApply = (command: string) => ({
+      ...withSuggestions("rules"),
+      commands: [{ id: "run", title: "Run" }, { id: "apply-rules", title: "Apply" }],
+      managedFiles: [
+        { id: "rules", title: "Rules", path: ".llm-wiki/rules.json" },
+        { id: "rule-ideas", title: "Ideas", path: ".llm-wiki/rule-ideas.json", suggestsFor: { file: "rules", list: "rules", applyCommand: command } },
+      ],
+    })
+    expect(parsePluginManifest(withApply("apply-rules")).managedFiles?.[1].suggestsFor?.applyCommand).toBe("apply-rules")
+    expect(() => parsePluginManifest(withApply("missing"))).toThrow(/is not a command/)
+
     expect(checkNodeVersionRequirement(">=99.0.0", "22.14.0").ok).toBe(false)
     expect(checkNodeVersionRequirement(">=22.0.0", "22.14.0").ok).toBe(true)
     expect(validatePromptPlaceholders("Hello {{project}} and {{unknown_var}}")).toEqual(["unknown_var"])

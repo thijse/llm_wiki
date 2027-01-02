@@ -10,6 +10,7 @@ describe("Review page tabs", () => {
   it("shows the people-review, triage-review, lint, and duplicates views as tabs, everything else as the review list", () => {
     expect(reviewTabFor("people-review")).toBe("people")
     expect(reviewTabFor("triage-review")).toBe("triage")
+    expect(reviewTabFor("suggestions-review")).toBe("suggestions")
     expect(reviewTabFor("lint")).toBe("lint")
     expect(reviewTabFor("duplicates")).toBe("duplicates")
     expect(reviewTabFor("review")).toBe("review")

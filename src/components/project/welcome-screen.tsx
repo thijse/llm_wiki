@@ -21,6 +21,8 @@ import { useAppDialog } from "@/stores/app-dialog-store"
 import { UI_LANGUAGES, normalizeUiLanguage } from "@/i18n/language"
 
 interface WelcomeScreenProps {
+  currentProject: WikiProject | null
+  onReturnToProject: () => void
   onCreateProject: () => void
   onOpenProject: () => void
   onSelectProject: (project: WikiProject) => void
@@ -28,6 +30,8 @@ interface WelcomeScreenProps {
 
 /** Draws the welcome screen and checks which recent project folders are missing. */
 export function WelcomeScreen({
+  currentProject,
+  onReturnToProject,
   onCreateProject,
   onOpenProject,
   onSelectProject,
@@ -127,6 +131,12 @@ export function WelcomeScreen({
         </div>
 
         <div className="flex gap-3">
+          {currentProject && (
+            <Button variant="outline" onClick={onReturnToProject}>
+              <FolderOpen className="mr-2 h-4 w-4" />
+              {t("welcome.returnToProject", { name: currentProject.name })}
+            </Button>
+          )}
           <Button onClick={onCreateProject}>
             <Plus className="mr-2 h-4 w-4" />
             {t("welcome.newProject")}
@@ -136,6 +146,12 @@ export function WelcomeScreen({
             {t("welcome.openProject")}
           </Button>
         </div>
+
+        {currentProject && (
+          <p className="max-w-md text-center text-xs text-muted-foreground" title={currentProject.path}>
+            {t("welcome.currentProject", { name: currentProject.name })}
+          </p>
+        )}
 
         {recentProjects.length > 0 && (
           <div className="w-full max-w-md">

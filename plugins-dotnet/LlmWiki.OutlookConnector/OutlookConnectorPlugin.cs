@@ -42,12 +42,21 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
         var common = ConnectorHelpers.ReadCommonConnectorConfig(context);
         var folders = ConnectorHelpers.SplitCsvList(context.GetConfigString("folders", "Inbox, Sent Items")).ToList();
         if (folders.Count == 0) folders.Add("Inbox");
+        var includeSubfolders = context.GetConfigBool("includeSubFolders", false);
+        var startOutlookIfNeeded = context.GetConfigBool("startOutlookIfNeeded", false);
+        var overlapDays = Math.Clamp(context.GetConfigInt("syncOverlapDays", 1), 0, 30);
+        var isBackfill = context.Command.Equals("backfill", StringComparison.OrdinalIgnoreCase);
 
         var skipSenders = ConnectorHelpers.SplitCsvList(context.GetConfigString("skipSenderPatterns", "noreply@, no-reply@, notifications@"));
         var digestSubjects = ConnectorHelpers.SplitCsvList(context.GetConfigString("digestSubjectPatterns", "newsletter, digest, notification"));
-
-        var sinceUtc = await context.ReadCursorUtcAsync("lastReceivedUtc", common.LookbackDays, cancellationToken)
-            .ConfigureAwait(false);
+        var historicalStartUtc = ReadHistoricalStartDate(context);
+        var normalCursorUtc = isBackfill
+            ? (DateTimeOffset?)null
+            : await context.ReadCursorUtcAsync("lastReceivedUtc", common.LookbackDays, cancellationToken).ConfigureAwait(false);
+        var sinceUtc = isBackfill
+            ? historicalStartUtc ?? throw new PluginConfigurationException(
+                "Choose a Historical import start date in Settings before running the Outlook mail backfill.")
+            : normalCursorUtc!.Value.AddDays(-overlapDays);
 
         var noFetch = context.Command.Equals("re-render", StringComparison.OrdinalIgnoreCase) ||
                       (context.Input.ValueKind == JsonValueKind.Object &&
@@ -56,6 +65,10 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
 
         var userRules = await ReadMailRulesAsync(context, cancellationToken).ConfigureAwait(false);
         var rules = new MailFilterRules(skipSenders, digestSubjects, common.DataClass, Rules: userRules);
+        if (context.Command.Equals("apply-rules", StringComparison.OrdinalIgnoreCase))
+        {
+            return await ApplyRulesAsync(context, rules, userRules, common.UseAiTriage, cancellationToken).ConfigureAwait(false);
+        }
         IReadOnlyList<MailMessageItem> messages;
         IReadOnlyList<MailMessageItem> renderMessages;
         if (noFetch)
@@ -73,9 +86,9 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
         }
         else
         {
-            context.Progress($"Reading messages newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC");
+            context.Progress($"Reading messages newer than {sinceUtc:yyyy-MM-dd HH:mm} UTC{(includeSubfolders ? " from selected folders and their subfolders" : string.Empty)}");
             messages = ExtractFixtureMessagesIfProvided(context.Input, sinceUtc)
-                       ?? _reader.ReadMessagesSince(folders, sinceUtc, cancellationToken);
+                       ?? _reader.ReadMessagesSince(folders, sinceUtc, cancellationToken, includeSubfolders, startOutlookIfNeeded);
             if (!context.DryRun)
             {
                 messages = await ProcessAttachmentsAsync(context, messages, common.DataClass, cancellationToken)
@@ -116,12 +129,127 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
         }
 
         var built = MailGrouping.BuildSourceRecordsWithMessages(renderMessages, rules);
-        var rawRecords = built.Select(b => b.Record).ToList();
+        var (records, decisions) = await TriageAsync(context, built, userRules, common.UseAiTriage, cancellationToken).ConfigureAwait(false);
 
-        // Triage: the rules above already left out known noise. The host now hides secrets, drops bulk mail,
-        // reuses earlier verdicts and, when AI filtering is on, asks the model with this plugin's prompt.
-        // The plugin's own weekly digests are already a summary, so they skip triage.
+        var newestFetchedUtc = messages.Count > 0 ? messages.Max(m => m.ReceivedUtc) : sinceUtc;
+        // A backfill must not move the normal sync cursor backwards. If this is the first run, it establishes
+        // the cursor at the newest fetched message so the following scheduled run starts from current mail.
+        var existingCursorUtc = isBackfill
+            ? await ReadStoredCursorUtcAsync(context, cancellationToken).ConfigureAwait(false)
+            : null;
+        var checkpointUtc = existingCursorUtc is { } existing && existing > newestFetchedUtc
+            ? existing
+            : newestFetchedUtc;
+        var checkpointIso = checkpointUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        var nextState = !noFetch && messages.Count > 0
+            ? new { lastReceivedUtc = checkpointIso }
+            : null;
+
+        if (!context.DryRun && !noFetch && built.Count > 0)
+        {
+            await UpdateRuleSuggestionsAsync(context, built, decisions, userRules, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ConnectorHelpers.SubmitConnectorBatchAsync(
+            context,
+            records: records,
+            checkpoint: checkpointIso,
+            itemLabel: "message",
+            emptyLabel: isBackfill ? "Outlook message in the selected historical range" : "Outlook message",
+            totalSourceItems: messages.Count,
+            listingMode: "cursor",
+            nextState: nextState,
+            ct: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Applies the current mail rules to all saved messages. Thread files that the rules now leave out entirely
+    /// are removed from the wiki, threads that lose some messages are rebuilt, and newly digested messages go to
+    /// their weekly digest. A dry run only counts what would change. Nothing is read from Outlook.
+    /// </summary>
+    private async Task<PluginCommandOutput> ApplyRulesAsync(
+        PluginRunContext context,
+        MailFilterRules rules,
+        IReadOnlyList<MailRule> userRules,
+        bool useAiTriage,
+        CancellationToken ct)
+    {
+        context.Progress("Applying the mail rules to mail imported earlier");
+        var cached = new List<MailMessageItem>();
+        foreach (var item in await context.Staging.ListAsync(ct).ConfigureAwait(false))
+        {
+            var msg = item.Data.Deserialize<MailMessageItem>(PluginJson.Options);
+            if (msg is not null) cached.Add(msg);
+        }
+        // Only files the wiki still has count; a thread that triage left out was never written.
+        var everything = new MailFilterRules(Array.Empty<string>(), Array.Empty<string>(), rules.DataClass, rules.MaxBucketChars);
+        var existing = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var b in MailGrouping.BuildSourceRecordsWithMessages(cached, everything))
+        {
+            if (!b.Record.Id.StartsWith("mail:", StringComparison.Ordinal)) continue;
+            var status = await context.Sources.StatusAsync(b.Record.Id, ct).ConfigureAwait(false);
+            if (status.TryGetProperty("accepted", out var acc) && acc.ValueKind == JsonValueKind.True) existing.Add(b.Record.Id);
+        }
+        var plan = MailGrouping.PlanRulesApply(cached, rules, existing);
+        var removedMessages = plan.Removed.Sum(r => r.Messages.Count);
+        var stats = new Dictionary<string, double>
+        {
+            ["threadsRemoved"] = plan.Removed.Count,
+            ["threadsRebuilt"] = plan.Rebuilt.Count,
+            ["messagesInRemovedThreads"] = removedMessages,
+            ["messagesToDigest"] = plan.MovedToDigest,
+        };
+        foreach (var r in plan.Removed)
+        {
+            context.Log($"{(context.DryRun ? "Would remove" : "Removing")}: {r.Record.Title} ({r.Messages.Count} message(s))");
+        }
+        foreach (var r in plan.Rebuilt)
+        {
+            context.Log($"{(context.DryRun ? "Would rebuild" : "Rebuilding")} without the matching messages: {r.Record.Title}");
+        }
+        var counts = $"{plan.Removed.Count} thread file(s) removed, {plan.Rebuilt.Count} rebuilt, {plan.MovedToDigest} message(s) moved to the weekly digest";
+        if (context.DryRun || (plan.Removed.Count == 0 && plan.Rebuilt.Count == 0))
+        {
+            return new PluginCommandOutput(
+                Summary: plan.Removed.Count == 0 && plan.Rebuilt.Count == 0
+                    ? "The mail rules change nothing in mail imported earlier"
+                    : $"Preview: {counts}",
+                Stats: stats);
+        }
+
+        var (rebuiltRecords, _) = await TriageAsync(context, plan.Rebuilt, userRules, useAiTriage, ct).ConfigureAwait(false);
+        var keptIds = rebuiltRecords.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        // A rebuilt thread that triage now leaves out is removed too, like a new thread it would not import.
+        var deleted = plan.Removed.Select(r => r.Record.Id)
+            .Concat(plan.Rebuilt.Select(r => r.Record.Id).Where(id => !keptIds.Contains(id)))
+            .ToList();
+        context.Progress($"Removing {deleted.Count} and updating {rebuiltRecords.Count + plan.Digests.Count} source file(s)", 1, 1);
+        var result = await context.Sources.SubmitAsync(
+            new PluginSourceBatchRequest(
+                Records: rebuiltRecords.Concat(plan.Digests).ToList(),
+                ListingMode: "cursor",
+                DeletedIds: deleted),
+            ct).ConfigureAwait(false);
+        return new PluginCommandOutput(
+            Summary: $"Applied the mail rules: {counts}. {result.DeletedPaths?.Count ?? 0} file(s) removed from the wiki.",
+            Stats: stats);
+    }
+
+    /// <summary>
+    /// Triage: the rules already left out known noise. The host hides secrets, drops bulk mail, reuses earlier
+    /// verdicts and, when AI filtering is on, asks the model with this plugin's prompt. The plugin's own weekly
+    /// digests are already a summary, so they skip triage. Returns the records to submit and the decisions.
+    /// </summary>
+    private static async Task<(IReadOnlyList<PluginSourceRecord> Records, IReadOnlyList<PluginTriageDecision> Decisions)> TriageAsync(
+        PluginRunContext context,
+        IReadOnlyList<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)> built,
+        IReadOnlyList<MailRule> userRules,
+        bool useAiTriage,
+        CancellationToken cancellationToken)
+    {
+        var rawRecords = built.Select(b => b.Record).ToList();
         IReadOnlyList<PluginSourceRecord> records = rawRecords;
+        IReadOnlyList<PluginTriageDecision> decisions = Array.Empty<PluginTriageDecision>();
         var toTriage = built.Where(b => !IsDigest(b.Record)).ToList();
         if (toTriage.Count > 0 && !context.DryRun)
         {
@@ -150,8 +278,8 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                     DigestLine: MailGrouping.DigestLine(b.Messages));
             }).ToList();
 
-            var decisions = await context.Sources.TriageAsync(
-                new PluginTriageRequest(candidates, common.UseAiTriage, PromptId: "triage"),
+            decisions = await context.Sources.TriageAsync(
+                new PluginTriageRequest(candidates, useAiTriage, PromptId: "triage"),
                 cancellationToken).ConfigureAwait(false);
             var byId = decisions.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
@@ -170,7 +298,7 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
                 var dropped = (dec.Verdict.AttachmentNotes ?? Array.Empty<PluginTriageAttachmentNote>())
                     .Where(a => !a.Keep).Select(a => a.Name).ToList();
                 redacted = MailGrouping.RemoveAttachmentSections(redacted, dropped);
-                var content = !string.IsNullOrWhiteSpace(dec.InShortBlock) ? $"{dec.InShortBlock}\n\n{redacted}" : redacted;
+                var content = MailGrouping.InsertAfterHeading(redacted, dec.InShortBlock);
                 // People the model found in the text (for example named in a message) join the participants,
                 // so the people directory and the name resolver see them too.
                 var people = (rec.People ?? Array.Empty<string>())
@@ -181,20 +309,52 @@ public sealed class OutlookConnectorPlugin : ILlmWikiPlugin
             }
             records = filtered;
         }
+        return (records, decisions);
+    }
 
-        var nextCursorUtc = messages.Count > 0 ? messages.Max(m => m.ReceivedUtc) : sinceUtc;
-        var checkpointIso = nextCursorUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+    /// <summary>Reads the optional calendar date that defines an explicit historical mail import.</summary>
+    private static DateTimeOffset? ReadHistoricalStartDate(PluginRunContext context)
+    {
+        var text = context.GetConfigString("historicalStartDate").Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        }
+        throw new PluginConfigurationException(
+            "Historical import start date must use YYYY-MM-DD, for example 2026-01-01.");
+    }
 
-        return await ConnectorHelpers.SubmitConnectorBatchAsync(
-            context,
-            records: records,
-            checkpoint: checkpointIso,
-            itemLabel: "message",
-            emptyLabel: "Outlook message",
-            totalSourceItems: messages.Count,
-            listingMode: "cursor",
-            nextState: !noFetch && messages.Count > 0 ? new { lastReceivedUtc = checkpointIso } : null,
-            ct: cancellationToken).ConfigureAwait(false);
+    /// <summary>Reads the existing normal-sync cursor without falling back to an arbitrary historical date.</summary>
+    private static async Task<DateTimeOffset?> ReadStoredCursorUtcAsync(PluginRunContext context, CancellationToken ct)
+    {
+        var state = await context.State.ReadAsync(ct).ConfigureAwait(false);
+        if (state.ValueKind == JsonValueKind.Object &&
+            state.TryGetProperty("lastReceivedUtc", out var cursor) &&
+            cursor.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(cursor.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        {
+            return parsed;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Stores repeated, conservative filter observations in a separate managed file. The suggested rules have no
+    /// effect until the user accepts one on the Review page (or copies it into Mail rules), so one model verdict
+    /// cannot hide mail.
+    /// </summary>
+    private static async Task UpdateRuleSuggestionsAsync(
+        PluginRunContext context,
+        IReadOnlyList<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)> built,
+        IReadOnlyList<PluginTriageDecision> decisions,
+        IReadOnlyList<MailRule> activeRules,
+        CancellationToken ct)
+    {
+        var file = await context.Files.ReadAsync("mail-rule-suggestions", ct).ConfigureAwait(false);
+        var byId = decisions.ToDictionary(decision => decision.Id, StringComparer.Ordinal);
+        var suggestions = MailRuleSuggestions.Update(file.Data, built, byId, activeRules);
+        await context.Files.WriteAsync("mail-rule-suggestions", new { suggestions }, ct).ConfigureAwait(false);
     }
 
     /// <summary>True for the plugin's own weekly digest records.</summary>

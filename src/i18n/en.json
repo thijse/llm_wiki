@@ -30,6 +30,9 @@
     "settings": "Settings",
     "settingsShortcut": " (Cmd/Ctrl+,)",
     "switchProject": "Switch Project",
+    "allProjects": "All projects...",
+    "noOtherProjects": "No other recent projects",
+    "currentProject": "Current project: {{name}}",
     "updateAvailable": "Update available",
     "updateAvailableSuffix": " · update"
   },
@@ -44,6 +47,8 @@
   "welcome": {
     "newProject": "New Project",
     "openProject": "Open Project",
+    "returnToProject": "Return to {{name}}",
+    "currentProject": "Current project: {{name}}",
     "recentProjects": "Recent Projects",
     "folderMissing": "Folder not found",
     "forgetProject": "Remove from list and clear this project's settings",
@@ -499,6 +504,28 @@
     "issues": "{{count}} issue",
     "issues_plural": "{{count}} issues"
   },
+  "suggestionsReview": {
+    "title": "Suggested rules",
+    "description": "A plugin proposes these after it saw the same kind of item several times. Accept adds the rule to the plugin's file; Dismiss removes the proposal.",
+    "groupHeading": "{{plugin}}: for {{target}}",
+    "accept": "Accept",
+    "dismiss": "Dismiss",
+    "evidence": "Based on:",
+    "chooseOption": "How to match (narrowest first):",
+    "pattern": "Pattern for {{field}} ({{action}}); you can edit it:",
+    "invalidPattern": "This is not a valid regular expression.",
+    "matches": "matches",
+    "noMatch": "does not match",
+    "noneLeft": "No suggestions left to review.",
+    "applyTitle": "{{plugin}}: apply {{target}} to items imported earlier",
+    "applyHint": "Checks first how many imported files the current rules would remove or rebuild, and asks before changing anything.",
+    "applyButton": "Check and apply...",
+    "applyChecking": "Working...",
+    "applyNothing": "The current rules change nothing in items imported earlier.",
+    "applyConfirmTitle": "Apply the rules to imported items?",
+    "applyConfirm": "{{removed}} imported file(s) would be removed from the wiki, with the pages made only from them. {{rebuilt}} file(s) would be rebuilt without the matching messages, and {{digest}} message(s) would move to the weekly digest. The messages stay in the plugin's local copy: to bring them back, remove the rule and run Re-render from cache.",
+    "applyConfirmButton": "Apply"
+  },
   "triageReview": {
     "title": "Triage Inbox",
     "description": "Uncertain items held out of raw/sources/ after Stage 1 and Stage 2 review. Your decision locks the verdict and teaches future runs.",
@@ -515,7 +542,7 @@
     }
   },
   "review": {
-    "tabs": { "items": "To review ({{count}})", "people": "People ({{count}})", "triage": "Triage", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
+    "tabs": { "items": "To review ({{count}})", "people": "People ({{count}})", "triage": "Triage", "suggestions": "Suggestions ({{count}})", "lint": "Lint findings ({{count}})", "duplicates": "Duplicates ({{count}})" },
     "title": "Review",
     "clearResolved": "Clear resolved",
     "refresh": "Refresh",
@@ -1656,6 +1683,10 @@
     "processing": "Processing: {{title}}",
     "done": "Done: {{title}}",
     "clearCompleted": "Clear completed",
+    "queueTab": "Queue",
+    "runStarted": "Started",
+    "stopRun": "Stop",
+    "runsActive": "Activities running: {{count}}",
     "ingestQueue": "Ingest Queue",
     "ingestQueuePaused": "Ingest Queue (paused)",
     "pauseQueue": "Pause",

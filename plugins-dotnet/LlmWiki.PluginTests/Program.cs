@@ -161,22 +161,112 @@ AssertEqual(built1[1].Content, built2[1].Content, "Deterministic byte-identical 
 AssertTrue(!built1[1].Content.Contains("Initial October proposal", StringComparison.Ordinal), "Quoted reply stripped");
 Console.WriteLine("ok  MailGrouping monthly buckets, weekly digest, and deterministic output");
 
+// The triage summary goes below the thread's front matter and heading; before it, the host would add a second front matter.
+var withSummary = MailGrouping.InsertAfterHeading(built1[1].Content, "**In short:** A decision was made.");
+AssertTrue(withSummary.StartsWith("---\n", StringComparison.Ordinal), "Summary keeps front matter first");
+var headingAt = withSummary.IndexOf("\n# ", StringComparison.Ordinal);
+var summaryAt = withSummary.IndexOf("**In short:**", StringComparison.Ordinal);
+AssertTrue(headingAt > 0 && summaryAt > headingAt, "Summary comes after the heading");
+AssertTrue(summaryAt < withSummary.IndexOf("\n## ", StringComparison.Ordinal), "Summary comes before the first message");
+AssertEqual(MailGrouping.InsertAfterHeading("plain body", "**In short:** x"), "**In short:** x\n\nplain body", "Summary on top of content without front matter");
+AssertEqual(MailGrouping.InsertAfterHeading(built1[1].Content, "  "), built1[1].Content, "Empty summary leaves content unchanged");
+Console.WriteLine("ok  Triage summary placed below front matter and heading");
+
+// Outlook can keep the same ConversationID when a user changes the subject mid-thread. Such messages
+// must still form one source record because their stable source identity is the conversation and month.
+var subjectChangedThread = new[]
+{
+    sampleMessages[0] with { EntryId = "subject-1", InternetMessageId = "<subject-1@example.org>", ConversationId = "conv-same", Subject = "Initial proposal", ReceivedUtc = DateTimeOffset.Parse("2026-12-02T09:00:00Z") },
+    sampleMessages[0] with { EntryId = "subject-2", InternetMessageId = "<subject-2@example.org>", ConversationId = "conv-same", Subject = "Updated proposal", ReceivedUtc = DateTimeOffset.Parse("2026-12-03T09:00:00Z") },
+};
+var subjectChangedRecords = MailGrouping.BuildSourceRecords(
+    subjectChangedThread,
+    new MailFilterRules(Array.Empty<string>(), Array.Empty<string>()));
+AssertEqual(subjectChangedRecords.Count, 1, "Conversation with changed subject has one source record");
+AssertTrue(subjectChangedRecords[0].Content.Contains("<subject-2@example.org>", StringComparison.Ordinal), "Changed-subject message kept in conversation source");
+Console.WriteLine("ok  MailGrouping groups changed-subject Outlook conversations by conversation ID");
+
 // 4. Verify OutlookConnectorPlugin end-to-end over FakePluginHost JSON-RPC pipes with cursor checkpointing.
 var fakeReader = new FakeMailReader(sampleMessages);
 var connector = new OutlookConnectorPlugin(fakeReader);
 var fakeHost = new FakePluginHost();
 
-var finish1 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+var finish1 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
 AssertEqual(fakeHost.SubmittedBatches.Count, 1, "First sync submits one batch");
 AssertEqual(fakeHost.SubmittedBatches[0].Records.Count, 3, "First sync submits 3 records");
 AssertTrue(fakeHost.SavedState.ContainsKey("lastReceivedUtc"), "Checkpoint saved to state");
 
-// Second run with the saved cursor sees 0 newer messages and submits nothing!
-var finish2 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+// Second run with the saved cursor sees 0 newer messages and submits nothing when overlap is disabled.
+var finish2 = await fakeHost.RunPluginOnceAsync(connector, "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
 AssertEqual(fakeHost.SubmittedBatches.Count, 1, "Second sync with unchanged mailbox submits nothing");
 AssertTrue(finish1.GetProperty("summary").GetString()!.Contains("Synced 4 message(s)", StringComparison.Ordinal), "Summary 1");
 AssertEqual(finish2.GetProperty("summary").GetString(), "No new Outlook messages since last sync", "Summary 2");
 Console.WriteLine("ok  OutlookConnectorPlugin JSON-RPC protocol and checkpoint sync");
+
+// 4a. A historical backfill reads its configured range without moving an existing normal-sync cursor backwards.
+var olderMessages = new List<MailMessageItem>
+{
+    sampleMessages[0] with
+    {
+        EntryId = "old-1",
+        InternetMessageId = "<old-1@example.org>",
+        ConversationId = "conv-old",
+        Subject = "Earlier architecture discussion",
+        ReceivedUtc = DateTimeOffset.Parse("2025-01-10T08:00:00Z")
+    }
+};
+var backfillHost = new FakePluginHost();
+await backfillHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(sampleMessages)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
+var cursorBeforeBackfill = backfillHost.SavedState["lastReceivedUtc"].GetString();
+await backfillHost.RunPluginOnceAsync(
+    new OutlookConnectorPlugin(new FakeMailReader(olderMessages)),
+    "outlook-mail",
+    "C:/Wiki/Demo",
+    new { historicalStartDate = "2025-01-01" },
+    command: "backfill");
+AssertEqual(backfillHost.SavedState["lastReceivedUtc"].GetString(), cursorBeforeBackfill, "Backfill keeps newer normal-sync cursor");
+AssertEqual(backfillHost.SubmittedBatches.Count, 2, "Historical backfill submits its source records");
+Console.WriteLine("ok  OutlookConnectorPlugin historical backfill keeps the normal sync cursor");
+
+// 4a2. Applying new mail rules to imported mail: the preview only counts, the real run removes and rebuilds.
+var buildMails = Enumerable.Range(1, 3).Select(i => sampleMessages[0] with
+{
+    EntryId = $"build-{i}",
+    InternetMessageId = $"<build-{i}@example.org>",
+    ConversationId = $"build-conv-{i}",
+    Subject = $"[Build succeeded] TestLab - {i}",
+    SenderName = "Build Bot",
+    SenderEmail = "builds@example.org",
+    ReceivedUtc = DateTimeOffset.Parse($"2026-11-0{i}T07:00:00Z"),
+}).ToList();
+var applyPlan = MailGrouping.PlanRulesApply(
+    buildMails.Concat(sampleMessages).ToList(),
+    new MailFilterRules(Array.Empty<string>(), Array.Empty<string>(), Rules: new[] { new MailRule("subject", "^\\[Build succeeded\\]", "skip") }),
+    MailGrouping.BuildSourceRecords(buildMails.Concat(sampleMessages), new MailFilterRules(Array.Empty<string>(), Array.Empty<string>())).Select(r => r.Id).ToHashSet());
+AssertEqual(applyPlan.Removed.Count, 3, "Three build threads would be removed");
+AssertEqual(applyPlan.Rebuilt.Count, 0, "Other threads are untouched");
+var mixedThread = new[]
+{
+    sampleMessages[0] with { EntryId = "mix-1", InternetMessageId = "<mix-1@example.org>", ConversationId = "mix", Subject = "Plan", ReceivedUtc = DateTimeOffset.Parse("2026-11-10T09:00:00Z") },
+    sampleMessages[0] with { EntryId = "mix-2", InternetMessageId = "<mix-2@example.org>", ConversationId = "mix", Subject = "Plan", SenderEmail = "bot@example.org", ReceivedUtc = DateTimeOffset.Parse("2026-11-11T09:00:00Z") },
+};
+var mixedIds = MailGrouping.BuildSourceRecords(mixedThread, new MailFilterRules(Array.Empty<string>(), Array.Empty<string>())).Select(r => r.Id).ToHashSet();
+var mixedPlan = MailGrouping.PlanRulesApply(mixedThread, new MailFilterRules(Array.Empty<string>(), Array.Empty<string>(), Rules: new[] { new MailRule("sender", "<bot@example\\.org>", "skip") }), mixedIds);
+AssertEqual(mixedPlan.Rebuilt.Count, 1, "A thread that loses one message is rebuilt");
+AssertTrue(!mixedPlan.Rebuilt[0].Messages.Any(m => m.EntryId == "mix-2"), "The rebuilt thread leaves the matching message out");
+AssertEqual(MailGrouping.PlanRulesApply(buildMails, new MailFilterRules(Array.Empty<string>(), Array.Empty<string>(), Rules: new[] { new MailRule("subject", "^\\[Build succeeded\\]", "skip") }), new HashSet<string>()).Removed.Count, 0, "Threads not in the wiki are not removed");
+
+var applyHost = new FakePluginHost();
+await applyHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(buildMails)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
+applyHost.ManagedFiles["mail-rules"] = "{ \"rules\": [ { \"field\": \"subject\", \"pattern\": \"^\\\\[Build succeeded\\\\]\", \"action\": \"skip\" } ] }";
+applyHost.AcceptedSourceIds.UnionWith(applyHost.SubmittedBatches[0].Records.Select(r => r.Id));
+var previewFinish = await applyHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(Array.Empty<MailMessageItem>())), "outlook-mail", "C:/Wiki/Demo", command: "apply-rules", dryRun: true);
+AssertTrue(previewFinish.GetProperty("summary").GetString()!.StartsWith("Preview: 3 thread file(s) removed", StringComparison.Ordinal), "Preview counts the removals");
+AssertEqual(applyHost.SubmittedBatches.Count, 1, "Preview submits nothing");
+await applyHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(Array.Empty<MailMessageItem>())), "outlook-mail", "C:/Wiki/Demo", command: "apply-rules");
+AssertEqual(applyHost.SubmittedBatches.Count, 2, "Applying submits one batch");
+AssertEqual(applyHost.SubmittedBatches[1].DeletedIds!.Count, 3, "Applying deletes the three build threads");
+Console.WriteLine("ok  Apply mail rules to imported mail: preview counts, apply removes and rebuilds");
 
 // 4b. A new reply in an existing thread-month rebuilds the thread file with the earlier message kept.
 var growingMessages = new List<MailMessageItem>(sampleMessages)
@@ -195,8 +285,8 @@ var growingMessages = new List<MailMessageItem>(sampleMessages)
 };
 var growingHost = new FakePluginHost();
 var growingReader = new FakeMailReader(sampleMessages);
-await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(growingReader), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
-await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(growingMessages)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650 });
+await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(growingReader), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
+await growingHost.RunPluginOnceAsync(new OutlookConnectorPlugin(new FakeMailReader(growingMessages)), "outlook-mail", "C:/Wiki/Demo", new { lookbackDays = 3650, syncOverlapDays = 0 });
 AssertEqual(growingHost.SubmittedBatches.Count, 2, "Growing thread submits a second batch");
 var novThread = growingHost.SubmittedBatches[1].Records.Single();
 AssertTrue(novThread.RelativePath!.StartsWith("mail/2026-11/mail-2026-11-02-architecture-review-", StringComparison.Ordinal), "Same Nov thread file");
@@ -242,6 +332,9 @@ AssertEqual(
     string.Join("|", MailRules.Parse(manifestRules).Select(r => $"{r.Field}:{r.Pattern}:{r.Action}")),
     string.Join("|", MailRules.Defaults.Select(r => $"{r.Field}:{r.Pattern}:{r.Action}")),
     "Built-in mail rules match the manifest defaults");
+var mailManifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(repoRoot, "examples", "plugins", "outlook-mail-csharp", "plugin.json"))).RootElement;
+AssertTrue(mailManifest.GetProperty("configuration").GetProperty("defaults").GetProperty("useAiTriage").GetBoolean(), "Mail triage enabled by default");
+AssertEqual(mailManifest.GetProperty("configuration").GetProperty("defaults").GetProperty("modelRole").GetString(), "light", "Mail triage default model role");
 var ruleMsg = attachMessages[0] with { IsMine = false, Subject = "Accepted: Planning", Headers = null };
 var userRules = MailRules.Parse(JsonDocument.Parse("""{ "rules": [ { "field": "sender", "pattern": "alerts@", "action": "digest" }, { "field": "subject", "pattern": "budget", "action": "keep", "note": "Budget topics" }, { "field": "subject", "pattern": "([", "action": "skip" } ] }""").RootElement);
 AssertEqual(userRules.Count, 3, "Rules parsed");
@@ -254,7 +347,8 @@ AssertTrue(MailRules.KeepNotes(new[] { ruleMsg with { Subject = "Budget 2027" } 
 var dirty = "[EXTERNAL]\nHi team,\u200B the plan is ready.\nSent from my phone\n\nThis email is confidential and intended only for the recipient.\nLegal text.";
 var cleanedBody = MailCleaner.CleanBody(dirty);
 AssertEqual(cleanedBody, "Hi team, the plan is ready.", "Banner, invisible characters, phone line and disclaimer removed");
-foreach (var separator in new[] { "________________________________", "---------- Forwarded message ---------", "-----Original Message-----" })
+AssertEqual(MailCleaner.CleanBody("Fine by me.\n\nVan: Kim Lee\nVerzonden: maandag 3 november 2026\nOnderwerp: Plan\n\nOude tekst"), "Fine by me.", "Dutch quoted header block removed");
+foreach (var separator in new[] { "________________________________", "---------- Forwarded message ---------", "-----Original Message-----", "-----Original Appointment-----" })
 {
     var forward = $"FYI\n{separator}\nFrom: Kim Lee <kim@example.org>\nSent: Monday, 3 November 2026 10:00\nTo: Sam Example\nSubject: Release\n\nThe release moves to May.\n\nFrom: Jan Jansen\nSent: Friday\nOlder text";
     var forwardClean = MailCleaner.CleanBody(forward, keepForwarded: true);
@@ -274,6 +368,44 @@ AssertTrue(triageText.EndsWith("Attachments: plan.docx", StringComparison.Ordina
 var bulkFacts = MailGrouping.TriageFacts(new[] { attachMessages[0] with { IsMine = false, Headers = new Dictionary<string, string> { ["List-Id"] = "<team.example.org>", ["Auto-Submitted"] = "no" } } });
 AssertEqual(bulkFacts.Signals!.Count, 1, "List-Id is a signal; Auto-Submitted: no is not");
 AssertEqual(bulkFacts.Group, "me@example.org", "Group is the first other sender");
+
+// Rule suggestions need repeated distinct threads and derive a narrow literal sender pattern in code, not from model text.
+var alertMessages = Enumerable.Range(1, 3).Select(i => attachMessages[0] with
+{
+    EntryId = $"alert-{i}",
+    InternetMessageId = $"<alert-{i}@example.org>",
+    ConversationId = $"alert-conversation-{i}",
+    Subject = "Build succeeded: TestLab",
+    SenderName = "Build Bot",
+    SenderEmail = "build-alerts@example.org",
+    ReceivedUtc = DateTimeOffset.Parse($"2026-12-{10 + i:00}T09:00:00Z"),
+    IsMine = false,
+    Headers = null,
+    Attachments = null,
+}).ToList();
+var alertBuilt = MailGrouping.BuildSourceRecordsWithMessages(alertMessages, new MailFilterRules(Array.Empty<string>(), Array.Empty<string>()));
+var alertDecisions = alertBuilt.ToDictionary(
+    entry => entry.Record.Id,
+    entry => new PluginTriageDecision(entry.Record.Id, "skip", entry.Record.Content,
+        new PluginTriageVerdict("work", "none", "light", Category: "build notification", MassMail: true, Reason: "Automated build success")));
+var suggestedRules = MailRuleSuggestions.Update(JsonDocument.Parse("{ \"suggestions\": [] }").RootElement, alertBuilt, alertDecisions, Array.Empty<MailRule>());
+AssertEqual(suggestedRules.Count, 1, "Three automated threads suggest one rule");
+AssertEqual(suggestedRules[0].Action, "skip", "Automated bulk sender suggestion skips");
+var options = suggestedRules[0].Options!;
+AssertEqual(options[0].Field, "subject", "Narrowest option (subject start) comes first");
+AssertEqual(options[0].Pattern, "^Build succeeded: TestLab", "Subject option keeps spaces readable");
+AssertEqual(suggestedRules[0].Pattern, options[0].Pattern, "Default rule is the narrowest option");
+AssertTrue(options.Any(o => o.Field == "sender" && o.Pattern == "<build-alerts@example\\.org>"), "Whole-sender option offered last");
+AssertTrue(options.Any(o => o.Field == "body"), "Shared body text offered as an option");
+var senderRule = new MailRule("sender", options.Last().Pattern, "skip");
+AssertTrue(senderRule.Matches(alertMessages[0]), "Sender option matches the 'Name <address>' text rules test");
+AssertTrue(new MailRule("subject", options[0].Pattern, "skip").Matches(alertMessages[0]), "Subject option matches the subject");
+AssertEqual(MailRuleSuggestions.Update(JsonDocument.Parse("{ \"suggestions\": [] }").RootElement, alertBuilt.Take(2).ToList(), alertDecisions, Array.Empty<MailRule>()).Count, 0, "Two threads do not suggest a rule");
+AssertEqual(MailRuleSuggestions.Update(JsonDocument.Parse("{ \"suggestions\": [] }").RootElement, alertBuilt, alertDecisions, new[] { new MailRule("sender", "<build-alerts@example\\.org>", "skip") }).Count, 0, "Existing matching rule suppresses suggestion");
+AssertEqual(MailRuleSuggestions.Update(JsonDocument.Parse("{ \"suggestions\": [] }").RootElement, alertBuilt, alertDecisions, new[] { new MailRule("subject", "^Build succeeded: TestLab", "skip") }).Count, 0, "An accepted option suppresses the suggestion");
+AssertEqual(MailRuleSuggestions.CommonPrefix(new[] { "[Build succeeded] App - 1a2b", "[Build succeeded] App - 3c4d" }), "[Build succeeded] App -", "Common subject start cut at a word end");
+AssertEqual(MailRuleSuggestions.CommonPrefix(new[] { "Lunch", "Lunar" }), null, "Too short a shared start gives no option");
+Console.WriteLine("ok  Mail rule suggestions require repeated narrow automated evidence");
 
 var withAttachments = "## 2026-11-03 10:00 UTC - A\n\nText\n\n### Attachment: notes.docx\n\nIntro\n\n## A heading inside the document\n\nSecret part\n\n### Attachment: plan.docx\n\nThe plan\n\n## 2026-11-04 10:00 UTC - B\n\nMore";
 var trimmed = MailGrouping.RemoveAttachmentSections(withAttachments, new[] { "notes.docx" });
@@ -442,7 +574,9 @@ sealed class FakeMailReader(IReadOnlyList<MailMessageItem> all) : IMailSourceRea
     public IReadOnlyList<MailMessageItem> ReadMessagesSince(
         IReadOnlyList<string> folderNames,
         DateTimeOffset sinceUtc,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        bool includeSubfolders = false,
+        bool startOutlookIfNeeded = false) =>
         all.Where(m => m.ReceivedUtc > sinceUtc).ToList();
 }
 

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using LlmWiki.PluginSdk;
 
 namespace LlmWiki.Mail;
@@ -14,6 +15,13 @@ public sealed record MailTriageFacts(
     IReadOnlyList<string>? Signals = null,
     /// <summary>The sender of the first message not written by you, used to group related threads.</summary>
     string? Group = null);
+
+/// <summary>The result of <see cref="MailGrouping.PlanRulesApply"/>.</summary>
+public sealed record MailRulesApplyPlan(
+    IReadOnlyList<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)> Removed,
+    IReadOnlyList<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)> Rebuilt,
+    IReadOnlyList<PluginSourceRecord> Digests,
+    int MovedToDigest);
 
 public static partial class MailGrouping
 {
@@ -33,6 +41,46 @@ public static partial class MailGrouping
         var byRules = rules.Rules is null ? MailRoute.Thread : MailRules.Route(msg, rules.Rules);
         if (byRules != MailRoute.Thread) return byRules;
         return MatchesAny(msg.Subject, rules.DigestSubjectPatterns) ? MailRoute.Digest : MailRoute.Thread;
+    }
+
+    /// <summary>
+    /// What applying the current rules to all saved messages changes: thread files that no longer have any message
+    /// left (removed), thread files that lose some messages (rebuilt), and messages the rules now move to the
+    /// weekly digest. Only thread records that already exist in the wiki (<paramref name="existingIds"/>) count.
+    /// </summary>
+    public static MailRulesApplyPlan PlanRulesApply(
+        IReadOnlyList<MailMessageItem> cached,
+        MailFilterRules rules,
+        IReadOnlySet<string> existingIds)
+    {
+        var everything = new MailFilterRules(Array.Empty<string>(), Array.Empty<string>(), rules.DataClass, rules.MaxBucketChars);
+        var before = BuildSourceRecordsWithMessages(cached, everything)
+            .Where(b => b.Record.Id.StartsWith("mail:", StringComparison.Ordinal) && existingIds.Contains(b.Record.Id))
+            .ToList();
+        var after = BuildSourceRecordsWithMessages(cached, rules)
+            .Where(b => b.Record.Id.StartsWith("mail:", StringComparison.Ordinal))
+            .ToDictionary(b => b.Record.Id, StringComparer.Ordinal);
+
+        var removed = new List<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)>();
+        var rebuilt = new List<(PluginSourceRecord Record, IReadOnlyList<MailMessageItem> Messages)>();
+        var movedToDigest = 0;
+        foreach (var b in before)
+        {
+            var dropped = b.Messages.Where(m => RouteOf(m, rules) != MailRoute.Thread).ToList();
+            if (dropped.Count == 0) continue;
+            movedToDigest += dropped.Count(m => RouteOf(m, rules) == MailRoute.Digest);
+            if (after.TryGetValue(b.Record.Id, out var remaining)) rebuilt.Add(remaining);
+            else removed.Add(b);
+        }
+        // Weekly digests are rebuilt whole, so every week with a newly digested message is submitted again.
+        var digestWeeks = before.SelectMany(b => b.Messages)
+            .Where(m => RouteOf(m, rules) == MailRoute.Digest)
+            .Select(m => IsoWeekKey(m.ReceivedUtc.UtcDateTime))
+            .ToHashSet(StringComparer.Ordinal);
+        var digests = BuildSourceRecordsWithMessages(cached.Where(m => RouteOf(m, rules) == MailRoute.Digest && digestWeeks.Contains(IsoWeekKey(m.ReceivedUtc.UtcDateTime))), rules)
+            .Select(b => b.Record)
+            .ToList();
+        return new MailRulesApplyPlan(removed, rebuilt, digests, movedToDigest);
     }
 
     public static IReadOnlyList<PluginSourceRecord> BuildSourceRecords(
@@ -69,12 +117,14 @@ public static partial class MailGrouping
         var byConvMonth = threadItems
             .GroupBy(m =>
             {
+                // Outlook can assign one ConversationID to messages whose normalized subjects differ.
+                // The source ID is based on the conversation and month, so the grouping must use that same identity.
                 var normSubj = MailCleaner.NormalizeSubject(m.Subject);
                 var convKey = !string.IsNullOrWhiteSpace(m.ConversationId)
                     ? m.ConversationId.Trim()
                     : normSubj.ToLowerInvariant();
                 var month = m.ReceivedUtc.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-                return (convKey, normSubj, month);
+                return (convKey, month);
             })
             .OrderBy(g => g.Key.month, StringComparer.Ordinal)
             .ThenBy(g => g.Key.convKey, StringComparer.Ordinal);
@@ -239,6 +289,7 @@ public static partial class MailGrouping
             .Select(m => !string.IsNullOrWhiteSpace(m.InternetMessageId) ? m.InternetMessageId! : m.EntryId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
+        var entryIds = messages.Select(m => m.EntryId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
         var people = CollectParticipants(messages);
 
         var sb = new StringBuilder();
@@ -249,6 +300,7 @@ public static partial class MailGrouping
         sb.AppendLine($"data_class: {dataClass}");
         sb.AppendLine($"role: {MailRole(messages)}");
         sb.AppendLine($"message_ids: [{string.Join(", ", msgIds.Select(id => $"\"{EscapeYaml(id)}\""))}]");
+        sb.AppendLine($"outlook_entry_ids: [{string.Join(", ", entryIds.Select(id => $"\"{EscapeYaml(id)}\""))}]");
         if (people.Count > 0)
         {
             sb.AppendLine($"people: [{string.Join(", ", people.Select(p => $"\"{EscapeYaml(p)}\""))}]");
@@ -266,6 +318,7 @@ public static partial class MailGrouping
                 ? m.SenderName
                 : $"{m.SenderName} <{m.SenderEmail}>";
             sb.AppendLine($"## {stamp} — {sender}{(m.IsMine ? " (me)" : string.Empty)}");
+            sb.AppendLine($"Outlook EntryID: `{m.EntryId}`");
             if (m.Recipients.Count > 0)
             {
                 sb.AppendLine($"To: {string.Join(", ", m.Recipients)}");
@@ -277,6 +330,7 @@ public static partial class MailGrouping
             foreach (var att in m.Attachments ?? Array.Empty<MailAttachmentItem>())
             {
                 if (string.IsNullOrWhiteSpace(att.Summary)) continue;
+                // The surrounding message carries its Outlook EntryID, so each extracted attachment can be traced back.
                 sb.AppendLine($"### Attachment: {att.Name}");
                 sb.AppendLine();
                 sb.AppendLine(att.Summary.Trim());
@@ -285,6 +339,26 @@ public static partial class MailGrouping
         }
 
         return sb.ToString().TrimEnd() + "\n";
+    }
+
+    /// <summary>
+    /// Puts a block (such as the triage "In short" summary) below the front matter and the first heading, so the
+    /// file still starts with its front matter and the host does not add a second one.
+    /// </summary>
+    public static string InsertAfterHeading(string content, string? block)
+    {
+        if (string.IsNullOrWhiteSpace(block)) return content;
+        var text = content.Replace("\r\n", "\n");
+        var at = 0;
+        if (text.StartsWith("---\n", StringComparison.Ordinal))
+        {
+            var end = text.IndexOf("\n---\n", 4, StringComparison.Ordinal);
+            if (end >= 0) at = end + 5;
+        }
+        var heading = Regex.Match(text[at..], @"^[ \t]*\n*# [^\n]*\n");
+        if (heading.Success) at += heading.Length;
+        var before = at > 0 ? $"{text[..at]}\n" : string.Empty;
+        return $"{before}{block.Trim()}\n\n{text[at..].TrimStart('\n')}";
     }
 
     /// <summary>"output" when only you wrote, "input" when only others did, otherwise "both".</summary>

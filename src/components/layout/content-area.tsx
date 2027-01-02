@@ -64,6 +64,7 @@ function ActiveContent({
     case "review":
     case "people-review":
     case "triage-review":
+    case "suggestions-review":
     case "lint":
     case "duplicates":
       return <ReviewPage />

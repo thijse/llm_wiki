@@ -12,7 +12,9 @@ public interface IMailSourceReader
     IReadOnlyList<MailMessageItem> ReadMessagesSince(
         IReadOnlyList<string> folderNames,
         DateTimeOffset sinceUtc,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool includeSubfolders = false,
+        bool startOutlookIfNeeded = false);
     bool OpenMail(string? entryId, string? internetMessageId) => false;
 }
 
@@ -46,16 +48,16 @@ public sealed class OutlookComMailReader : IMailSourceReader
     public IReadOnlyList<MailMessageItem> ReadMessagesSince(
         IReadOnlyList<string> folderNames,
         DateTimeOffset sinceUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeSubfolders = false,
+        bool startOutlookIfNeeded = false)
     {
         if (!OperatingSystem.IsWindows())
         {
             throw new PlatformNotSupportedException("Classic Outlook COM is only supported on Windows");
         }
 
-        // Overlap by 1 day so replies or Sent Items copies arriving near the boundary merge cleanly.
-        var overlappedSince = sinceUtc.AddDays(-1);
-        return ReadFromRunningOutlookWindows(folderNames, overlappedSince, cancellationToken);
+        return ReadFromRunningOutlookWindows(folderNames, sinceUtc, cancellationToken, includeSubfolders, startOutlookIfNeeded);
     }
 
     public bool OpenMail(string? entryId, string? internetMessageId)
@@ -99,11 +101,11 @@ public sealed class OutlookComMailReader : IMailSourceReader
     private static IReadOnlyList<MailMessageItem> ReadFromRunningOutlookWindows(
         IReadOnlyList<string> folderNames,
         DateTimeOffset sinceUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeSubfolders,
+        bool startOutlookIfNeeded)
     {
-        var outlook = TryGetActiveOutlookOnWindows()
-                      ?? throw new PluginConfigurationException(
-                          "Classic Outlook is not running. Start Classic Outlook on Windows, then run this connector again.");
+        var outlook = GetOutlookForRead(startOutlookIfNeeded, ct);
         object? ns = null;
         var collected = new List<MailMessageItem>();
 
@@ -122,89 +124,16 @@ public sealed class OutlookComMailReader : IMailSourceReader
 
                 var folder = ResolveFolder(ns, folderName);
                 if (folder is null) continue;
-                var storeId = GetProp(folder, "StoreID") as string;
-
-                object? items = null;
                 try
                 {
-                    items = GetProp(folder, "Items");
-                    if (items is null) continue;
-                    InvokeMethod(items, "Sort", "[ReceivedTime]", true);
-
-                    var countObj = GetProp(items, "Count");
-                    var count = countObj is int c ? c : 0;
-
-                    for (var i = 1; i <= count; i++)
+                    ReadFolderMessages(folder, folderName, sinceUtc, ownerName, ownerAddress, collected, ct);
+                    if (includeSubfolders)
                     {
-                        ct.ThrowIfCancellationRequested();
-                        object? item = null;
-                        try
-                        {
-                            item = InvokeMethod(items, "Item", i);
-                            if (item is null) continue;
-                            var itemClass = GetProp(item, "Class") is int cls ? cls : 0;
-                            if (itemClass != MailItemClass) continue;
-
-                            var receivedObj = GetProp(item, "ReceivedTime");
-                            if (receivedObj is not DateTime receivedLocal) continue;
-                            var receivedUtc = new DateTimeOffset(
-                                receivedLocal.Kind == DateTimeKind.Utc
-                                    ? receivedLocal
-                                    : receivedLocal.ToUniversalTime(),
-                                TimeSpan.Zero);
-
-                            // Items are sorted descending by ReceivedTime; stop once older than cursor.
-                            if (receivedUtc <= sinceUtc) break;
-
-                            var entryId = GetProp(item, "EntryID") as string ?? string.Empty;
-                            if (string.IsNullOrEmpty(entryId)) continue;
-
-                            var convId = GetProp(item, "ConversationID") as string;
-                            var internetMsgId = ReadMapiPropertyString(item, "http://schemas.microsoft.com/mapi/proptag/0x1035001F") ?? convId;
-                            var transportHeaders = ReadMapiPropertyString(item, "http://schemas.microsoft.com/mapi/proptag/0x007D001F");
-                            var headers = ParseBulkHeaders(transportHeaders);
-                            var subject = GetProp(item, "Subject") as string ?? "(No subject)";
-                            var senderName = GetProp(item, "SenderName") as string ?? string.Empty;
-                            var senderEmail = GetProp(item, "SenderEmailAddress") as string ?? string.Empty;
-                            var toStr = GetProp(item, "To") as string ?? string.Empty;
-                            var ccStr = GetProp(item, "CC") as string ?? string.Empty;
-                            var body = GetProp(item, "Body") as string ?? string.Empty;
-                            var isMine =
-                                folderName.Contains("Sent", StringComparison.OrdinalIgnoreCase) ||
-                                (!string.IsNullOrEmpty(ownerAddress) && senderEmail.Equals(ownerAddress, StringComparison.OrdinalIgnoreCase)) ||
-                                (!string.IsNullOrEmpty(ownerName) && senderName.Equals(ownerName, StringComparison.OrdinalIgnoreCase));
-                            var attachments = ReadAttachments(item);
-
-                            var recipients = string.Join(";", new[] { toStr, ccStr })
-                                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                                .Distinct(StringComparer.OrdinalIgnoreCase)
-                                .ToList();
-
-                            collected.Add(new MailMessageItem(
-                                EntryId: entryId,
-                                InternetMessageId: internetMsgId,
-                                ConversationId: convId,
-                                Subject: subject,
-                                SenderName: senderName,
-                                SenderEmail: senderEmail,
-                                Recipients: recipients,
-                                ReceivedUtc: receivedUtc,
-                                FolderName: folderName,
-                                BodyText: body,
-                                StoreId: storeId,
-                                IsMine: isMine,
-                                Headers: headers,
-                                Attachments: attachments));
-                        }
-                        finally
-                        {
-                            ReleaseCom(item);
-                        }
+                        ReadSubfolderMessages(folder, folderName, sinceUtc, ownerName, ownerAddress, collected, ct);
                     }
                 }
                 finally
                 {
-                    ReleaseCom(items);
                     ReleaseCom(folder);
                 }
             }
@@ -216,6 +145,39 @@ public sealed class OutlookComMailReader : IMailSourceReader
             ReleaseCom(ns);
             ReleaseCom(outlook);
         }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static object GetOutlookForRead(bool startOutlookIfNeeded, CancellationToken ct)
+    {
+        var outlook = TryGetActiveOutlookOnWindows();
+        if (outlook is not null) return outlook;
+        if (!startOutlookIfNeeded)
+        {
+            throw new PluginConfigurationException(
+                "Classic Outlook is not running. Start it on Windows, or turn on 'Open Classic Outlook when needed' in this connector's settings.");
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("outlook.exe") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            throw new PluginConfigurationException($"Could not start Classic Outlook: {ex.Message}");
+        }
+
+        // Outlook performs its own sign-in and profile checks. Poll its COM server rather than guessing a startup time.
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            Thread.Sleep(TimeSpan.FromSeconds(1));
+            outlook = TryGetActiveOutlookOnWindows();
+            if (outlook is not null) return outlook;
+        }
+        throw new PluginConfigurationException(
+            "Classic Outlook did not become ready within two minutes. Complete any Outlook sign-in or profile prompt, then run the connector again.");
     }
 
     [SupportedOSPlatform("windows")]
@@ -267,6 +229,128 @@ public sealed class OutlookComMailReader : IMailSourceReader
         finally
         {
             ReleaseCom(cur);
+        }
+    }
+
+    /// <summary>Reads messages in one Outlook folder, stopping once its newest-first list reaches the cursor.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void ReadFolderMessages(
+        object folder,
+        string folderName,
+        DateTimeOffset sinceUtc,
+        string ownerName,
+        string ownerAddress,
+        List<MailMessageItem> collected,
+        CancellationToken ct)
+    {
+        var storeId = GetProp(folder, "StoreID") as string;
+        object? items = null;
+        try
+        {
+            items = GetProp(folder, "Items");
+            if (items is null) return;
+            InvokeMethod(items, "Sort", "[ReceivedTime]", true);
+            var count = GetProp(items, "Count") is int value ? value : 0;
+            for (var i = 1; i <= count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                object? item = null;
+                try
+                {
+                    item = InvokeMethod(items, "Item", i);
+                    if (item is null || (GetProp(item, "Class") is int itemClass ? itemClass : 0) != MailItemClass) continue;
+                    if (GetProp(item, "ReceivedTime") is not DateTime receivedLocal) continue;
+                    var receivedUtc = new DateTimeOffset(
+                        receivedLocal.Kind == DateTimeKind.Utc ? receivedLocal : receivedLocal.ToUniversalTime(), TimeSpan.Zero);
+                    if (receivedUtc <= sinceUtc) break;
+                    var entryId = GetProp(item, "EntryID") as string ?? string.Empty;
+                    if (string.IsNullOrEmpty(entryId)) continue;
+                    var senderName = GetProp(item, "SenderName") as string ?? string.Empty;
+                    var rawSenderEmail = GetProp(item, "SenderEmailAddress") as string ?? string.Empty;
+                    var senderEmail = SmtpSenderAddress(item, rawSenderEmail);
+                    var recipients = string.Join(";", new[] { GetProp(item, "To") as string ?? string.Empty, GetProp(item, "CC") as string ?? string.Empty })
+                        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var isMine = folderName.Contains("Sent", StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrEmpty(ownerAddress) &&
+                            (senderEmail.Equals(ownerAddress, StringComparison.OrdinalIgnoreCase) ||
+                             rawSenderEmail.Equals(ownerAddress, StringComparison.OrdinalIgnoreCase))) ||
+                        (!string.IsNullOrEmpty(ownerName) && senderName.Equals(ownerName, StringComparison.OrdinalIgnoreCase));
+                    var conversationId = GetProp(item, "ConversationID") as string;
+                    var internetMessageId = ReadMapiPropertyString(item, "http://schemas.microsoft.com/mapi/proptag/0x1035001F") ?? conversationId;
+                    var headers = ParseBulkHeaders(ReadMapiPropertyString(item, "http://schemas.microsoft.com/mapi/proptag/0x007D001F"));
+                    collected.Add(new MailMessageItem(
+                        entryId, internetMessageId, conversationId, GetProp(item, "Subject") as string ?? "(No subject)",
+                        senderName, senderEmail, recipients, receivedUtc, folderName, GetProp(item, "Body") as string ?? string.Empty,
+                        storeId, isMine, headers, ReadAttachments(item)));
+                }
+                finally { ReleaseCom(item); }
+            }
+        }
+        finally { ReleaseCom(items); }
+    }
+
+    /// <summary>Recursively reads child folders so a selected folder also includes folders created beneath it later.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void ReadSubfolderMessages(
+        object folder,
+        string parentName,
+        DateTimeOffset sinceUtc,
+        string ownerName,
+        string ownerAddress,
+        List<MailMessageItem> collected,
+        CancellationToken ct)
+    {
+        object? subFolders = null;
+        try
+        {
+            subFolders = GetProp(folder, "Folders");
+            var count = subFolders is null ? 0 : GetProp(subFolders, "Count") is int value ? value : 0;
+            for (var i = 1; i <= count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var child = subFolders is null ? null : InvokeMethod(subFolders, "Item", i);
+                if (child is null) continue;
+                try
+                {
+                    var childName = GetProp(child, "Name") as string ?? $"Folder {i}";
+                    var path = $"{parentName}/{childName}";
+                    ReadFolderMessages(child, path, sinceUtc, ownerName, ownerAddress, collected, ct);
+                    ReadSubfolderMessages(child, path, sinceUtc, ownerName, ownerAddress, collected, ct);
+                }
+                finally { ReleaseCom(child); }
+            }
+        }
+        finally { ReleaseCom(subFolders); }
+    }
+
+    /// <summary>
+    /// Colleagues in the same organisation have an internal Exchange address ("/o=exchangelabs/...") instead of
+    /// an e-mail address. Returns their SMTP address when Outlook knows it, so rules and people matching work.
+    /// </summary>
+    private static string SmtpSenderAddress(object item, string rawAddress)
+    {
+        if (rawAddress.Contains('@')) return rawAddress;
+        var smtp = ReadMapiPropertyString(item, "http://schemas.microsoft.com/mapi/proptag/0x5D01001F");
+        if (!string.IsNullOrWhiteSpace(smtp) && smtp.Contains('@')) return smtp;
+        object? sender = null;
+        object? exUser = null;
+        try
+        {
+            sender = GetProp(item, "Sender");
+            exUser = sender is null ? null : InvokeMethod(sender, "GetExchangeUser");
+            var primary = exUser is null ? null : GetProp(exUser, "PrimarySmtpAddress") as string;
+            return !string.IsNullOrWhiteSpace(primary) && primary.Contains('@') ? primary : rawAddress;
+        }
+        catch (COMException)
+        {
+            // The address book can be offline; the internal address still identifies the sender.
+            return rawAddress;
+        }
+        finally
+        {
+            ReleaseCom(exUser);
+            ReleaseCom(sender);
         }
     }
 

@@ -131,7 +131,7 @@ public sealed class OutlookMeetingsPlugin : ILlmWikiPlugin
             // "low" items were added to the weekly triage digest by the host.
             if (d.Action is "skip" or "inbox" or "low") continue;
             var body = string.IsNullOrEmpty(d.RedactedContent) ? r.Content : d.RedactedContent;
-            kept.Add(r with { Content = string.IsNullOrWhiteSpace(d.InShortBlock) ? body : $"{d.InShortBlock}\n\n{body}" });
+            kept.Add(r with { Content = MailGrouping.InsertAfterHeading(body, d.InShortBlock) });
         }
         return kept;
     }

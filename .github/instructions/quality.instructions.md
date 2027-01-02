@@ -18,4 +18,4 @@ This repository has automatic quality checks (see `scripts/quality/README.md`). 
 - Never skip the git hooks (`--no-verify`). They are opt-in: `npm run hooks:install`.
 - `node scripts/quality/check.mjs --plan --level=<level>` shows what a level would run. The report of runs and the baseline history is `quality/report.html`.
 - Don't weaken a check to make it pass: no new lint suppressions, skipped tests or looser assertions. If a suppression is really right, say why in a comment and tell the user.
-- To build and install the app locally on Windows: `scripts/deploy-local.ps1` (standard checks and a fast build by default; `-Release`, `-SkipChecks`, `-NoBuild`, `-Force`). Use `-SkipChecks` only when the user asks for it.
+- To build and install the app locally on Windows: `scripts/deploy-local.ps1` (standard checks and a fast build by default; `-Release`, `-SkipChecks`, `-NoBuild`, `-Force`). Use `-SkipChecks` only when the user asks for it. When only plugins changed, `-PluginsOnly` runs the quick checks, rebuilds the plugins and copies them in without stopping the app; do the full deploy later, together with other changes.
